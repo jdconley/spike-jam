@@ -68,7 +68,7 @@ struct CameraShot: Equatable, Sendable {
 @MainActor
 final class CameraDirector {
     enum Kind: Equatable, Sendable {
-        case wide, serve, receive, swoop, killFinish
+        case wide, serve, receive, swoop, killFinish, huddle
     }
 
     /// The whole court from high on the near sideline, home on the left.
@@ -148,6 +148,11 @@ final class CameraDirector {
         case .deadBall:
             if let finish { return (.killFinish, finish) }
             return (.wide, Self.wideSideline)
+        case .huddle:
+            finish = nil
+            // The huddle on the court: looking down over your own half, where you tap a player.
+            if let local = ownership.localSide { return (.huddle, huddleShot(s, local: local)) }
+            return (.wide, Self.wideSideline)
         default:
             finish = nil
             return (.wide, Self.wideSideline)
@@ -194,6 +199,22 @@ final class CameraDirector {
         let mine: [SIMD3<Float>] = [[-dir * 6, 0, -Court.halfWidth], [-dir * 6, 0, Court.halfWidth],
                                     [0, 0, -Court.halfWidth], [0, 0, Court.halfWidth]]
         return shot.fitting(mine + [[p.x, 0, p.z], toss + [0, 0.3, 0]], aspect: aspect)
+    }
+
+    /// The huddle (radial huddle design): a high three-quarter view over `local`'s half from
+    /// behind their back line and off the near sideline, the net across the top. All six of
+    /// `local`'s players stand in view below the top bar, with room around them for the ring.
+    func huddleShot(_ s: GameState, local: TeamSide) -> CameraShot {
+        let dir = local.dir
+        let shot = CameraShot(position: [-dir * 14.5, 11.5, 7.5], target: [-dir * 4.4, 0, 0.6], fov: 40)
+        let lineup = s.lineups[local.rawValue]
+        var points = Self.courtCorners(local)
+        for (_, id) in lineup.onCourt(isServing: s.isServing(local)) {
+            guard let m = s.motion[id] else { continue }
+            let h = s.rosters[local.rawValue][id].heightM
+            points += [[m.pos.x, 0, m.pos.z], [m.pos.x, h + 0.9, m.pos.z]]
+        }
+        return shot.fitting(points, aspect: aspect, edge: 0.9, top: min(aimBands.top, 0.92) - 0.06, bottom: 0.88)
     }
 
     /// Low behind the hitter on their side, toward the near sideline, looking over the net at the
@@ -276,6 +297,7 @@ final class CameraDirector {
             case .killFinish: 5
             case .serve, .receive: 4
             case .wide: 2.4
+            case .huddle: 2.2
             }
             current = current.mixed(want, Float(1 - exp(-rate * max(dt, 0))))
         }

@@ -35,20 +35,20 @@ import Testing
         #expect(quiet.sink.sent[0].time == 20.2)
     }
 
-    /// Review Focus 2: taps on the switch strip or the huddle chips during a live window never
-    /// count as timing taps.
+    /// Review Focus 2: taps on the menu button or READY during a live window never count as
+    /// timing taps.
     @Test func excludedRectsIgnored() {
         let rig = WindowRig()
         let layout = phoneLayouts[1]
-        let strip = layout.stripRect
-        rig.translator.excludedRects = [strip, CGRect(x: 20, y: 60, width: 360, height: 290)]
+        rig.translator.excludedRects = [layout.menuRect, layout.readyRect]
         rig.open(.receive, 3, athlete: rig.home(.z1))
-        for (i, p) in [CGPoint(x: strip.midX, y: strip.midY), CGPoint(x: 100, y: 200)].enumerated() {
+        for (i, r) in [layout.menuRect, layout.readyRect].enumerated() {
+            let p = CGPoint(x: r.midX, y: r.midY)
             rig.translator.began(p, t: 5, touch: i)
             rig.translator.ended(p, t: 5.05, touch: i)
         }
         #expect(rig.sink.sent.isEmpty)
-        // Off the strip, the same tap is the pass.
+        // Off them, the same tap is the pass.
         rig.translator.began(CGPoint(x: 600, y: 150), t: 5.1, touch: 9)
         #expect(rig.sink.actions == [.tap(contact: ContactID(raw: 3))])
     }

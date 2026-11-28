@@ -50,7 +50,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
     }
 
     /// Review Focus 5: on an SE and a 17 Pro, the HUD's fixed pieces (the menu button, prompt,
-    /// score and switch strip) never cover the court you aim on during an owned serve or attack.
+    /// and score) never cover, and it stays above the thumbs' room, the court you aim on during an owned serve or attack.
     @Test func hudClearsTheCourtYouAimOn() {
         for layout in phoneLayouts {
             let director = CameraDirector()
@@ -69,7 +69,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
                 checked += 1
                 // Their court lies between the bands, so no fixed rect (all in the bands) touches it.
                 for c in corners {
-                    #expect(c.y > HUDLayout.topBand && c.y < layout.stripRect.minY, "\(window) \(layout.size): \(c)")
+                    #expect(c.y > HUDLayout.topBand && c.y < layout.courtBottom, "\(window) \(layout.size): \(c)")
                     #expect(c.x >= 0 && c.x <= layout.size.width)
                 }
                 let top = corners.map(\.y).min()!, bottom = corners.map(\.y).max()!
@@ -105,7 +105,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
     }
 
     /// Your own serve: the server from the waist up and the toss's contact point are on screen,
-    /// above the switch strip, with their court in view (the bottom-edge cut, fixed).
+    /// above the thumbs' room, with their court in view (the bottom-edge cut, fixed).
     @Test func ownServeShowsServerAndToss() {
         for layout in phoneLayouts {
             for local in TeamSide.allCases {
@@ -126,7 +126,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
                             Issue.record("server point behind the camera")
                             return
                         }
-                        #expect(q.x > 0 && q.x < layout.size.width && q.y > HUDLayout.topBand && q.y < layout.stripRect.minY,
+                        #expect(q.x > 0 && q.x < layout.size.width && q.y > HUDLayout.topBand && q.y < layout.courtBottom,
                                 "\(layout.size) \(p) at \(q)")
                     }
                     checked += 1
@@ -223,6 +223,40 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
         }
     }
 
+    /// The huddle looks down over your own half: your six, feet to head, on screen below the top
+    /// bar, the net in the upper half. With nobody playing it stays wide.
+    @Test func huddleShotShowsYourSix() {
+        for layout in phoneLayouts {
+            for local in TeamSide.allCases {
+                var s = GameState(settings: MatchSettings(), humans: [HumanSlot(id: soloHuman, team: local)])
+                Huddle.begin(&s)
+                let director = CameraDirector(ownership: HumanOwnership(human: soloHuman, side: local))
+                director.aspect = Float(layout.size.width / layout.size.height)
+                director.aimBands = layout.aimBands
+                let (kind, shot) = director.pick(s, [])
+                #expect(kind == .huddle)
+                let view = ScreenProjector(shot: shot, size: layout.size)
+                for (_, id) in s.lineups[local.rawValue].onCourt(isServing: s.isServing(local)) {
+                    let m = s.motion[id]!
+                    let h = s.rosters[local.rawValue][id].heightM
+                    for y in [Float(0), h + 0.5] {
+                        guard let q = view.point(m.pos, height: y) else {
+                            Issue.record("\(id) behind the camera")
+                            continue
+                        }
+                        #expect(q.x > 8 && q.x < layout.size.width - 8 && q.y > HUDLayout.topBand + 8 && q.y < layout.size.height - 8,
+                                "\(layout.size) \(local) \(id) at \(q)")
+                    }
+                }
+                let net = view.point(SIMD3<Float>(0, 0, 0))!
+                #expect(net.y < layout.size.height / 2, "net at \(net)")
+            }
+        }
+        var s = GameState(settings: MatchSettings())
+        Huddle.begin(&s)
+        #expect(CameraDirector().pick(s, []).kind == .wide)
+    }
+
     @Test func projectionMatchesTheView() {
         let shot = CameraShot(position: [0, 0, 10], target: [0, 0, 0], fov: 90)
         // Straight ahead is the center; 45° up at the top edge; 45°·aspect across at the side.
@@ -236,7 +270,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
         #expect(wide.fov > 40 && wide.fov <= 75)
         #expect(abs(wide.project([15, 0, 0], aspect: 2)!.x - 1) < 1e-3)
         #expect(narrow.fitting([[1, 0, 0]], aspect: 2).fov == 40)
-        // Below the view, the bottom margin keeps room for the switch strip.
+        // Below the view, the bottom margin keeps room for the thumbs.
         let low = narrow.fitting([[0, -5, 0]], aspect: 2, bottom: 0.78)
         #expect(abs(low.project([0, -5, 0], aspect: 2)!.y + 0.78) < 1e-3)
     }

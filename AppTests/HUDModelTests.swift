@@ -110,76 +110,6 @@ import Testing
         #expect(hud.setLabels.isEmpty)
     }
 
-    /// The strip lists the six on court with the libero swapped in, then BALL, and lights the
-    /// one you control.
-    @Test func stripMatchesRotation() {
-        let rig = WindowRig()
-        let lineup = rig.s.lineups[0]
-        let court = lineup.onCourt(isServing: rig.s.isServing(.home))
-        let order: [Zone] = [.z4, .z3, .z2, .z5, .z6, .z1]
-        let (hud, sink) = model(rig)
-        hud.update(.init(live: rig.s, view: rig.view))
-        #expect(hud.strip.map(\.pick) == order.map { .athlete(court[$0]!) } + [.ball])
-        // The libero is on, the middle they replace isn't.
-        let onCourt = Set(court.values)
-        #expect(onCourt.contains(lineup.libero) == court.values.contains(lineup.libero))
-        let backMiddles = Zone.allCases.filter { !$0.isFrontRow }.map { lineup.baseOccupant($0) }
-            .filter { rig.s.rosters[0][$0].position == .middle }
-        for m in backMiddles where onCourt.contains(lineup.libero) { #expect(!onCourt.contains(m)) }
-        let a = rig.s.rosters[0][court[.z4]!]
-        #expect(hud.strip[0].text == "#\(a.number) \(a.position.tag)")
-        // Following the ball with nothing coming: BALL is lit.
-        #expect(hud.strip.filter(\.lit).map(\.pick) == [.ball])
-
-        // Playing the outside: their chip is lit, as `controlled(by:)` says.
-        let oh = court[.z4]!
-        rig.s.humans[0].pick = .athlete(oh)
-        hud.update(.init(live: rig.s, view: rig.view))
-        #expect(controlled(by: soloHuman, rig.s) == oh)
-        #expect(hud.strip.filter(\.lit).map(\.pick) == [.athlete(oh)])
-        #expect(hud.arrowAthlete == oh)
-        // A tap switches, at once on the strip.
-        hud.tapStrip(.athlete(court[.z1]!))
-        #expect(sink.actions == [.switchTo(.athlete(court[.z1]!))])
-        #expect(hud.strip.filter(\.lit).map(\.pick) == [.athlete(court[.z1]!)])
-    }
-
-    /// Tapping the outside's call chip three times cycles 4 → GO → HUT → 32 and sends the calls.
-    @Test func huddleCyclesCalls() {
-        let rig = WindowRig()
-        Huddle.begin(&rig.s)
-        let (hud, sink) = model(rig)
-        hud.update(.init(live: rig.s, view: rig.view))
-        guard let huddle = hud.huddle else {
-            Issue.record("no huddle")
-            return
-        }
-        #expect(huddle.spots.count == 6)
-        #expect(hud.strip.isEmpty)
-        guard let oh = huddle.spots.first(where: { rig.s.rosters[0][$0.id].position == .outside && $0.zone.isFrontRow }) else {
-            Issue.record("no front-row outside")
-            return
-        }
-        #expect(oh.call == .four)
-        for _ in 0..<3 { hud.tapCall(oh.id) }
-        #expect(sink.actions == [.call(oh.id, .go), .call(oh.id, .hut), .call(oh.id, .thirtyTwo)])
-        #expect(hud.huddle?.spots.first { $0.id == oh.id }?.call == .thirtyTwo)
-        // SpikeCore takes them; the chip keeps showing the state's call.
-        for a in sink.actions { #expect(Huddle.apply(a, from: soloHuman, &rig.s)) }
-        hud.update(.init(live: rig.s, view: rig.view))
-        #expect(hud.huddle?.spots.first { $0.id == oh.id }?.call == .thirtyTwo)
-        // A long press says what it is.
-        hud.showMeaning(oh.id)
-        #expect(hud.huddle?.meaning == PlayCall.thirtyTwo.meaning)
-        // Picks and GO.
-        hud.tapPick(.athlete(oh.id))
-        #expect(hud.huddle?.spots.first { $0.id == oh.id }?.picked == true)
-        #expect(hud.huddle?.ballPicked == false)
-        hud.tapReady()
-        #expect(sink.actions.suffix(2) == [.pick(.athlete(oh.id)), .ready])
-        #expect(hud.huddle?.ready == true)
-    }
-
     /// The prompts are the playtests' words exactly.
     @Test func promptsExact() {
         let rig = WindowRig()
@@ -226,14 +156,4 @@ import Testing
         #expect(HUDModel.banner(for: .point(.home, .attackError)) == nil)
     }
 
-    /// Every player gets a "#7 OH" tag; nobody playing means no strip and no arrow.
-    @Test func tagsForAllTwelve() {
-        let s = GameState(settings: MatchSettings())
-        let hud = HUDModel(human: nil, ownership: .nobody)
-        let view = ScreenProjector(shot: CameraDirector.wideSideline, size: CGSize(width: 874, height: 402))
-        hud.update(.init(live: s, view: view))
-        #expect(hud.tags.count == 12)
-        #expect(Set(hud.tags.map(\.text)).count >= 8)
-        #expect(hud.strip.isEmpty && hud.arrowAthlete == nil && hud.prompt == nil)
-    }
 }

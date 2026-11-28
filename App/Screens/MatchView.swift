@@ -47,7 +47,7 @@ enum MatchMode: Equatable {
     }
 }
 
-/// A match on screen: the court, the HUD, the switch strip and the huddle over it, and the result
+/// A match on screen: the court, the HUD and the huddle on the court over it, and the result
 /// when a solo match ends.
 struct MatchView: View {
     let exit: () -> Void
@@ -89,18 +89,8 @@ struct MatchView: View {
         return ZStack(alignment: .topLeading) {
             MatchARView(host: host)
             HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, menu: leave)
-            if !hud.strip.isEmpty {
-                SwitchStrip(chips: hud.strip, tap: hud.tapStrip)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(MatchView.space)) } action: { host.stripFrame = $0 }
-                    .onDisappear { host.stripFrame = nil }
-                    .position(x: layout.stripRect.midX, y: layout.stripRect.midY)
-            }
-            if let huddle = hud.huddle, !huddle.ready {
-                HuddleView(huddle: huddle, pick: hud.tapPick, cycle: hud.tapCall, explain: hud.showMeaning, ready: hud.tapReady)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(MatchView.space)) } action: { host.huddleFrame = $0 }
-                    .onDisappear { host.huddleFrame = nil }
-                    .position(x: layout.leading + HuddleView.width / 2,
-                              y: HUDLayout.topBand + (layout.size.height - HUDLayout.topBand) / 2)
+            if let huddle = hud.huddle {
+                HuddleOverlay(model: hud, huddle: huddle, layout: layout)
                     .transition(.opacity)
             }
             if let banner = host.net.state.banner {
@@ -245,11 +235,8 @@ final class MatchHost {
     /// The network banner, for a match on the same Wi-Fi.
     let net = NetStatus()
 
-    /// The view's size and the HUD's frames, from SwiftUI: the strip and the huddle never take
-    /// timing taps.
+    /// The view's size, from SwiftUI.
     var viewSize: CGSize = .zero { didSet { relayout() } }
-    var stripFrame: CGRect? { didSet { excludeRects() } }
-    var huddleFrame: CGRect? { didSet { excludeRects() } }
 
     private let makeClient: ClientFactory
     private weak var arView: ARView?
@@ -282,6 +269,7 @@ final class MatchHost {
         }
         translator?.send = { [weak self] action, time in self?.send(action, at: time) }
         hud.send = { [weak self] action in self?.send(action, at: CACurrentMediaTime()) }
+        if let n = mode.network { hud.nickname = { [n] in n.nickname(for: $0) } }
     }
 
     /// The solo client: SpikeCore stepped right here.
@@ -316,8 +304,7 @@ final class MatchHost {
         scene.apply(director.current)
         if let translator {
             haptics = Haptics()
-            let controller = ControllerInput(translator: translator, strip: { [weak self] in self?.hud.strip ?? [] },
-                                             switchTo: { [weak self] in self?.hud.tapStrip($0) })
+            let controller = ControllerInput(translator: translator, hud: hud)
             controller.start()
             self.controller = controller
             if mode.robotPlays { demo = DemoFinger(translator: translator, ownership: ownership) }
@@ -378,12 +365,12 @@ final class MatchHost {
         excludeRects()
     }
 
+    /// The menu button and READY never take timing taps. (The huddle's overlay takes its own
+    /// taps, above the court.)
     private func excludeRects() {
         let layout = hud.layout
-        // Only what's on screen: a huddle that closed takes no taps.
-        let strip = hud.strip.isEmpty ? nil : stripFrame
-        let huddle = hud.huddle.map { $0.ready } == false ? huddleFrame : nil
-        let rects = [strip, huddle, layout.menuRect].compactMap { $0 }.map { $0.insetBy(dx: -4, dy: -4) }
+        let ready = hud.huddle == nil ? nil : layout.readyRect
+        let rects = [layout.menuRect, ready].compactMap { $0 }.map { $0.insetBy(dx: -4, dy: -4) }
         if translator?.excludedRects != rects { translator?.excludedRects = rects }
     }
 
