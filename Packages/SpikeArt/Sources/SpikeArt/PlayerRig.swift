@@ -44,6 +44,7 @@ public final class PlayerRig {
     /// An official's fingers, per hand (shown for the finger signals), and a line judge's flag.
     var fingers: [[Entity]] = [[], []]
     var flag: Entity?
+    var card: Entity?
 
     // Proportions at the reference height, in meters.
     enum Dim {
@@ -274,6 +275,18 @@ public final class PlayerRig {
                 fingers[side].append(f)
             }
         }
+        if o.hasWhistle {
+            // A yellow card, palmed until it's shown.
+            // Cartoon-sized and held upright whatever the arm does; crossed, so it reads from the
+            // side as well as the front.
+            var cardMesh = LowPolyMesh.box([0.15, 0.21, 0.014], center: [0, 0.13, 0.02])
+            cardMesh.append(.box([0.014, 0.21, 0.15], center: [0, 0.13, 0.02]))
+            let c = part(cardMesh, Palette.Official.yellowCard, outline: true, name: "yellowCard")
+            c.position = [0, -Dim.forearm - 0.04, 0]
+            c.isEnabled = false
+            elbow[1].addChild(c)
+            card = c
+        }
         if o.holdsFlag {
             let f = LineFlag.make(style: style)
             f.position = [0, -Dim.forearm - 0.04, 0]
@@ -397,6 +410,11 @@ public final class PlayerRig {
             for (i, f) in fingers[side].enumerated() where f.isEnabled != order.contains(i) {
                 f.isEnabled = order.contains(i)
             }
+        }
+        if let card {
+            if card.isEnabled != s.showCard { card.isEnabled = s.showCard }
+            // Upright and facing the way the chest does.
+            card.orientation = Self.aim(s.armR.lower).inverse
         }
         if let flag {
             // The flag on along the forearm, or held along `flagDir` (in the torso's frame).

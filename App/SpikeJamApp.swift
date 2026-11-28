@@ -27,7 +27,8 @@ struct SpikeJamApp: App {
 /// firewall turns away UDP to the Mac's own network address.
 ///
 /// For art screenshots, `-cam px,py,pz,tx,ty,tz,fov` pins the match camera at (px, py, pz) looking at
-/// (tx, ty, tz) with a vertical field of view of `fov` degrees.
+/// (tx, ty, tz) with a vertical field of view of `fov` degrees, and `-seed <n>` starts `-demo autoplay`
+/// from match seed n.
 struct LaunchOptions: Equatable {
     enum Demo: String { case autoplay, solo, assist }
 
@@ -39,6 +40,8 @@ struct LaunchOptions: Equatable {
     var camera: CameraShot?
     /// `-settings`: the start screen opens with the settings sheet up.
     var settings = false
+    /// `-seed <n>`: the first autoplay match's seed.
+    var seed: UInt64?
 
     init(arguments: [String]) {
         if let i = arguments.firstIndex(of: "-port"), i + 1 < arguments.count { port = UInt16(arguments[i + 1]) }
@@ -53,6 +56,7 @@ struct LaunchOptions: Equatable {
             if v.count == 7 { camera = CameraShot(position: [v[0], v[1], v[2]], target: [v[3], v[4], v[5]], fov: v[6]) }
         }
         settings = arguments.contains("-settings")
+        if let i = arguments.firstIndex(of: "-seed"), i + 1 < arguments.count { seed = UInt64(arguments[i + 1]) }
         auto = arguments.contains("-auto")
         robot = arguments.contains("-robot")
     }

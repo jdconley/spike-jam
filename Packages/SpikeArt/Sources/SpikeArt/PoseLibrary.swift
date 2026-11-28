@@ -41,6 +41,8 @@ struct PoseSpec {
     var fingersR = 0
     /// Where a line judge's flag points, in the torso's frame; nil is along the forearm.
     var flagDir: SIMD3<Float>?
+    /// A referee's yellow card, in the right hand.
+    var showCard = false
 
     /// The same pose with left and right swapped.
     var mirrored: PoseSpec {
@@ -53,6 +55,8 @@ struct PoseSpec {
         m.fingersL = fingersR
         m.fingersR = fingersL
         m.flagDir = flagDir.map { $0 * [-1, 1, 1] }
+        // The card stays in the right hand.
+        m.showCard = false
         return m
     }
 }
@@ -167,6 +171,61 @@ enum PoseLibrary {
             s.legL = .swing(-0.15 * p, bend: -0.2, out: 0.1)
             s.legR = LimbSpec.swing(0.9 - 0.7 * p, bend: -1.2 + 0.6 * p, out: 0.12).mirrored
             s.toePoint = 0.8
+
+        case .armWave:
+            // Both arms flailing overhead, out of step with each other.
+            let a = sinf(2 * .pi * p), b = sinf(2 * .pi * p + 2.1)
+            s.armL = LimbSpec(upper: simd_normalize([0.55 + 0.35 * a, 0.75, 0.2 + 0.25 * b]),
+                              lower: simd_normalize([0.2 + 0.6 * b, 0.9, 0.3]))
+            s.armR = LimbSpec(upper: simd_normalize([0.55 + 0.35 * b, 0.75, 0.2 + 0.25 * a]),
+                              lower: simd_normalize([0.2 + 0.6 * a, 0.9, 0.3])).mirrored
+            s.spineLean = 0.1 + 0.08 * a
+            s.spineTwist = 0.15 * b
+            s.headPitch = 0.25
+            s.legL = .swing(0.1, bend: -0.2, out: 0.12)
+            s.legR = LimbSpec.swing(0.05, bend: -0.15, out: 0.12).mirrored
+
+        case .stomp:
+            // A knee up and down, fists pumping at the floor.
+            let up = max(0, sinf(2 * .pi * p))
+            s.legL = .swing(0.15 + 1.1 * up, bend: -0.3 - 1.2 * up, out: 0.08)
+            s.legR = LimbSpec.swing(0.05, bend: -0.25, out: 0.08).mirrored
+            let fists = LimbSpec(upper: simd_normalize([0.35, -0.45 - 0.3 * up, 0.5]), lower: simd_normalize([0.05, -0.8, 0.4]))
+            s.armL = fists
+            s.armR = fists.mirrored
+            s.spineLean = 0.35 + 0.15 * up
+            s.headPitch = 0.1
+
+        case .pointDown:
+            // Leaning in, jabbing a finger at the floor, the other fist on the hip.
+            let jab = 0.08 * sinf(2 * .pi * 2 * p)
+            s.armR = LimbSpec(upper: simd_normalize([-0.3, -0.55 - jab, 0.75]), lower: simd_normalize([-0.25, -0.9 - jab, 0.45]))
+            s.armL = LimbSpec(upper: simd_normalize([0.8, -0.55, -0.1]), lower: simd_normalize([-0.6, 0.1, 0.3]))
+            s.spineLean = 0.45
+            s.spineTwist = -0.2
+            s.headPitch = 0.55
+            s.legL = .swing(0.35, bend: -0.45, out: 0.1)
+            s.legR = LimbSpec.swing(-0.1, bend: -0.2, out: 0.1).mirrored
+
+        case .handsOnHead:
+            // Hands clamped on the head, swaying.
+            let sway = 0.12 * sinf(2 * .pi * p)
+            s.armL = LimbSpec(upper: simd_normalize([0.85, 0.5, 0.15]), lower: simd_normalize([-0.6, 0.75, 0.05]))
+            s.armR = s.armL.mirrored
+            s.spineLean = -0.2 + sway
+            s.spineTwist = sway
+            s.headPitch = 0.45
+            s.legL = .swing(0.05, bend: -0.1, out: 0.1)
+            s.legR = LimbSpec.swing(0.05, bend: -0.1, out: 0.1).mirrored
+
+        case .kick:
+            // A swing of the leg at the floor, arms flung back.
+            let k = sinf(.pi * p)
+            s.legR = LimbSpec.swing(-0.4 + 1.3 * k, bend: -0.6 + 0.5 * k, out: 0.08).mirrored
+            s.legL = .swing(0.05, bend: -0.25, out: 0.08)
+            s.armL = .swing(-0.6 * k, bend: 0.4, out: 0.3)
+            s.armR = LimbSpec.swing(-0.6 * k, bend: 0.4, out: 0.3).mirrored
+            s.spineLean = -0.1 + 0.2 * k
 
         case .celebrate:
             // Fists up in a V, bouncing.

@@ -21,6 +21,11 @@ struct ScoreLine: Equatable {
     var home = 0
     var away = 0
     var serving: TeamSide = .home
+    /// Jersey numbers shown a yellow card this set, by team (a warning, no penalty).
+    var homeCards: [Int] = []
+    var awayCards: [Int] = []
+
+    func cards(_ side: TeamSide) -> [Int] { side == .home ? homeCards : awayCards }
 }
 
 /// Everything the HUD draws (spec §4.4), derived each frame from the match: the score, the
@@ -245,7 +250,11 @@ final class HUDModel {
         let drawn = f.drawn
         let side = ownership.localSide
 
-        set(\.score, ScoreLine(home: drawn.score.points(.home), away: drawn.score.points(.away), serving: drawn.score.serving))
+        let cards = { (side: TeamSide) in
+            drawn.disputes.cards.filter { $0.team == side }.map { drawn.rosters[side.rawValue][$0].number }
+        }
+        set(\.score, ScoreLine(home: drawn.score.points(.home), away: drawn.score.points(.away), serving: drawn.score.serving,
+                               homeCards: cards(.home), awayCards: cards(.away)))
 
         // Where each drawn player stands on screen, above their head.
         let a = Float(min(max(f.alpha, 0), 1))

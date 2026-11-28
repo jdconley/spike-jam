@@ -42,7 +42,8 @@ public enum Wire {
     /// The most bytes a packet may have, so nothing fragments (spec §5.4).
     public static let maxPacket = 1200
     /// The protocol version guests say hello with.
-    public static let version = 1
+    /// 2: disputes with the referee (`Phase.dispute`, `DynamicState.disputes`).
+    public static let version = 2
 
     public static func encode(_ m: Message) throws -> Data {
         Data([format] + (try BinaryEncoder().encode(m)))

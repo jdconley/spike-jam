@@ -304,6 +304,10 @@ extension Tuning {
     /// and call, so 10 s, ended early once every human is ready. It never
     /// pauses the game.
     public static let huddleSeconds: Double = 10.0
+    /// A dispute with the referee, at most (`Disputes`).
+    public static let disputeSeconds: Double = 20.0
+    /// Its last seconds, when the arguers walk back to their places.
+    public static let disputeWalkBack: Double = 3.0
 }
 
 // MARK: - On fire (spec §4.4, from the spike; the builder tunes them).

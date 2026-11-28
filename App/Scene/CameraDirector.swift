@@ -68,7 +68,7 @@ struct CameraShot: Equatable, Sendable {
 @MainActor
 final class CameraDirector {
     enum Kind: Equatable, Sendable {
-        case wide, serve, receive, swoop, killFinish, huddle
+        case wide, serve, receive, swoop, killFinish, huddle, dispute
     }
 
     /// The whole court from high on the near sideline, home on the left.
@@ -153,10 +153,33 @@ final class CameraDirector {
             // The huddle on the court: looking down over your own half, where you tap a player.
             if let local = ownership.localSide { return (.huddle, huddleShot(s, local: local)) }
             return (.wide, Self.wideSideline)
+        case .dispute:
+            finish = nil
+            // A player arguing with the first referee: the two of them, close.
+            if let d = s.disputes.current { return (.dispute, disputeShot(s, d)) }
+            return (.wide, Self.wideSideline)
         default:
             finish = nil
             return (.wide, Self.wideSideline)
         }
+    }
+
+    /// The argument: a two-shot from the arguer's side of the court, low and close, of them and
+    /// the first referee up on the stand, with room above their heads for the speech bubbles.
+    func disputeShot(_ s: GameState, _ d: Dispute) -> CameraShot {
+        let spot = Choreographer.disputeSpot(team: d.arguer.team, second: false)
+        let ref = Officiating.post(.first, netHeight: SceneMapping.netHeight(s.settings)).position
+        let refHead = ref + [0, Officiating.height(.first), 0]
+        // Side-on to the two of them, from the free zone behind the stand, the court beyond.
+        let player = SIMD2<Float>(spot.x, spot.z), stand = SIMD2<Float>(ref.x, ref.z)
+        let mid = (player + stand) / 2
+        let along = simd_normalize(stand - player)
+        var side = SIMD2<Float>(-along.y, along.x)
+        if side.y > 0 { side = -side }
+        let at = mid + side * 3.4 + along * 0.2
+        let shot = CameraShot(position: [at.x, 2.3, at.y], target: [mid.x, 2.0, mid.y], fov: 34)
+        return shot.fitting([[spot.x, 0, spot.z], [spot.x, 2.7, spot.z], refHead + [0, 1.1, 0], [ref.x, 0, ref.z]],
+                            aspect: aspect, edge: 0.8, top: 0.75, bottom: 0.85)
     }
 
     /// The serve as the local player sees it: from behind the server when it's their own team's
@@ -289,7 +312,7 @@ final class CameraDirector {
             }
         }
         let (next, want) = pick(s, events)
-        if (next == .serve || next == .receive) && kind != next {
+        if (next == .serve || next == .receive || next == .dispute) && kind != next {
             current = want
         } else {
             let rate: Double = switch next {
@@ -298,6 +321,7 @@ final class CameraDirector {
             case .serve, .receive: 4
             case .wide: 2.4
             case .huddle: 2.2
+            case .dispute: 3
             }
             current = current.mixed(want, Float(1 - exp(-rate * max(dt, 0))))
         }

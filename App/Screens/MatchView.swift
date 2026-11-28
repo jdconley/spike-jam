@@ -89,6 +89,7 @@ struct MatchView: View {
         return ZStack(alignment: .topLeading) {
             MatchARView(host: host)
             HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, menu: leave)
+            ArgumentOverlay(model: host.argument, size: layout.size)
             if let huddle = hud.huddle {
                 HuddleOverlay(model: hud, huddle: huddle, layout: layout)
                     .transition(.opacity)
@@ -229,6 +230,11 @@ final class MatchHost {
     /// The referees and line judges (presentation only), and the sneakers on the floor.
     let officials = OfficialsView()
     private var squeaks = Squeaks()
+    /// A player arguing a call with the referee: the scene, and its bubbles.
+    let argument = ArgumentHUD()
+    private var arguing = ArgumentPlayer()
+    /// This phone tapped to skip the argument on now (its start tick).
+    private var skipped: Int?
     private(set) var loop: GameLoop?
     private(set) var controller: ControllerInput?
     private(set) var demo: DemoFinger?
@@ -264,6 +270,7 @@ final class MatchHost {
             human = mode.localSide == nil ? nil : Self.soloHuman
         }
         settings = mode.settings
+        if mode == .autoplay, let seed = LaunchOptions(arguments: ProcessInfo.processInfo.arguments).seed { settings.seed = seed }
         ownership = HumanOwnership(human: human, side: mode.localSide)
         director = CameraDirector(ownership: ownership)
         hud = HUDModel(human: human, ownership: ownership)
@@ -303,7 +310,11 @@ final class MatchHost {
         let loop = GameLoop(client: client)
         loop.onFrame = { [weak self] client, events in self?.frame(client, events) }
         loop.touches = translator
-        arView.onTouch = { [weak loop] phase, p, t, key in loop?.touch(phase, p, t: t, key: key) }
+        arView.onTouch = { [weak loop, weak self] phase, p, t, key in
+            // During an argument with the referee, a tap anywhere skips it.
+            if self?.skipArgument(phase) == true { return }
+            loop?.touch(phase, p, t: t, key: key)
+        }
         self.scene = scene
         self.loop = loop
         director.reset(to: client.current)
@@ -384,6 +395,17 @@ final class MatchHost {
         if translator?.excludedRects != rects { translator?.excludedRects = rects }
     }
 
+    /// Skips the argument on now, if there is one: true when the touch went to that.
+    private func skipArgument(_ phase: CourtARView.TouchPhase) -> Bool {
+        guard human != nil, case .dispute = loop?.client.current.phase,
+              let start = loop?.client.current.disputes.current?.startTick else { return false }
+        if phase == .began, skipped != start {
+            skipped = start
+            send(.ready, at: CACurrentMediaTime())
+        }
+        return true
+    }
+
     private func frame(_ client: any ClientLoop, _ events: [GameEvent]) {
         guard let scene else { return }
         if let n = mode.network {
@@ -400,6 +422,8 @@ final class MatchHost {
         translator?.update(live)
 
         let f = presentation.frame(prev: client.previous, cur: live, alpha: client.alpha, events: events)
+        let (scenePlay, argumentCues) = arguing.frame(f.cur, at: f.time)
+        scene.overrides = scenePlay?.players ?? [:]
         scene.update(prev: f.prev, cur: f.cur, alpha: f.alpha)
         if let v = arView, v.bounds.height > 0 {
             director.aspect = Float(v.bounds.width / v.bounds.height)
@@ -425,12 +449,19 @@ final class MatchHost {
         frame.alpha = f.alpha
         frame.shownEvents = f.events.map(\.event)
         hud.update(frame)
+        let canSkip = human != nil && scenePlay.map { skipped != $0.dispute.startTick } == true
+        argument.update(scenePlay, drawn: f.cur, view: view, canSkip: canSkip)
         excludeRects()
         translator?.labelTargets = hud.setLabels.map { ($0.id, CGRect(x: $0.at.x - 50, y: $0.at.y - 26, width: 100, height: 52)) }
 
         haptics?.play(Haptics.pulses(for: f.events, ownership: ownership, in: f.cur))
         var cues = Sounds.cues(for: f.events, ownership: ownership)
-        if officials.update(f.cur, events: f.events, time: f.time, ball: scene.ballPosition) { cues.append(.whistle(.serve)) }
+        let arguer = scenePlay.flatMap { p in f.cur.motion[p.dispute.arguer].map { SIMD3<Float>($0.pos.x, 1.6, $0.pos.z) } }
+        if officials.update(f.cur, events: f.events, time: f.time, ball: scene.ballPosition,
+                            overrides: scenePlay?.officials ?? [:], focus: arguer) {
+            cues.append(.whistle(.serve))
+        }
+        cues += argumentCues
         for s in squeaks.detect(prev: f.prev, cur: f.cur, events: f.events, local: ownership.controlled(in: f.cur)) {
             cues.append(.squeak(volume: Squeaks.volume(strength: s.strength, distance: simd_distance(s.position, shot.position))))
         }

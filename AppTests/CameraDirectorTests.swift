@@ -204,7 +204,8 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
                 #expect(simd_distance(pick.shot.target, [landing.x, 0.4, landing.z]) < 1e-4)
             }
         }
-        #expect(kinds == ["wide", "serve", "swoop", "killFinish"])
+        // And the two-shot of a player arguing a call with the referee.
+        #expect(kinds == ["wide", "serve", "swoop", "killFinish", "dispute"])
     }
 
     /// The eased camera cuts to the serve and otherwise moves smoothly: no frame jumps far.
@@ -214,7 +215,9 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
         var lastKind = CameraDirector.Kind.wide
         play(local: .home, seed: 5, seconds: 60) { s, events in
             let shot = director.frame(for: s, events: events, dt: Tuning.dt)
-            if let last, !(director.kind == .serve && lastKind != .serve) {
+            // It cuts to the serve and to an argument with the referee.
+            let cut = (director.kind == .serve || director.kind == .dispute) && lastKind != director.kind
+            if let last, !cut {
                 #expect(simd_distance(last.position, shot.position) < 2.5)
                 #expect(abs(last.fov - shot.fov) < 6)
             }

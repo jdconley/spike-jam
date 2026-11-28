@@ -5,6 +5,9 @@ public enum Phase: Codable, Equatable, Sendable {
     /// Between the dead ball and the next serve when humans play: picks and
     /// calls (spec §4.3). It runs to `untilTick` whatever anyone does.
     case huddle(untilTick: Int)
+    /// A player argues the call with the first referee (`Disputes`), between the dead ball and
+    /// the huddle (or the serve). It runs to `untilTick`, or until every human has tapped to skip.
+    case dispute(untilTick: Int)
     case matchOver
 }
 
@@ -188,6 +191,8 @@ public struct GameState: Codable, Equatable, Sendable {
     public var lastToucherHuman: [HumanID?]
     /// Streaks toward on fire, for the athletes who have one going.
     public var fire: [AthleteID: FireState]
+    /// Arguments with the referee, and the yellow cards they earned.
+    public var disputes: Disputes
 
     /// A match. With `humans`, their sides count as human sides
     /// (`MatchSettings.humanSides`).
@@ -200,6 +205,7 @@ public struct GameState: Codable, Equatable, Sendable {
         inputBuffer = []
         lastToucherHuman = [nil, nil]
         fire = [:]
+        disputes = Disputes()
         var rng = SeededRNG(seed: settings.seed)
         let rosters = TeamSide.allCases.map { side in
             RosterGenerator.make(team: side, gameType: settings.gameType, system: settings.team(side).system, rng: &rng)
@@ -297,7 +303,7 @@ extension GameState {
     enum CodingKeys: String, CodingKey {
         case tick, settings, rosters, lineups, score, rng, phase, ball, pending, motion, serveTick, lastTouch
         case touchesThisSide, rallyCount, lastFlightWasNetError, calls, notes, humans, nextContactID
-        case inputBuffer, lastToucherHuman, fire
+        case inputBuffer, lastToucherHuman, fire, disputes
     }
 
     struct Streak: Codable {
@@ -336,6 +342,7 @@ extension GameState {
         lastToucherHuman = try c.decode([HumanID?].self, forKey: .lastToucherHuman)
         let streaks = try c.decode([Streak].self, forKey: .fire)
         fire = Dictionary(streaks.map { ($0.id, $0.fire) }, uniquingKeysWith: { _, last in last })
+        disputes = try c.decode(Disputes.self, forKey: .disputes)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -368,5 +375,6 @@ extension GameState {
             .sorted { ($0.key.team.rawValue, $0.key.index) < ($1.key.team.rawValue, $1.key.index) }
             .map { Streak(id: $0.key, fire: $0.value) }
         try c.encode(streaks, forKey: .fire)
+        try c.encode(disputes, forKey: .disputes)
     }
 }
