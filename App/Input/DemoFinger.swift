@@ -107,9 +107,12 @@ final class DemoFinger {
                 break
             }
             let hitter = hitters[Int.random(in: 0..<hitters.count, using: &rng)]
-            queue.append(Step(time: act, phase: .down, target: .athlete(setter)))
-            queue.append(Step(time: act + 0.03, phase: .move, target: .toward(hitter, by: 50)))
-            queue.append(Step(time: act + 0.06, phase: .up, target: .here))
+            // A short drag first, so the floor lights the lane, then the swipe before SpikeCore's
+            // grace runs out (the set is timed from the finger going down).
+            queue.append(Step(time: act - 0.03, phase: .down, target: .athlete(setter)))
+            queue.append(Step(time: act - 0.01, phase: .move, target: .toward(hitter, by: 14)))
+            queue.append(Step(time: act + 0.05, phase: .move, target: .toward(hitter, by: 40)))
+            queue.append(Step(time: act + 0.08, phase: .up, target: .here))
         case .attack:
             let deep = rng.chance(0.85)
             let spot = deep ? LocalSpot(d: Float.random(in: 4...8, using: &rng), l: Float.random(in: -3.5...3.5, using: &rng))

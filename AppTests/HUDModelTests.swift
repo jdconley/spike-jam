@@ -110,17 +110,17 @@ import Testing
         #expect(hud.setLabels.isEmpty)
     }
 
-    /// The prompts are the playtests' words exactly.
+    /// The prompts: short, since the floor shows how to aim and set.
     @Test func promptsExact() {
         let rig = WindowRig()
         let (hud, _) = model(rig)
         rig.open(.serve, 2, athlete: rig.s.lineups[0].server(), inTicks: 300)
         hud.update(.init(live: rig.s, view: rig.view))
-        #expect(hud.prompt == "TAP TO TOSS • DRAG TO AIM • LET GO ON THE RING")
+        #expect(hud.prompt == "TAP TO TOSS")
         #expect(hud.ring == nil) // no ring until the toss is up
         rig.s.inputBuffer = [PlayerInput(human: soloHuman, tick: rig.s.tick, action: .press(contact: ContactID(raw: 2)))]
         hud.update(.init(live: rig.s, view: rig.view))
-        #expect(hud.prompt == "DRAG TO AIM • LET GO ON THE RING")
+        #expect(hud.prompt == "AIM!")
         rig.s.inputBuffer.append(PlayerInput(human: soloHuman, tick: rig.s.tick + 3, action: .release(contact: ContactID(raw: 2), aim: nil)))
         hud.update(.init(live: rig.s, view: rig.view))
         #expect(hud.prompt == "FLOAT! TAP THEIR COURT ON THE RING")
@@ -128,11 +128,15 @@ import Testing
         rig.closeAll()
         let w = rig.open(.attack, 3, athlete: rig.home(.z4))
         hud.update(.init(live: rig.s, view: rig.view))
-        #expect(hud.prompt == "TOUCH THEIR COURT WHERE YOU WANT IT")
+        #expect(hud.prompt == "AIM!")
         let aim = TouchTranslator.Aim(contact: w.id, kind: .attack, point: rig.onTheirCourt(), floor: Vec2(x: -4, z: 0))
         hud.update(.init(live: rig.s, view: rig.view, aim: aim))
-        #expect(hud.prompt == "LET GO WHEN THE RING CLOSES • NEAR THE NET = TIP")
+        #expect(hud.prompt == "AIM!")
         #expect(hud.reticle != nil)
+        rig.closeAll()
+        rig.open(.set, 4, athlete: rig.s.lineups[0].settingSetter(isServing: rig.s.isServing(.home)))
+        hud.update(.init(live: rig.s, view: rig.view))
+        #expect(hud.prompt == "SET!")
     }
 
     /// A judged touch flashes its grade; banners name the big moments.

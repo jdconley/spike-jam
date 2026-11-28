@@ -46,8 +46,17 @@ final class TouchTranslator {
         var floor: Vec2?
     }
 
+    /// A set touch in progress: the hitter the compass points at, once the finger has moved.
+    struct SetAim: Equatable {
+        var contact: ContactID
+        /// Nil until the finger moves `previewDistance`.
+        var hitter: AthleteID?
+    }
+
     /// How far a finger moves before it's a swipe, in points.
     static let swipeDistance: CGFloat = 28
+    /// How far a set finger moves before the floor shows the hitter it points at.
+    static let previewDistance: CGFloat = 6
 
     let human: HumanID
     let ownership: HumanOwnership
@@ -82,6 +91,16 @@ final class TouchTranslator {
         for t in touches.values where !t.done {
             guard let w = t.window, w.kind == .serve || w.kind == .attack, ownership.isOpen(w.id) else { continue }
             return Aim(contact: w.id, kind: w.kind, point: t.last, floor: aimSpot(t.last))
+        }
+        return nil
+    }
+
+    /// The set being swiped, if any: the floor lights the lane to the hitter it points at.
+    var setAim: SetAim? {
+        for t in touches.values where !t.done {
+            guard let w = t.window, w.kind == .set, ownership.isOpen(w.id) else { continue }
+            let moved = hypot(t.last.x - t.start.x, t.last.y - t.start.y) >= Self.previewDistance
+            return SetAim(contact: w.id, hitter: moved ? compassPick(w, from: t.start, to: t.last) : nil)
         }
         return nil
     }
@@ -196,13 +215,20 @@ final class TouchTranslator {
         guard let touch = touches[key], !touch.done, let w = touch.window, ownership.isOpen(w.id) else { return }
         touches[key]?.done = true
         var hitter: AthleteID?
-        if let end, let setter = w.athlete, let origin = screen(setter) {
-            hitter = SetCompass.pick(swipeFrom: touch.start, to: end, origin: origin, hitters: setHitters(w))
-        } else if end == nil {
+        if let end {
+            hitter = compassPick(w, from: touch.start, to: end)
+        } else {
             hitter = labelHit(touch.last) ?? labelHit(start)
         }
         let action: InputAction = hitter.map { .setTo(contact: w.id, hitter: $0) } ?? .tap(contact: w.id)
         act(w, action, at: touch.startTime)
+    }
+
+    /// The hitter a set swipe from `start` to `end` points at: the compass from the setter over
+    /// the live hitters. The floor's highlight and the set itself both come from here.
+    func compassPick(_ w: OwnedWindow, from start: CGPoint, to end: CGPoint) -> AthleteID? {
+        guard let setter = w.athlete, let origin = screen(setter) else { return nil }
+        return SetCompass.pick(swipeFrom: start, to: end, origin: origin, hitters: setHitters(w))
     }
 
     /// The aim under screen point `p`, if it's on the other team's court.

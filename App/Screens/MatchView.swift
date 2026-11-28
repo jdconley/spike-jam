@@ -229,6 +229,9 @@ final class MatchHost {
     private(set) var scene: CourtScene?
     /// The referees and line judges (presentation only), and the sneakers on the floor.
     let officials = OfficialsView()
+    /// The floor glow that shows how to aim and set: this phone's own windows only.
+    let glowView = AimGlowView()
+    private var glow = AimGlow()
     private var squeaks = Squeaks()
     /// A player arguing a call with the referee: the scene, and its bubbles.
     let argument = ArgumentHUD()
@@ -306,6 +309,7 @@ final class MatchHost {
         self.arView = arView
         let scene = CourtScene(arView: arView)
         scene.root.addChild(officials.root)
+        scene.root.addChild(glowView.root)
         let client = makeClient(settings, humans)
         let loop = GameLoop(client: client)
         loop.onFrame = { [weak self] client, events in self?.frame(client, events) }
@@ -358,6 +362,8 @@ final class MatchHost {
         officials.reset()
         squeaks.reset()
         ownership.reset()
+        glow.reset()
+        glowView.reset()
         director.reset(to: client.current)
         onNewMatch?()
     }
@@ -370,6 +376,8 @@ final class MatchHost {
         officials.reset()
         squeaks.reset()
         ownership.reset()
+        glow.reset()
+        glowView.reset()
         director.reset(to: client.current)
         loop?.replace(client: client)
         if let translator, mode.robotPlays { demo = DemoFinger(translator: translator, ownership: ownership) }
@@ -449,6 +457,8 @@ final class MatchHost {
         frame.alpha = f.alpha
         frame.shownEvents = f.events.map(\.event)
         hud.update(frame)
+        let lit = translator.map { glow.frame(live: live, drawn: f.cur, ownership: ownership, aim: $0.aim, setAim: $0.setAim, time: now) }
+        glowView.update(lit ?? GlowState(), time: now, camera: shot.position)
         let canSkip = human != nil && scenePlay.map { skipped != $0.dispute.startTick } == true
         argument.update(scenePlay, drawn: f.cur, view: view, canSkip: canSkip)
         excludeRects()
