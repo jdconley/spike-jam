@@ -51,7 +51,7 @@ public enum Huddle {
     @discardableResult
     public static func switchTo(_ p: Pick, from h: HumanID, _ s: inout GameState) -> Bool {
         switch s.phase {
-        case .huddle, .matchOver: return false
+        case .huddle, .dispute, .matchOver: return false
         default: break
         }
         guard let i = s.humans.firstIndex(where: { $0.id == h }), canPlay(p, h, s) else { return false }

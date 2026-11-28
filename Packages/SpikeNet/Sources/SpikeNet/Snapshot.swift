@@ -28,6 +28,8 @@ public struct DynamicState: Codable, Equatable, Sendable {
     public var lastToucherHuman: [HumanID?]
     /// `GameState.fire`, sorted by athlete.
     public var fire: [Streak]
+    /// A dispute with the referee, and the yellow cards (wire version 2).
+    public var disputes: Disputes
 
     public struct MovingAthlete: Codable, Equatable, Sendable {
         public var id: AthleteID
@@ -54,7 +56,8 @@ extension GameState {
             serveTick: serveTick, lastTouch: lastTouch, touchesThisSide: touchesThisSide, rallyCount: rallyCount,
             lastFlightWasNetError: lastFlightWasNetError, calls: calls, notes: notes, humans: humans,
             nextContactID: nextContactID, inputBuffer: inputBuffer, lastToucherHuman: lastToucherHuman,
-            fire: fire.sorted { byAthlete($0.key, $1.key) }.map { DynamicState.Streak(id: $0.key, fire: $0.value) })
+            fire: fire.sorted { byAthlete($0.key, $1.key) }.map { DynamicState.Streak(id: $0.key, fire: $0.value) },
+            disputes: disputes)
     }
 
     /// Takes on `d`. The rosters stay, unless the settings changed what they are (a team's system,
@@ -88,6 +91,7 @@ extension GameState {
         inputBuffer = d.inputBuffer
         lastToucherHuman = d.lastToucherHuman
         fire = Dictionary(d.fire.map { ($0.id, $0.fire) }, uniquingKeysWith: { _, last in last })
+        disputes = d.disputes
     }
 
     /// A state at the match start for these settings, taking on `d`: how a guest builds the

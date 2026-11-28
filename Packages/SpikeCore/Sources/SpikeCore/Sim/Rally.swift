@@ -626,6 +626,11 @@ enum Rally {
     // MARK: Rally end
 
     static func endRally(winner: TeamSide, reason: PointReason, _ s: inout GameState, _ events: inout [GameEvent]) {
+        // What the officials saw, for a dispute: where the ball came down, and who touched it last.
+        let landing = s.ball.map { $0.position(at: $0.endTime) }
+        let intoNet = s.lastFlightWasNetError
+        let lastTouch = s.lastTouch
+        let before = s.score
         s.ball = nil
         s.pending = nil
         s.touchesThisSide = 0
@@ -642,6 +647,8 @@ enum Rally {
             events.append(.matchWon(winner))
         } else {
             s.phase = .deadBall(untilTick: s.tick + ticks(Tuning.deadBall))
+            s.disputes.consider(s, winner: winner, reason: reason, landing: landing, intoNet: intoNet, lastTouch: lastTouch,
+                                before: before, startTick: s.tick + ticks(Tuning.deadBall))
         }
     }
 

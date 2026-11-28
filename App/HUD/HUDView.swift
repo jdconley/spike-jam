@@ -78,9 +78,11 @@ private struct ScoreChip: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            cards(.home)
             side(name(.home), score.home, serving: score.serving == .home)
             Text("–").foregroundStyle(.white.opacity(0.6))
             side(name(.away), score.away, serving: score.serving == .away)
+            cards(.away)
         }
         .font(HUDStyle.font(13))
         .foregroundStyle(.white)
@@ -88,6 +90,19 @@ private struct ScoreChip: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(HUDStyle.ink, in: Capsule())
         .accessibilityIdentifier("score")
+    }
+
+    /// A small yellow card for each player warned this set, with their number.
+    @ViewBuilder private func cards(_ side: TeamSide) -> some View {
+        ForEach(Array(score.cards(side).enumerated()), id: \.offset) { _, number in
+            Text("\(number)")
+                .font(.system(size: 8, weight: .black)).monospacedDigit()
+                .foregroundStyle(.black)
+                .frame(width: 11, height: 15)
+                .background(Color(red: 1, green: 0.86, blue: 0.05), in: RoundedRectangle(cornerRadius: 2))
+                .fixedSize()
+                .accessibilityLabel("Yellow card, number \(number)")
+        }
     }
 
     private func name(_ side: TeamSide) -> String {

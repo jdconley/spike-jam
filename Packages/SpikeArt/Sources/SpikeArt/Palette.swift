@@ -77,6 +77,8 @@ public enum Palette {
         public static let flagRed: SIMD3<Float> = [0.9, 0.1, 0.08]
         public static let flagYellow: SIMD3<Float> = [1.0, 0.85, 0.1]
         public static let flagStick: SIMD3<Float> = [0.15, 0.15, 0.17]
+        /// The referee's yellow card (a warning).
+        public static let yellowCard: SIMD3<Float> = [1.0, 0.86, 0.05]
         /// The first referee's stand: a painted steel frame and a dark platform.
         public static let standFrame: SIMD3<Float> = [0.75, 0.78, 0.85]
         public static let standPad: SIMD3<Float> = [0.2, 0.25, 0.6]

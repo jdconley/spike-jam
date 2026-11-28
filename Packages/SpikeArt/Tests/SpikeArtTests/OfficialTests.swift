@@ -80,6 +80,19 @@ import Testing
         }
     }
 
+    /// The yellow card is palmed until the sanction signal shows it, high above the head.
+    @Test func yellowCardOnlyWhenShown() {
+        let rig = PlayerRig(official: OfficialLook(role: .firstReferee, skinTone: 2), heightM: 1.9)
+        let card = try! #require(rig.card)
+        #expect(!card.isEnabled)
+        rig.pose(.yellowCard, phase: 0.5, mirrored: false)
+        #expect(card.isEnabled)
+        #expect(card.convert(position: .zero, to: rig.entity).y > 2.1)
+        rig.pose(.fingerWag, phase: 0.2, mirrored: false)
+        #expect(!card.isEnabled)
+        #expect(PlayerRig(official: OfficialLook(role: .lineJudge, skinTone: 2), heightM: 1.9).card == nil)
+    }
+
     @Test func reachPutsTheHandOnTarget() {
         let t = SIMD3<Float>(0.1, 0.4, 0.35)
         let arm = PoseLibrary.reach(left: true, to: t)

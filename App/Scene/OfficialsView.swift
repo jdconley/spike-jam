@@ -55,7 +55,10 @@ final class OfficialsView {
 
     /// Takes the drawn frame: state `s` at match time `time`, its `events`, and where the ball is
     /// drawn. Returns true when the first referee whistles a serve in.
-    func update(_ s: GameState, events: [FeltEvent], time: Double, ball: SIMD3<Float>?) -> Bool {
+    /// `overrides` take over from the officials' own calls (an argument), and the referees turn
+    /// to `focus` when there is one.
+    func update(_ s: GameState, events: [FeltEvent], time: Double, ball: SIMD3<Float>?,
+                overrides: [Officiating.Official: Officiating.Action] = [:], focus: SIMD3<Float>? = nil) -> Bool {
         if let last = lastTime, time < last - 1 { reset() }
         let dt = Float(min(max(time - (lastTime ?? time), 0), 0.1))
         lastTime = time
@@ -64,14 +67,17 @@ final class OfficialsView {
         let whistle = logic.observe(events, in: s, at: time)
         let inPlay = s.phase == .rally && s.ball != nil
         for (o, rig) in rigs {
-            let a = logic.action(o, in: s, at: time)
+            let a = overrides[o] ?? logic.action(o, in: s, at: time)
             if rig.currentOfficialPose != a.pose || rig.currentPhase != a.phase || rig.currentMirrored != a.mirrored {
                 rig.pose(a.pose, phase: a.phase, mirrored: a.mirrored)
             }
             // The referees follow the ball in play with their eyes and shoulders.
             guard o == .first || o == .second else { continue }
             let home = Officiating.post(o, netHeight: net).yaw
-            let want = inPlay ? ball.map { Officiating.trackingYaw(o, ball: $0, netHeight: net) } ?? home : home
+            let look = focus ?? (inPlay ? ball : nil)
+            // Face to face with a player arguing; just a glance at the ball in play.
+            let turn: Float = focus == nil ? Officiating.maxTurn : 1.3
+            let want = look.map { Officiating.trackingYaw(o, ball: $0, netHeight: net, maxTurn: turn) } ?? home
             let yaw = SceneMapping.lerpAngle(yaws[o] ?? home, want, min(1, dt * 5))
             yaws[o] = yaw
             rig.entity.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0])

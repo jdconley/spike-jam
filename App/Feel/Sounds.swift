@@ -21,6 +21,18 @@ final class Sounds {
         case matchEnd
     }
 
+    /// Who's babbling in an argument with the referee.
+    enum Voice: String, CaseIterable, Sendable {
+        /// The player who stormed over: high and fast.
+        case player
+        /// A teammate backing them up.
+        case teammate
+        /// The first referee: low and calm.
+        case referee
+        /// The second referee or a line judge.
+        case official
+    }
+
     /// One cue.
     enum Cue: Equatable, Sendable {
         /// A pass, dig, serve, attack or block, `power` 0...1.
@@ -39,6 +51,12 @@ final class Sounds {
         case whistle(Whistle)
         /// A sneaker on the hardwood, `volume` 0...1 (`Squeaks.volume`).
         case squeak(volume: Float)
+        /// Cartoon gibberish for one speech bubble.
+        case babble(Voice)
+        /// The censor bleep over fake cursing.
+        case bleep
+        /// The crowd going "ooooh" (a yellow card).
+        case ooh
 
         /// The settings group that turns it on and off.
         var group: SoundGroup {
@@ -48,6 +66,8 @@ final class Sounds {
             case .crowd: .crowd
             case .whistle: .whistle
             case .squeak: .squeaks
+            case .babble, .bleep: .argument
+            case .ooh: .crowd
             }
         }
     }
@@ -182,6 +202,12 @@ final class Sounds {
                 // Well under the ball (0.45...1).
                 let name = Self.squeakFiles.randomElement(using: &rng) ?? "squeak-1"
                 voice(name, volume: 0.4 * volume * Float.random(in: 0.85...1, using: &rng))
+            case .babble(let v):
+                voice("babble-\(v.rawValue)-\(Int.random(in: 0..<Synth.babbleVariants, using: &rng))", volume: 0.55)
+            case .bleep:
+                voice("bleep", volume: 0.3)
+            case .ooh:
+                voice("ooh", volume: 0.75)
             }
         }
     }
@@ -224,9 +250,11 @@ final class Sounds {
 /// The placeholder sounds, as plain sample arrays (mono, `Sounds.sampleRate`).
 enum Synth {
     static let rate: Double = 44_100
+    /// Takes of each argument voice, so two bubbles don't babble alike.
+    static let babbleVariants = 3
 
     static func all() -> [String: [Float]] {
-        let out: [String: [Float]] = [
+        var out: [String: [Float]] = [
             // The ball: unchanged since plan 5 (JD: "the ball noise is fine").
             "hitSoft": render(0.14) { t in thump(t, from: 150, to: 95, decay: 30) + 0.25 * click(t) },
             "hitHard": render(0.16) { t in thump(t, from: 190, to: 80, decay: 24) + 0.6 * click(t) },
@@ -241,7 +269,12 @@ enum Synth {
             "whistleShort": whistle(blast: 0.3),
             "whistleServe": whistle(blast: 0.42),
             "whistleLong": whistle(blast: 1.15),
+            "bleep": render(0.38) { t in 0.5 * sin(2 * .pi * 1000 * t) * min(t / 0.01, 1) },
+            "ooh": ooh(),
         ]
+        for v in Sounds.Voice.allCases {
+            for k in 0..<babbleVariants { out["babble-\(v.rawValue)-\(k)"] = babble(v, seed: UInt64(k * 31 + v.rawValue.count)) }
+        }
         return out
     }
 
@@ -416,6 +449,77 @@ enum Synth {
             out[i] = Float(Double(long[i]) * w + Double(long[i + n]) * (1 - w))
         }
         return normalized(out, peak: 0.25)
+    }
+
+    // MARK: Arguments
+
+    /// Cartoon gibberish: quick pitched syllables through a vowel, like a game character talking.
+    /// The player's is high, quick and rising; the referee's low and even.
+    static func babble(_ voice: Sounds.Voice, seed: UInt64) -> [Float] {
+        let (base, pace, rise): (Double, Double, Double) = switch voice {
+        case .player: (330, 0.075, 0.5)
+        case .teammate: (270, 0.085, 0.3)
+        case .referee: (165, 0.11, -0.1)
+        case .official: (215, 0.1, 0)
+        }
+        var rng = Noise(seed: 0xB0B + seed)
+        let seconds = 1.5
+        let n = Int(seconds * rate)
+        var out = [Float](repeating: 0, count: n)
+        /// Formants of a few vowels: ah, ee, oo, eh.
+        let vowels: [(Double, Double)] = [(750, 1150), (300, 2200), (330, 870), (550, 1750)]
+        var t0 = 0.0
+        var phase = 0.0
+        while t0 < seconds - 0.12 {
+            let len = pace * rng.range(0.8...1.3)
+            let f = base * rng.range(0.82...1.3) * (1 + rise * t0 / seconds)
+            let (f1, f2) = vowels[Int(rng.range(0...3.99))]
+            let start = Int(t0 * rate), count = Int(len * rate)
+            for i in 0..<count where start + i < n {
+                let t = Double(i) / rate
+                // A little pitch bend through each syllable, like speech.
+                phase += 2 * .pi * f * (1 + 0.12 * sin(.pi * t / len)) / rate
+                var s = 0.0
+                for k in 1...10 {
+                    let fk = Double(k) * f
+                    let w = exp(-pow((fk - f1) / 180, 2)) + 0.6 * exp(-pow((fk - f2) / 260, 2)) + 0.05
+                    s += w / Double(k).squareRoot() * sin(Double(k) * phase)
+                }
+                let env = min(t / 0.008, 1) * min((len - t) / 0.025, 1)
+                out[start + i] = Float(s * max(env, 0))
+            }
+            t0 += len + rng.range(0.01...0.05)
+        }
+        return normalized(out, peak: 0.7)
+    }
+
+    /// The crowd going "ooooh": voices on an "oo" sliding down, over a low murmur.
+    static func ooh() -> [Float] {
+        let seconds = 1.5
+        let n = Int(seconds * rate)
+        var out = [Double](repeating: 0, count: n)
+        var rng = Noise(seed: 0x00F)
+        for _ in 0..<14 {
+            let f0 = rng.range(170...360)
+            let onset = rng.range(0...0.12)
+            var phase = 0.0
+            for i in Int(onset * rate)..<n {
+                let t = Double(i) / rate - onset
+                let f = f0 * (1.06 - 0.16 * min(t / seconds, 1)) * (1 + 0.012 * sin(2 * .pi * 5.3 * t))
+                phase += 2 * .pi * f / rate
+                let env = min(t / 0.2, 1) * exp(-1.4 * max(t - 0.5, 0))
+                var s = 0.0
+                for k in 1...6 {
+                    let fk = Double(k) * f
+                    s += (exp(-pow((fk - 330) / 160, 2)) + 0.5 * exp(-pow((fk - 870) / 220, 2)) + 0.05) / Double(k) * sin(Double(k) * phase)
+                }
+                out[i] += env * s
+            }
+        }
+        var lp1 = LowPass(1500), lp2 = LowPass(1500)
+        let fade = Int(0.02 * rate)
+        let x = out.enumerated().map { i, v in Float(lp2(lp1(v)) * min(1, Double(n - i) / Double(fade))) }
+        return normalized(x, peak: 0.6)
     }
 
     // MARK: Officials

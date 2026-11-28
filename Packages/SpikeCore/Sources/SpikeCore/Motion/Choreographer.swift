@@ -10,6 +10,15 @@ public enum Choreographer {
         switch s.phase {
         case .preServe, .deadBall, .huddle:
             for side in TeamSide.allCases { toFormation(&s, TeamView(s, side)) }
+        case .dispute(let until):
+            for side in TeamSide.allCases { toFormation(&s, TeamView(s, side)) }
+            // The arguers storm over to the first referee's stand, and walk back at the end.
+            if let d = s.disputes.current, s.tick < until - ticks(Tuning.disputeWalkBack) {
+                for (k, id) in [d.arguer, d.joiner].enumerated() {
+                    guard let id, s.motion[id] != nil else { continue }
+                    s.motion[id]!.retarget(disputeSpot(team: id.team, second: k == 1), .run, nil)
+                }
+            }
         case .matchOver:
             for side in TeamSide.allCases {
                 let t = TeamView(s, side)
@@ -41,6 +50,12 @@ public enum Choreographer {
     }
 
     // MARK: Formations
+
+    /// Where an arguer stands at the first referee's stand (the post at z = −5.5): on their own
+    /// side of the net, just off the sideline; a teammate behind them.
+    public static func disputeSpot(team: TeamSide, second: Bool) -> Vec2 {
+        Vec2(x: -team.dir * (second ? 1.7 : 0.85), z: second ? -4.7 : -5.05)
+    }
 
     /// Each on-court player's spot before the serve.
     static func formationSpot(_ t: TeamView, _ z: Zone) -> LocalSpot {

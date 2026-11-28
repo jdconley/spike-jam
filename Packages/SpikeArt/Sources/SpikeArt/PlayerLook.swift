@@ -57,7 +57,21 @@ public struct PlayerLook: Sendable, Hashable {
     }
 }
 
-/// The procedural poses. `phase` runs 0...1: a cycle for `run` and `shuffle`, progress for the rest.
+/// The procedural poses. `phase` runs 0...1: a cycle for `run`, `shuffle` and the arguing poses,
+/// progress for the rest.
 public enum Pose: String, Sendable, Hashable, CaseIterable {
     case stand, run, shuffle, approach, jump, spikeSwing, block, passPlatform, setHands, dive, celebrate
+    /// Arguing a call, cartoon-big: both arms flailing overhead.
+    case armWave
+    /// Stomping a foot, fists pumping down.
+    case stomp
+    /// Jabbing a finger at the floor (the line!).
+    case pointDown
+    /// Both hands on the head: disbelief.
+    case handsOnHead
+    /// Kicking the floor on the way off.
+    case kick
+
+    /// The poses of an argument with the referee, not of play.
+    public static let arguing: Set<Pose> = [.armWave, .stomp, .pointDown, .handsOnHead, .kick]
 }

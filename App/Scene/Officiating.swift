@@ -137,7 +137,7 @@ struct Officiating {
 
     /// The official's turn toward the ball in play: up to `maxTurn` either way off their post's.
     static let maxTurn: Float = 0.5
-    static func trackingYaw(_ o: Official, ball: SIMD3<Float>, netHeight: Float) -> Float {
+    static func trackingYaw(_ o: Official, ball: SIMD3<Float>, netHeight: Float, maxTurn: Float = maxTurn) -> Float {
         let p = post(o, netHeight: netHeight)
         let to = SIMD2<Float>(ball.x - p.position.x, ball.z - p.position.z)
         guard simd_length(to) > 0.5 else { return p.yaw }

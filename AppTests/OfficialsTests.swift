@@ -210,7 +210,7 @@ private func landing(_ x: Float, _ z: Float, end: Double = 10) -> Flight {
             let director = CameraDirector()
             playSolo(local: local, seed: 11, seconds: 120) { s, events, ownership in
                 director.ownership = ownership
-                check(director.shot(for: s, events: events), Self.action(s), "\(local) solo")
+                if !Self.arguing(s) { check(director.shot(for: s, events: events), Self.action(s), "\(local) solo") }
             }
             for side in [Float(-1), 1] {
                 // A high three-quarter view over `local`'s half from either sideline.
@@ -224,7 +224,7 @@ private func landing(_ x: Float, _ z: Float, end: Double = 10) -> Flight {
         var s = GameState(settings: settings)
         for _ in 0..<(60 * 120) {
             let events = step(&s, inputs: [])
-            check(director.shot(for: s, events: events), Self.action(s), "autoplay")
+            if !Self.arguing(s) { check(director.shot(for: s, events: events), Self.action(s), "autoplay") }
         }
         check(CameraDirector.wideSideline, floor, "wide")
         #expect(blocked.isEmpty, "\(blocked.count) blocked, e.g. \(blocked.prefix(3))")
@@ -233,6 +233,12 @@ private func landing(_ x: Float, _ z: Float, end: Double = 10) -> Flight {
             let p = Officiating.post(o, netHeight: net).position
             #expect(abs(p.x) > Court.halfLength + 1 || abs(p.z) > Court.halfWidth + 1, "\(o) is on the court")
         }
+    }
+
+    /// A player arguing a call with the first referee: the referee is the subject of that shot.
+    static func arguing(_ s: GameState) -> Bool {
+        if case .dispute = s.phase { return true }
+        return false
     }
 
     /// The ball and every player, at the knees and the chest, on the court and the first metre

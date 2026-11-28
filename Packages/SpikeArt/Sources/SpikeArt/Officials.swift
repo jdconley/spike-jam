@@ -75,6 +75,12 @@ public enum OfficialPose: String, Sendable, Hashable, CaseIterable {
     case flagOut
     /// Line judge, ball touched: the flag raised, the free palm on top of it.
     case flagTouched
+    /// Arguing with a player, calmly: a finger wagging no (`phase` cycles).
+    case fingerWag
+    /// "I saw it": two fingers at the eyes, then pointing at the spot.
+    case pointEyes
+    /// The FIVB sanction signal: a yellow card held high toward the player (a warning).
+    case yellowCard
 }
 
 extension LowPolyMesh {

@@ -135,6 +135,31 @@ extension PoseLibrary {
             s.armR = straight([-0.12, 1, 0.06])
             s.headPitch = 0.1
 
+        case .fingerWag:
+            // A finger up by the face, wagging no; the other hand on the hip.
+            let wag = 0.12 * sinf(2 * .pi * 2 * p)
+            s.armR = reach(left: false, to: [-0.22 + wag, 0.72, 0.3], pole: [-1, -1, 0])
+            s.fingersR = 1
+            s.armL = LimbSpec(upper: simd_normalize([0.8, -0.55, -0.1]), lower: simd_normalize([-0.6, 0.1, 0.3]))
+            s.headPitch = -0.05 + 0.5 * wag
+            s.spineTwist = 0.6 * wag
+
+        case .pointEyes:
+            // Two fingers to the eyes, then out at the spot.
+            if p < 0.5 {
+                s.armR = reach(left: false, to: [-0.05, 0.8, 0.14], pole: [-1, -1, 0])
+            } else {
+                s.armR = straight([-0.4, -0.45, 0.8])
+            }
+            s.fingersR = 2
+            s.headPitch = p < 0.5 ? 0.05 : -0.15
+
+        case .yellowCard:
+            // The card high in the right hand, the arm toward the player; a beat of stillness.
+            s.armR = straight([-0.35, 0.9, 0.25])
+            s.showCard = true
+            s.headPitch = 0.05
+
         case .flagTouched:
             // The flag held up in front, the free palm flat on its top.
             let hand = SIMD3<Float>(-0.05, 0.36, 0.36)

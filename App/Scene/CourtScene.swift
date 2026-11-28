@@ -36,6 +36,9 @@ final class CourtScene {
     private var lastBall: SIMD3<Float>?
     private var fireTick = -1
     private var onFire: Set<AthleteID> = []
+    /// Poses that take over from the match's, for players arguing a call (`ArgumentPlayer`):
+    /// they face the first referee's stand once they've stopped there.
+    var overrides: [AthleteID: SceneMapping.PoseChoice] = [:]
 
     init(arView: ARView, style: ArtStyle = .placeholder) {
         self.style = style
@@ -107,7 +110,9 @@ final class CourtScene {
             let lift = SceneMapping.lerp(before.height(atTick: prev.tick), m.height(atTick: cur.tick), a)
             rig.entity.position = [pos.x, lift, pos.z]
 
-            let target = SceneMapping.facingYaw(team: id.team, gait: m.gait, velocity: m.vel)
+            let override = overrides[id].flatMap { SceneMapping.lerp(before.vel, m.vel, a).length < 0.8 ? $0 : nil }
+            let target = override == nil ? SceneMapping.facingYaw(team: id.team, gait: m.gait, velocity: m.vel)
+                : SceneMapping.yaw(facing: Vec2(x: -pos.x, z: Officiating.standZ - pos.z))
             let yaw = SceneMapping.lerpAngle(yaws[id] ?? target, target, min(1, frameDt * 12))
             yaws[id] = yaw
             rig.entity.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0])
@@ -116,6 +121,7 @@ final class CourtScene {
                 gait: m.gait, velocity: m.vel, jump: m.jump, tick: cur.tick,
                 contact: SceneMapping.contact(for: id, in: cur), inRally: inRally,
                 nearNet: abs(m.pos.x) < 1.4, arriveByTick: m.arriveByTick)
+            if let override { choice = override }
             if choice.pose == .passPlatform || choice.pose == .setHands {
                 holds[id] = (choice, t + 0.25)
             } else if let h = holds[id], t < h.until, !(m.jump?.isAirborne(atTick: cur.tick) ?? false) {

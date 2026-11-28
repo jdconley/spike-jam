@@ -210,7 +210,7 @@ import Testing
             #expect(Set(side.map(\.look.number)).count == 6)
             #expect(Set(side.map(\.look.skinTone)).count >= 5)
         }
-        #expect(Set(demo.players.map(\.pose)) == Set(Pose.allCases))
+        #expect(Set(demo.players.map(\.pose)) == Set(Pose.allCases).subtracting(Pose.arguing))
         demo.step(0.5)
     }
 }

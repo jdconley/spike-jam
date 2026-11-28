@@ -68,6 +68,7 @@ enum StringTable {
         all += ["point", "sideOut", "matchWon", "fire"]
         // Added since; new names go last, so the ones before keep their numbers.
         all += ["paused"]
+        all += ["dispute", "line", "touched", "holdsFirm", "yellowCard", "stormsOff"]
         var seen = Set<String>()
         return all.filter { seen.insert($0).inserted }
     }()
