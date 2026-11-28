@@ -76,6 +76,19 @@ struct NetMatch: Equatable {
         }
     }
 
+    /// A teammate's nickname for the huddle's badge, by their human: the host knows each guest's;
+    /// a guest knows the room, so it names the other phone on its team when there's just one.
+    @MainActor
+    func nickname(for h: HumanID) -> String? {
+        switch role {
+        case .host(let s):
+            return s.guests.first { $0.human == h }?.nickname
+        case .guest(let s):
+            let mates = s.room?.players.filter { !$0.isYou && $0.team == side } ?? []
+            return mates.count == 1 ? mates[0].nickname : nil
+        }
+    }
+
     /// What to tell the player over the court, if anything.
     @MainActor
     func status(now: Double) -> NetStatus.State {

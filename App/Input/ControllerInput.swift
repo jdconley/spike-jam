@@ -4,10 +4,12 @@ import GameController
 import QuartzCore
 import SpikeCore
 
-/// A game controller, basic (plan 5): A is the finger (down to tap or press, up to let go), the
-/// left stick moves it (aim on their court, or flick toward a hitter for a set or a read), the
-/// shoulder buttons cycle the switch strip, and Y jumps to the ball. It drives the same
-/// `TouchTranslator` as the screen, with a virtual finger.
+/// A game controller (plan 5, radial huddle design). In a rally A is the finger (down to tap or
+/// press, up to let go) and the left stick moves it (aim on their court, or flick toward a hitter
+/// for a set or a read); it drives the same `TouchTranslator` as the screen, with a virtual
+/// finger. Nothing switches players mid-rally. In the huddle the pad drives the ring: the stick
+/// moves a highlight between your players and A opens their ring; with it open the stick picks a
+/// slice, A takes it and B closes it; Y toggles following the ball; Start (Menu) is READY.
 @MainActor
 final class ControllerInput {
     /// The virtual finger's touch key, apart from real fingers'.
@@ -16,9 +18,8 @@ final class ControllerInput {
     static let speed: CGFloat = 700
 
     let translator: TouchTranslator
-    /// The strip's chips, in order, and how to switch.
-    var strip: () -> [HUDModel.StripChip]
-    var switchTo: (Pick) -> Void
+    /// The huddle's ring, which the pad drives between rallies.
+    let hud: HUDModel
 
     private(set) var cursor: CGPoint?
     private var stick: CGPoint = .zero
@@ -26,10 +27,9 @@ final class ControllerInput {
     private var lastWindow: ContactID?
     private var observers: [NSObjectProtocol] = []
 
-    init(translator: TouchTranslator, strip: @escaping () -> [HUDModel.StripChip], switchTo: @escaping (Pick) -> Void) {
+    init(translator: TouchTranslator, hud: HUDModel) {
         self.translator = translator
-        self.strip = strip
-        self.switchTo = switchTo
+        self.hud = hud
     }
 
     var isConnected: Bool { GCController.current?.extendedGamepad != nil }
@@ -55,18 +55,23 @@ final class ControllerInput {
         pad.leftThumbstick.valueChangedHandler = { [weak self] _, x, y in
             MainActor.assumeIsolated { self?.stick = CGPoint(x: CGFloat(x), y: CGFloat(-y)) }
         }
-        pad.leftShoulder.pressedChangedHandler = { [weak self] _, _, pressed in
-            MainActor.assumeIsolated { if pressed { self?.cycle(-1) } }
-        }
-        pad.rightShoulder.pressedChangedHandler = { [weak self] _, _, pressed in
-            MainActor.assumeIsolated { if pressed { self?.cycle(1) } }
+        pad.buttonB.pressedChangedHandler = { [weak self] _, _, pressed in
+            MainActor.assumeIsolated { if pressed { self?.hud.controllerB() } }
         }
         pad.buttonY.pressedChangedHandler = { [weak self] _, _, pressed in
-            MainActor.assumeIsolated { if pressed { self?.switchTo(.ball) } }
+            MainActor.assumeIsolated { if pressed { self?.hud.controllerY() } }
+        }
+        pad.buttonMenu.pressedChangedHandler = { [weak self] _, _, pressed in
+            MainActor.assumeIsolated { if pressed { self?.hud.controllerStart() } }
         }
     }
 
     private func button(_ pressed: Bool) {
+        // In the huddle, A is the ring's.
+        if hud.huddle != nil, !down {
+            if pressed { hud.controllerA() }
+            return
+        }
         let now = CACurrentMediaTime()
         guard let p = cursor else { return }
         if pressed {
@@ -78,18 +83,12 @@ final class ControllerInput {
         }
     }
 
-    /// The next (`by` 1) or previous (−1) chip on the strip from the lit one.
-    private func cycle(_ by: Int) {
-        let chips = strip()
-        guard !chips.isEmpty else { return }
-        let i = chips.firstIndex(where: \.lit) ?? 0
-        switchTo(chips[(i + by + chips.count) % chips.count].pick)
-    }
-
     /// Once a frame: a new window puts the finger on the middle of their court (or the setter),
     /// and the stick moves it.
     func frame(dt: Double, view: ScreenProjector?, ownership: HumanOwnership, state: GameState) {
         guard isConnected, let view, let side = ownership.localSide else { return }
+        // The huddle: the stick moves the ring's highlight, not the finger.
+        if hud.controllerStick(stick), !down { return }
         let next = ownership.next
         if next?.id != lastWindow, !down {
             lastWindow = next?.id

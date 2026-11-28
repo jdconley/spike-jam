@@ -17,8 +17,8 @@ import SpikeCore
 ///
 /// A touch acts only on the window open when it went down. A finger still down when a new
 /// window opens never fires it (Review Focus 1): the new window needs a fresh touch. Touches that
-/// start inside `excludedRects` (the switch strip, the huddle chips) are never translated
-/// (Review Focus 2).
+/// start inside `excludedRects` (the menu button, READY) are never translated (Review Focus 2).
+/// The huddle's own overlay takes its taps before they reach the court.
 ///
 /// Times are seconds on the touch clock (`UITouch.timestamp`, the client loop's clock).
 @MainActor
@@ -53,7 +53,7 @@ final class TouchTranslator {
     let ownership: HumanOwnership
     /// Sends an action that happened at a touch time.
     var send: (InputAction, Double) -> Void
-    /// The switch strip and huddle chips, in this view's coordinates.
+    /// The menu button and READY, in this view's coordinates.
     var excludedRects: [CGRect] = []
     /// The camera as drawn, for aiming and the compass.
     var projector: ScreenProjector?

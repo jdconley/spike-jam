@@ -25,8 +25,9 @@ struct ScoreLine: Equatable {
 
 /// Everything the HUD draws (spec §4.4), derived each frame from the match: the score, the
 /// prompt, the timing ring, the aim reticle and its line, set labels with play names, the arrow
-/// over the player you control, role tags with numbers, grade flashes, banners, the switch strip
-/// and the huddle. It never changes the match itself: its taps go out through `send`.
+/// over the player you control, grade flashes, banners and the huddle on the court (your six
+/// tagged, the ring around the one you tap). It never changes the match itself: its taps go out
+/// through `send`, and only as `pick`, `call` and `ready`.
 @MainActor
 @Observable
 final class HUDModel {
@@ -58,24 +59,6 @@ final class HUDModel {
         var live: Bool
     }
 
-    struct Tag: Equatable, Identifiable {
-        var id: AthleteID
-        var text: String
-        var at: CGPoint
-    }
-
-    struct StripChip: Equatable, Identifiable {
-        var pick: Pick
-        var text: String
-        var lit: Bool
-        var id: String {
-            switch pick {
-            case .ball: "ball"
-            case .athlete(let a): "\(a.team.rawValue)-\(a.index)"
-            }
-        }
-    }
-
     struct Banner: Equatable {
         var text: String
         var hot: Bool
@@ -91,27 +74,85 @@ final class HUDModel {
         var until: Double
     }
 
-    /// The huddle overlay (spec §4.3), basic version: your side's rotation, a chip per player to
-    /// pick, a call chip per attacker to cycle, "BALL", "GO" and a countdown.
+    /// What a slice of the huddle's ring does.
+    enum SliceKind: Hashable {
+        /// Play as this player.
+        case me
+        /// Follow the ball: play whoever touches it next.
+        case ball
+        /// This player runs that play.
+        case play(PlayCall)
+    }
+
+    /// A round button in the ring around a player.
+    struct Slice: Equatable, Identifiable {
+        var kind: SliceKind
+        var label: String
+        /// The current pick or play.
+        var checked: Bool
+        /// ME on a player a teammate plays.
+        var locked: Bool
+        /// The controller's stick is on it.
+        var selected = false
+        /// From the ring's center, on screen.
+        var offset: CGPoint = .zero
+        var id: SliceKind { kind }
+    }
+
+    /// The ring of buttons open around one of your players.
+    struct RadialRing: Equatable {
+        var athlete: AthleteID
+        var center: CGPoint
+        var slices: [Slice]
+    }
+
+    /// A play drawn on the court: the approach from where it starts to the set's spot.
+    struct PlayPreview: Equatable {
+        var call: PlayCall
+        var from: CGPoint
+        var to: CGPoint
+        /// Where the set is hit, in the air.
+        var set: CGPoint
+    }
+
+    /// The huddle on the court (radial huddle design): your six where the rotation puts them,
+    /// tagged "#7 · 4", and the ring around the one you tapped. The countdown and READY sit in
+    /// the top bar.
     struct HuddleModel: Equatable {
-        struct Spot: Equatable, Identifiable {
+        struct Player: Equatable, Identifiable {
             var id: AthleteID
-            var zone: Zone
-            var text: String
-            var picked: Bool
-            /// The attacker's call; nil for someone with no calls in this rotation.
+            var number: Int
+            /// "#7 · 4" for an attacker, "#7" for someone with no plays.
+            var tag: String
+            var head: CGPoint
+            var body: CGPoint
+            var floor: CGPoint
             var call: PlayCall?
-            var canCycle: Bool
+            /// You play as them.
+            var me: Bool
+            /// A teammate on another phone plays them: their nickname.
+            var takenBy: String?
         }
 
-        var spots: [Spot]
+        var players: [Player]
+        var ring: RadialRing?
+        var preview: PlayPreview?
+        /// The controller's highlight.
+        var highlight: AthleteID?
         var ballPicked: Bool
         /// 1 as it opens, 0 as the serve comes.
         var fraction: Double
         var ready: Bool
         var serving: Bool
-        /// A call's one-line meaning, after a long press.
+        /// A play's one-line meaning, after a long press.
         var meaning: String?
+    }
+
+    /// Where one of your players stands on screen.
+    struct PlayerSpot: Equatable {
+        var head: CGPoint
+        var body: CGPoint
+        var floor: CGPoint
     }
 
     // MARK: What's drawn
@@ -124,9 +165,9 @@ final class HUDModel {
     var setLabels: [SetLabel] = []
     var arrowAthlete: AthleteID?
     var arrowAt: CGPoint?
-    var tags: [Tag] = []
-    var strip: [StripChip] = []
     var huddle: HuddleModel?
+    /// You follow the ball (a small ball sits by the score).
+    var followsBall = false
     var score = ScoreLine()
     var banner: Banner?
     var flashes: [Flash] = []
@@ -137,16 +178,30 @@ final class HUDModel {
 
     let human: HumanID?
     @ObservationIgnored let ownership: HumanOwnership
-    /// Sends an action the HUD's chips made (the client loop's send, at now).
+    /// Sends an action the huddle made (the client loop's send, at now). Only `pick`, `call` and
+    /// `ready`: nothing in the HUD switches players mid-rally.
     @ObservationIgnored var send: ((InputAction) -> Void)?
+    /// A teammate's nickname, for the badge over the player they took (two phones on a team).
+    @ObservationIgnored var nickname: @MainActor (HumanID) -> String? = { _ in nil }
     @ObservationIgnored private var serial = 0
-    /// Calls and picks tapped but not yet in the state, so quick taps cycle from the last one.
-    @ObservationIgnored private var pendingCalls: [AthleteID: PlayCall] = [:]
-    @ObservationIgnored private var pendingPick: Pick?
-    @ObservationIgnored private var readyTapped = false
-    @ObservationIgnored private var meaningFor: (call: PlayCall, until: Double)?
+    /// Calls and picks tapped but not yet in the state, so the ring shows them at once.
+    @ObservationIgnored var pendingCalls: [AthleteID: PlayCall] = [:]
+    @ObservationIgnored var pendingPick: Pick?
+    @ObservationIgnored var readyTapped = false
+    @ObservationIgnored var meaningFor: (text: String, until: Double)?
+    /// The player whose ring is open, the slice being pressed (or the stick is on), the play
+    /// shown on the court after a pick, and the controller's highlight.
+    @ObservationIgnored var openAthlete: AthleteID?
+    @ObservationIgnored var pressed: SliceKind?
+    @ObservationIgnored var shown: (call: PlayCall, athlete: AthleteID, until: Double)?
+    @ObservationIgnored var highlight: AthleteID?
+    @ObservationIgnored var stickArmed = true
+    /// Your six on screen this frame, and the camera they were drawn with.
+    @ObservationIgnored var spots: [AthleteID: PlayerSpot] = [:]
+    @ObservationIgnored var projector: ScreenProjector?
+    @ObservationIgnored var viewSize: CGSize = .zero
     @ObservationIgnored private(set) var live: GameState?
-    @ObservationIgnored private var now: Double = 0
+    @ObservationIgnored var now: Double = 0
 
     init(human: HumanID?, ownership: HumanOwnership) {
         self.human = human
@@ -206,22 +261,13 @@ final class HUDModel {
 
         // Your toss in the air: its ring and ball get the space over the server's head.
         let tossing = ownership.next?.kind == .serve ? s.serveToss?.server : nil
-        var tags: [Tag] = []
-        if s.phase != .matchOver {
-            for side in TeamSide.allCases {
-                let roster = drawn.rosters[side.rawValue]
-                for (_, id) in drawn.lineups[side.rawValue].onCourt(isServing: drawn.isServing(side)).sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
-                    guard id != tossing, let at = head(id) else { continue }
-                    let athlete = roster[id]
-                    tags.append(Tag(id: id, text: "#\(athlete.number) \(athlete.position.tag)", at: at))
-                }
-            }
-        }
-        set(\.tags, tags)
+        var huddling = false
+        if case .huddle = s.phase { huddling = true }
 
         let controlled = ownership.controlled(in: s)
         set(\.arrowAthlete, controlled)
-        set(\.arrowAt, controlled.flatMap { $0 == tossing ? nil : head($0, lift: 0.95) })
+        // In the huddle the ME badge marks them instead.
+        set(\.arrowAt, huddling ? nil : controlled.flatMap { $0 == tossing ? nil : head($0, lift: 0.95) })
 
         // The window you act on next: its prompt and ring.
         var prompt: String?
@@ -283,11 +329,6 @@ final class HUDModel {
         }
         set(\.setLabels, labels)
 
-        if let p = pendingSwitch, s.human(human!)?.current == p.pick || f.time > p.until || f.time < p.until - 1 {
-            pendingSwitch = nil
-        }
-        set(\.strip, human.map { Self.strip(s, human: $0, controlled: controlled, pending: pendingSwitch?.pick) } ?? [])
-
         // Grades, as they're judged.
         var flashes = self.flashes.filter { $0.until > f.time }
         for e in f.events {
@@ -308,11 +349,24 @@ final class HUDModel {
         }
         set(\.banner, banner)
 
+        // Where your six stand on screen, for the huddle's tags and ring.
+        var spots: [AthleteID: PlayerSpot] = [:]
+        if huddling, let side, let view = f.view {
+            for (_, id) in drawn.lineups[side.rawValue].onCourt(isServing: drawn.isServing(side)) {
+                guard let top = head(id), let m = drawn.motion[id], let feet = view.point(m.pos, height: 0),
+                      let mid = view.point(m.pos, height: 1.0) else { continue }
+                spots[id] = PlayerSpot(head: top, body: mid, floor: feet)
+            }
+        }
+        self.spots = spots
+        viewSize = f.view?.size ?? viewSize
+        projector = f.view
         updateHuddle(s)
+        set(\.followsBall, human.flatMap { s.human($0) }.map { (pendingPick ?? $0.current) == .ball } ?? false)
     }
 
     /// Assigns only on change, so SwiftUI redraws only what moved.
-    private func set<T: Equatable>(_ path: ReferenceWritableKeyPath<HUDModel, T>, _ value: T) {
+    func set<T: Equatable>(_ path: ReferenceWritableKeyPath<HUDModel, T>, _ value: T) {
         if self[keyPath: path] != value { self[keyPath: path] = value }
     }
 
@@ -374,27 +428,6 @@ final class HUDModel {
         return out
     }
 
-    /// The switch strip (spec §4.1): your six on court, libero swapped in, front row left to
-    /// right then the back row, and "BALL". The one you control is lit, and BALL while you
-    /// follow the ball.
-    static func strip(_ s: GameState, human: HumanID, controlled: AthleteID?, pending: Pick? = nil) -> [StripChip] {
-        guard let slot = s.human(human), s.phase != .matchOver else { return [] }
-        if case .huddle = s.phase { return [] }
-        let side = slot.team
-        let lineup = s.lineups[side.rawValue], roster = s.rosters[side.rawValue]
-        let court = lineup.onCourt(isServing: s.isServing(side))
-        let current = pending ?? slot.current
-        var chips: [StripChip] = []
-        for z in [Zone.z4, .z3, .z2, .z5, .z6, .z1] {
-            guard let id = court[z] else { continue }
-            let a = roster[id]
-            let lit = pending.map { $0 == .athlete(id) } ?? (controlled == id || (controlled == nil && current == .athlete(id)))
-            chips.append(StripChip(pick: .athlete(id), text: "#\(a.number) \(a.position.tag)", lit: lit))
-        }
-        chips.append(StripChip(pick: .ball, text: "BALL", lit: current == .ball))
-        return chips
-    }
-
     static func name(_ g: Grade) -> String {
         switch g {
         case .perfect: "PERFECT"
@@ -418,93 +451,4 @@ final class HUDModel {
         }
     }
 
-    // MARK: Taps from the strip and the huddle
-
-    /// A strip tap the state doesn't show yet.
-    @ObservationIgnored private var pendingSwitch: (pick: Pick, until: Double)?
-
-    /// A strip chip: play that player (or the ball) from the next touch.
-    func tapStrip(_ p: Pick) {
-        pendingSwitch = (p, now + 0.5)
-        send?(.switchTo(p))
-        if let s = live, let human { set(\.strip, Self.strip(s, human: human, controlled: ownership.controlled(in: s), pending: p)) }
-    }
-
-    /// A huddle chip: pick that player, or the ball.
-    func tapPick(_ p: Pick) {
-        pendingPick = p
-        send?(.pick(p))
-        if let s = live { updateHuddle(s) }
-    }
-
-    /// A call chip: the hitter's next call, round their list.
-    func tapCall(_ id: AthleteID) {
-        guard let s = live, let h = huddle?.spots.first(where: { $0.id == id }), let call = h.call, h.canCycle else { return }
-        let options = Self.callOptions(id, s)
-        guard let i = options.firstIndex(of: call) else { return }
-        let next = options[(i + 1) % options.count]
-        pendingCalls[id] = next
-        send?(.call(id, next))
-        meaningFor = nil
-        updateHuddle(s)
-    }
-
-    /// A long press on a call chip: its one-line meaning.
-    func showMeaning(_ id: AthleteID) {
-        guard let s = live, let call = huddle?.spots.first(where: { $0.id == id })?.call else { return }
-        meaningFor = (call, now + 3)
-        updateHuddle(s)
-    }
-
-    /// "GO": done in the huddle.
-    func tapReady() {
-        readyTapped = true
-        send?(.ready)
-        if let s = live { updateHuddle(s) }
-    }
-
-    /// The calls `id` can cycle through from where they stand.
-    static func callOptions(_ id: AthleteID, _ s: GameState) -> [PlayCall] {
-        let lineup = s.lineups[id.team.rawValue]
-        guard let zone = lineup.zone(of: id, isServing: s.isServing(id.team)) else { return [] }
-        return PlayBook.calls(for: s.rosters[id.team.rawValue][id].position, frontRow: zone.isFrontRow, system: lineup.system)
-    }
-
-    private func updateHuddle(_ s: GameState) {
-        guard let human, let slot = s.human(human), case .huddle(let until) = s.phase else {
-            pendingCalls = [:]
-            pendingPick = nil
-            pendingSwitch = nil
-            readyTapped = false
-            meaningFor = nil
-            set(\.huddle, nil)
-            return
-        }
-        pendingSwitch = nil
-        let side = slot.team
-        let lineup = s.lineups[side.rawValue], roster = s.rosters[side.rawValue]
-        let serving = s.isServing(side)
-        // Taps the state already shows are no longer pending.
-        for (id, call) in pendingCalls where s.calls[side.rawValue].byAthlete[id] == call { pendingCalls[id] = nil }
-        if pendingPick == slot.pick { pendingPick = nil }
-        let pick = pendingPick ?? slot.pick
-        var spots: [HuddleModel.Spot] = []
-        for z in Zone.allCases {
-            let id = lineup.occupant(z, isServing: serving)
-            let a = roster[id]
-            let options = Self.callOptions(id, s)
-            var call: PlayCall?
-            if !options.isEmpty {
-                call = pendingCalls[id]
-                    ?? s.calls[side.rawValue].call(for: id, lineup: lineup, roster: roster, game: s.settings.gameType, isServing: serving)
-            }
-            spots.append(HuddleModel.Spot(id: id, zone: z, text: "#\(a.number) \(a.position.tag)",
-                                          picked: pick == .athlete(id), call: call, canCycle: options.count > 1))
-        }
-        let total = Tuning.huddleSeconds * Double(Tuning.stepsPerSecond)
-        let fraction = min(max(Double(until - s.tick) / total, 0), 1)
-        if let m = meaningFor, m.until < now { meaningFor = nil }
-        set(\.huddle, HuddleModel(spots: spots, ballPicked: pick == .ball, fraction: fraction,
-                                  ready: readyTapped || slot.ready, serving: serving, meaning: meaningFor?.call.meaning))
-    }
 }

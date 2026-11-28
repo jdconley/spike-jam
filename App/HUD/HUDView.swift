@@ -8,12 +8,18 @@ enum HUDStyle {
     static let perfect = Color(red: 0.2, green: 0.95, blue: 0.35)
     static let fire = Color(red: 1, green: 0.55, blue: 0.1)
     static let gold = Color(red: 1, green: 0.85, blue: 0.3)
+    /// The timing ring and the aim reticle: a thin stroke, a faint disc, a little brighter when
+    /// perfect.
+    static let ringStroke = 0.35
+    static let ringDisc = 0.2
+    static let ringPerfect = 0.6
 
     static func font(_ size: CGFloat) -> Font { .system(size: size, weight: .black) }
 }
 
-/// The match HUD over the court: the drawn signals (tags, arrow, ring, reticle, labels, flashes),
-/// the top band (menu, prompt, score) and banners. The strip and the huddle are their own views.
+/// The match HUD over the court: the drawn signals (arrow, ring, reticle, labels, flashes), the
+/// top band (menu, prompt, score) and banners. The huddle is its own overlay (`HuddleOverlay`).
+/// Nothing sits along the bottom of the screen.
 struct HUDView: View {
     let model: HUDModel
     let layout: HUDLayout
@@ -45,7 +51,7 @@ struct HUDView: View {
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("prompt")
             }
-            ScoreChip(score: model.score, autoplay: autoplay, you: model.ownership.localSide ?? .home)
+            ScoreChip(score: model.score, autoplay: autoplay, you: model.ownership.localSide ?? .home, ball: model.followsBall)
                 .frame(width: layout.scoreRect.width, height: layout.scoreRect.height)
                 .position(x: layout.scoreRect.midX, y: layout.scoreRect.midY)
                 .allowsHitTesting(false)
@@ -67,6 +73,8 @@ private struct ScoreChip: View {
     let autoplay: Bool
     /// The local player's side, which reads YOU (on the same Wi-Fi it can be away).
     var you: TeamSide = .home
+    /// You follow the ball: a small ball by YOU (no player wears the ME ring).
+    var ball = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -90,6 +98,10 @@ private struct ScoreChip: View {
     private func side(_ name: String, _ points: Int, serving: Bool) -> some View {
         HStack(spacing: 4) {
             Circle().fill(.white).frame(width: 6, height: 6).opacity(serving ? 1 : 0)
+            if ball && !autoplay && name == "YOU" {
+                Image(systemName: "volleyball.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.85))
+                    .accessibilityLabel("Following the ball")
+            }
             Text(name).font(HUDStyle.font(10)).foregroundStyle(.white.opacity(0.75)).fixedSize()
             Text("\(points)").font(HUDStyle.font(18)).monospacedDigit().fixedSize()
         }
@@ -121,9 +133,6 @@ private struct HUDCanvas: View {
                 let r = CGRect(x: landing.x - 22, y: landing.y - 9, width: 44, height: 18)
                 ctx.stroke(Path(ellipseIn: r), with: .color(.white.opacity(0.35)), lineWidth: 3)
             }
-            for tag in model.tags {
-                pill(ctx, tag.text, at: tag.at, size: 10, fg: .white, bg: HUDStyle.ink)
-            }
             if let at = model.arrowAt {
                 var arrow = Path()
                 arrow.move(to: CGPoint(x: at.x - 11, y: at.y - 14))
@@ -138,22 +147,27 @@ private struct HUDCanvas: View {
                      bg: label.live ? .white : Color.gray.opacity(0.55), padX: 14, padY: 7)
             }
             if let r = model.reticle {
+                // Translucent, like the ring: the motion and the line say enough.
                 if let from = r.from {
                     var line = Path()
                     line.move(to: from)
                     line.addLine(to: r.at)
-                    ctx.stroke(line, with: .color(.white.opacity(0.85)), style: StrokeStyle(lineWidth: 2.5, dash: [8, 6]))
+                    ctx.stroke(line, with: .color(.white.opacity(HUDStyle.ringStroke)), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
                 }
                 let ring = CGRect(x: r.at.x - 16, y: r.at.y - 16, width: 32, height: 32)
-                ctx.stroke(Path(ellipseIn: ring), with: .color(.white), lineWidth: 3)
+                ctx.fill(Path(ellipseIn: ring), with: .color(.white.opacity(HUDStyle.ringDisc * 0.5)))
+                ctx.stroke(Path(ellipseIn: ring), with: .color(.white.opacity(HUDStyle.ringStroke)), lineWidth: 2)
                 var cross = Path()
                 cross.move(to: CGPoint(x: r.at.x - 24, y: r.at.y))
                 cross.addLine(to: CGPoint(x: r.at.x + 24, y: r.at.y))
                 cross.move(to: CGPoint(x: r.at.x, y: r.at.y - 24))
                 cross.addLine(to: CGPoint(x: r.at.x, y: r.at.y + 24))
-                ctx.stroke(cross, with: .color(.white.opacity(r.onCourt ? 1 : 0.4)), lineWidth: 2)
+                ctx.stroke(cross, with: .color(.white.opacity(r.onCourt ? HUDStyle.ringStroke : HUDStyle.ringStroke * 0.5)), lineWidth: 1.5)
             }
             if let ring = model.ring, ring.opacity > 0 {
+                // Translucent (JD: "the motion is enough to understand what is happening"): a thin
+                // stroke and a faint disc, brightening a little in the perfect window, never the
+                // boldest thing on screen.
                 let inner: CGFloat = 30
                 // Past the moment it shrinks through the target as it fades: too late.
                 let size = max(inner + 120 * ring.progress, 2)
@@ -161,9 +175,11 @@ private struct HUDCanvas: View {
                 let core = CGRect(x: ring.center.x - inner / 2, y: ring.center.y - inner / 2, width: inner, height: inner)
                 var faded = ctx
                 faded.opacity = ring.opacity
-                faded.fill(Path(ellipseIn: core), with: .color(ring.perfect ? HUDStyle.perfect.opacity(0.5) : .white.opacity(0.15)))
-                faded.stroke(Path(ellipseIn: core), with: .color(.white.opacity(0.6)), lineWidth: 1.5)
-                faded.stroke(Path(ellipseIn: outer), with: .color(ring.perfect ? HUDStyle.perfect : .white), lineWidth: ring.perfect ? 7 : 4)
+                faded.fill(Path(ellipseIn: core), with: .color(ring.perfect ? HUDStyle.perfect.opacity(HUDStyle.ringDisc * 1.5)
+                                                                             : .white.opacity(HUDStyle.ringDisc)))
+                faded.stroke(Path(ellipseIn: outer), with: .color(ring.perfect ? HUDStyle.perfect.opacity(HUDStyle.ringPerfect)
+                                                                              : .white.opacity(HUDStyle.ringStroke)),
+                             lineWidth: ring.perfect ? 3 : 2.5)
             }
             for flash in model.flashes {
                 let text = ctx.resolve(Text(flash.text).font(.system(size: 22, weight: .black).italic())
