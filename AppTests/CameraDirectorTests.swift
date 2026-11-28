@@ -393,7 +393,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
             FeltEvent(event: .point(.away, .attackError)),
             FeltEvent(event: .point(.home, .kill)),
         ])
-        #expect(cues == [.set, .net, .floor, .crowd(level: 0.45), .floor, .crowd(level: 1)])
+        #expect(cues == [.set, .net, .floor, .whistle(.rallyEnd), .crowd(level: 0.45), .floor, .whistle(.rallyEnd), .crowd(level: 1)])
         // The synthesized buffers build without trouble.
         _ = Sounds()
     }

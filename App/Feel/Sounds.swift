@@ -1,11 +1,26 @@
 import AVFoundation
 import SpikeCore
 
-/// Placeholder sound until plan 8's real audio: ball, net, floor and crowd cues synthesized as
-/// short tones and noise bursts, played through `AVAudioEngine`. The session is `.ambient`, so it
-/// mixes with the player's music and follows the silent switch.
+/// Placeholder sound until plan 8's real audio: ball, net, floor and crowd cues and the referee's
+/// whistle, synthesized at launch, and sneaker squeaks recorded in a gym (CC0, `App/Audio`, see
+/// CREDITS.md), all played through `AVAudioEngine`. The session is `.ambient`, so it mixes with
+/// the player's music and follows the silent switch.
+///
+/// Nothing ambient is allowed to hiss: the crowd and the floor and net noises are low-passed, and a
+/// test holds their high-frequency energy down (playtest 5 heard the old white-noise crowd bed as
+/// scratching).
 @MainActor
 final class Sounds {
+    /// The referee's whistle.
+    enum Whistle: Equatable, Sendable {
+        /// A short, sharp blast: the rally is over.
+        case rallyEnd
+        /// Authorization to serve.
+        case serve
+        /// A long blast: match point is won.
+        case matchEnd
+    }
+
     /// One cue.
     enum Cue: Equatable, Sendable {
         /// A pass, dig, serve, attack or block, `power` 0...1.
@@ -20,9 +35,30 @@ final class Sounds {
         case crowd(level: Float)
         /// A bright ding: the local player timed a touch perfectly.
         case perfect
+        /// The first referee's whistle.
+        case whistle(Whistle)
+        /// A sneaker on the hardwood, `volume` 0...1 (`Squeaks.volume`).
+        case squeak(volume: Float)
+
+        /// The settings group that turns it on and off.
+        var group: SoundGroup {
+            switch self {
+            case .ball, .set, .perfect: .ball
+            case .net, .floor: .netFloor
+            case .crowd: .crowd
+            case .whistle: .whistle
+            case .squeak: .squeaks
+            }
+        }
+    }
+
+    /// `cues` without the groups the player turned off.
+    static func filter(_ cues: [Cue], enabled: Set<SoundGroup>) -> [Cue] {
+        cues.filter { enabled.contains($0.group) }
     }
 
     /// The cues `events` call for. With `ownership`, the local player's perfect touches ding.
+    /// Every rally ends on the whistle; the one that wins the match ends on a long one.
     static func cues(for events: [FeltEvent], ownership: HumanOwnership? = nil) -> [Cue] {
         var out: [Cue] = []
         for e in events {
@@ -37,8 +73,15 @@ final class Sounds {
                 out.append(.net)
             case .point(_, let reason):
                 out.append(.floor)
+                out.append(.whistle(.rallyEnd))
                 let big = reason == .kill || reason == .ace || reason == .block
                 out.append(.crowd(level: big ? 1 : 0.45))
+            case .matchWon:
+                if let i = out.lastIndex(of: .whistle(.rallyEnd)) {
+                    out[i] = .whistle(.matchEnd)
+                } else {
+                    out.append(.whistle(.matchEnd))
+                }
             default:
                 break
             }
@@ -46,7 +89,10 @@ final class Sounds {
         return out
     }
 
-    static let sampleRate: Double = 44_100
+    static let sampleRate = Synth.rate
+    /// Rubber chirps to pick from, so repeats don't sound the same.
+    /// The recorded squeaks in the app bundle, picked at random so repeats differ.
+    static let squeakFiles = ["squeak-1", "squeak-2", "squeak-3"]
 
     private let engine = AVAudioEngine()
     private let format = AVAudioFormat(standardFormatWithSampleRate: Sounds.sampleRate, channels: 1)!
@@ -54,35 +100,25 @@ final class Sounds {
     private var nextVoice = 0
     private let bed = AVAudioPlayerNode()
     private var buffers: [String: AVAudioPCMBuffer] = [:]
+    private var rng = SystemRandomNumberGenerator()
     private(set) var isRunning = false
 
     init() {
-        buffers = [
-            "hitSoft": Self.render(0.14) { t in Self.thump(t, from: 150, to: 95, decay: 30) + 0.25 * Self.click(t) },
-            "hitHard": Self.render(0.16) { t in Self.thump(t, from: 190, to: 80, decay: 24) + 0.6 * Self.click(t) },
-            "perfect": Self.render(0.22) { t in
-                0.35 * (sin(2 * .pi * 1320 * t) + 0.5 * sin(2 * .pi * 1980 * t)) * exp(-16 * t)
-            },
-            "set": Self.render(0.07) { t in 0.5 * sin(2 * .pi * 520 * t) * exp(-60 * t) + 0.15 * Self.click(t) },
-            "net": Self.render(0.4) { t in
-                (0.55 * Self.noise(t) * (0.6 + 0.4 * sin(2 * .pi * 38 * t)) + 0.3 * sin(2 * .pi * 70 * t)) * exp(-7 * t)
-            },
-            "floor": Self.render(0.12) { t in 0.7 * Self.noise(t) * exp(-45 * t) + 0.5 * sin(2 * .pi * 210 * t) * exp(-35 * t) },
-            "crowd": Self.render(1.6) { t in
-                let swell = min(t / 0.15, 1) * exp(-1.6 * max(t - 0.15, 0))
-                return 0.45 * Self.murmur(t) * swell
-            },
-            "bed": Self.render(4.0) { t in 0.12 * Self.murmur(t) * (0.8 + 0.2 * sin(2 * .pi * 0.5 * t)) },
-        ]
+        for (name, samples) in Self.synthesized {
+            buffers[name] = Self.buffer(samples)
+        }
+        for name in Self.squeakFiles {
+            if let b = Self.recording(name) { buffers[name] = b }
+        }
     }
 
-    /// Starts the engine and the crowd bed. Silent (and harmless) if audio isn't available.
+    /// Starts the engine and the crowd hum. Silent (and harmless) if audio isn't available.
     func start() {
         guard !isRunning else { return }
         try? AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         if voices.isEmpty {
-            for _ in 0..<6 {
+            for _ in 0..<10 {
                 let node = AVAudioPlayerNode()
                 engine.attach(node)
                 engine.connect(node, to: engine.mainMixerNode, format: format)
@@ -98,7 +134,7 @@ final class Sounds {
         }
         isRunning = true
         if let b = buffers["bed"] {
-            bed.volume = 0.5
+            bed.volume = FeelSettings.isOn(.crowd) ? 0.35 : 0
             bed.scheduleBuffer(b, at: nil, options: .loops)
             bed.play()
         }
@@ -112,22 +148,40 @@ final class Sounds {
         isRunning = false
     }
 
+    /// Plays `cues`, less the groups turned off in the settings (read now, so a change mid-match
+    /// takes at once), at the master volume.
     func play(_ cues: [Cue]) {
         guard isRunning else { return }
-        for cue in cues {
+        let enabled = FeelSettings.enabled()
+        let volume = FeelSettings.volume()
+        if engine.mainMixerNode.outputVolume != volume { engine.mainMixerNode.outputVolume = volume }
+        let hum: Float = enabled.contains(.crowd) ? 0.35 : 0
+        if bed.volume != hum { bed.volume = hum }
+        for cue in Self.filter(cues, enabled: enabled) {
             switch cue {
             case .ball(let power):
                 voice(power > 0.55 ? "hitHard" : "hitSoft", volume: 0.45 + 0.55 * power)
             case .set:
                 voice("set", volume: 0.6)
             case .net:
-                voice("net", volume: 0.9)
+                voice("net", volume: 0.8)
             case .floor:
-                voice("floor", volume: 0.7)
+                voice("floor", volume: 0.75)
             case .crowd(let level):
-                voice("crowd", volume: 0.35 + 0.65 * level)
+                voice("crowd", volume: 0.3 + 0.55 * level)
             case .perfect:
                 voice("perfect", volume: 0.5)
+            case .whistle(let w):
+                switch w {
+                case .rallyEnd: voice("whistleShort", volume: 0.42)
+                case .serve: voice("whistleServe", volume: 0.36)
+                case .matchEnd: voice("whistleLong", volume: 0.45)
+                }
+            case .squeak(let volume):
+                guard volume > 0.01 else { continue }
+                // Well under the ball (0.45...1).
+                let name = Self.squeakFiles.randomElement(using: &rng) ?? "squeak-1"
+                voice(name, volume: 0.4 * volume * Float.random(in: 0.85...1, using: &rng))
             }
         }
     }
@@ -141,46 +195,251 @@ final class Sounds {
         node.play()
     }
 
-    // MARK: Synthesis
-
-    private static func render(_ seconds: Double, _ f: (Double) -> Double) -> AVAudioPCMBuffer {
-        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
-        let n = AVAudioFrameCount(seconds * sampleRate)
-        let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: n)!
-        buf.frameLength = n
-        let out = buf.floatChannelData![0]
-        let fade = Int(0.004 * sampleRate)
-        for i in 0..<Int(n) {
-            // A few milliseconds of fade at the end so nothing clicks off.
-            let tail = min(1, Double(Int(n) - i) / Double(fade))
-            out[i] = Float(max(-1, min(1, f(Double(i) / sampleRate) * tail)))
-        }
+    /// A recording from the app bundle, in the engine's format (mono, 44.1 kHz, float).
+    static func recording(_ name: String) -> AVAudioPCMBuffer? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "caf"),
+              let file = try? AVAudioFile(forReading: url),
+              file.processingFormat.channelCount == 1, file.processingFormat.sampleRate == sampleRate,
+              let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buf)) != nil
+        else { return nil }
         return buf
     }
 
+    private static func buffer(_ samples: [Float]) -> AVAudioPCMBuffer {
+        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))!
+        buf.frameLength = AVAudioFrameCount(samples.count)
+        let out = buf.floatChannelData![0]
+        for (i, s) in samples.enumerated() { out[i] = s }
+        return buf
+    }
+
+    // MARK: Synthesis
+
+    /// Every cue's samples by name, rendered once per launch.
+    nonisolated static let synthesized: [String: [Float]] = Synth.all()
+}
+
+/// The placeholder sounds, as plain sample arrays (mono, `Sounds.sampleRate`).
+enum Synth {
+    static let rate: Double = 44_100
+
+    static func all() -> [String: [Float]] {
+        let out: [String: [Float]] = [
+            // The ball: unchanged since plan 5 (JD: "the ball noise is fine").
+            "hitSoft": render(0.14) { t in thump(t, from: 150, to: 95, decay: 30) + 0.25 * click(t) },
+            "hitHard": render(0.16) { t in thump(t, from: 190, to: 80, decay: 24) + 0.6 * click(t) },
+            "perfect": render(0.22) { t in
+                0.35 * (sin(2 * .pi * 1320 * t) + 0.5 * sin(2 * .pi * 1980 * t)) * exp(-16 * t)
+            },
+            "set": render(0.07) { t in 0.5 * sin(2 * .pi * 520 * t) * exp(-60 * t) + 0.15 * click(t) },
+            "net": net(),
+            "floor": floor(),
+            "crowd": crowd(),
+            "bed": bed(),
+            "whistleShort": whistle(blast: 0.3),
+            "whistleServe": whistle(blast: 0.42),
+            "whistleLong": whistle(blast: 1.15),
+        ]
+        return out
+    }
+
+    /// High-frequency energy: the power of the first difference over the power of the signal.
+    /// About 2 for white noise, 0.5 for the old 4-sample-averaged crowd, (2πf/rate)² for a sine.
+    static func hissiness(_ x: [Float]) -> Double {
+        var diff = 0.0, power = 0.0
+        for i in 1..<x.count {
+            let d = Double(x[i] - x[i - 1])
+            diff += d * d
+            power += Double(x[i]) * Double(x[i])
+        }
+        return power > 0 ? diff / power : 0
+    }
+
+    // MARK: Building blocks
+
+    /// `seconds` of `f(t)`, with a few milliseconds of fade at the end so nothing clicks off.
+    static func render(_ seconds: Double, _ f: (Double) -> Double) -> [Float] {
+        let n = Int(seconds * rate)
+        let fade = Int(0.004 * rate)
+        return (0..<n).map { i in
+            let tail = min(1, Double(n - i) / Double(fade))
+            return Float(max(-1, min(1, f(Double(i) / rate) * tail)))
+        }
+    }
+
+    /// Scales `x` so its loudest sample is `peak`.
+    static func normalized(_ x: [Float], peak: Float) -> [Float] {
+        let m = x.map(abs).max() ?? 0
+        guard m > 0 else { return x }
+        return x.map { $0 * peak / m }
+    }
+
+    /// The coefficient of a one-pole low-pass at `hz`.
+    static func pole(_ hz: Double) -> Double { 1 - exp(-2 * .pi * hz / rate) }
+
+    /// A one-pole low-pass, run sample by sample.
+    struct LowPass {
+        var a: Double
+        var y = 0.0
+        init(_ hz: Double) { a = pole(hz) }
+        mutating func callAsFunction(_ x: Double) -> Double {
+            y += a * (x - y)
+            return y
+        }
+    }
+
+    /// A small deterministic noise source (SplitMix64).
+    struct Noise {
+        var state: UInt64
+        init(seed: UInt64) { state = seed }
+        /// −1...1.
+        mutating func next() -> Double {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            z ^= z >> 31
+            return Double(z >> 11) / Double(1 << 52) - 1
+        }
+        mutating func range(_ r: ClosedRange<Double>) -> Double { r.lowerBound + (next() + 1) / 2 * (r.upperBound - r.lowerBound) }
+    }
+
     /// A sine sweeping down from `from` to `to` Hz, decaying: the body of a hit.
-    private static func thump(_ t: Double, from: Double, to: Double, decay: Double) -> Double {
+    static func thump(_ t: Double, from: Double, to: Double, decay: Double) -> Double {
         let k = 25.0
         let phase = 2 * .pi * (to * t + (from - to) * (1 - exp(-k * t)) / k)
         return 0.8 * sin(phase) * exp(-decay * t)
     }
 
-    /// A few milliseconds of noise: the slap of the contact.
-    private static func click(_ t: Double) -> Double { noise(t) * exp(-260 * t) }
+    /// A few milliseconds of noise: the slap of a hand on the ball.
+    static func click(_ t: Double) -> Double { hash(t) * exp(-260 * t) }
 
-    /// Repeatable white noise from the sample time.
-    private static func noise(_ t: Double) -> Double {
-        var x = UInt64(truncatingIfNeeded: Int((t * sampleRate).rounded())) &* 0x9E37_79B9_7F4A_7C15
+    /// Repeatable white noise from the sample time (the ball hits' click).
+    static func hash(_ t: Double) -> Double {
+        var x = UInt64(truncatingIfNeeded: Int((t * rate).rounded())) &* 0x9E37_79B9_7F4A_7C15
         x ^= x >> 31
         x = x &* 0xBF58_476D_1CE4_E5B9
         x ^= x >> 29
         return Double(x % 20_001) / 10_000 - 1
     }
 
-    /// A crowd-ish murmur: noise smeared over a few samples, with a slow wobble.
-    private static func murmur(_ t: Double) -> Double {
-        let d = 1 / sampleRate
-        let smooth = (noise(t) + noise(t - d) + noise(t - 2 * d) + noise(t - 3 * d)) / 4
-        return smooth * (0.7 + 0.3 * sin(2 * .pi * 3.1 * t) * sin(2 * .pi * 1.3 * t + 1))
+    // MARK: Ambient
+
+    /// The ball off the hardwood: a low thump and a dull, low-passed slap.
+    static func floor() -> [Float] {
+        var noise = Noise(seed: 11)
+        var lp1 = LowPass(1300), lp2 = LowPass(1300)
+        let x = render(0.16) { t in
+            let slap = lp2(lp1(noise.next())) * exp(-55 * t)
+            return 0.75 * thump(t, from: 175, to: 105, decay: 28) + 1.6 * slap
+        }
+        return normalized(x, peak: 0.85)
+    }
+
+    /// The ball into the net: the mesh rustling (low-passed, wobbling at the cord's 38 Hz) over
+    /// a low thud of the cable.
+    static func net() -> [Float] {
+        var noise = Noise(seed: 23)
+        var lp1 = LowPass(750), lp2 = LowPass(750)
+        let x = render(0.36) { t in
+            let rustle = lp2(lp1(noise.next())) * (0.6 + 0.4 * sin(2 * .pi * 38 * t))
+            return (2.2 * rustle + 0.35 * sin(2 * .pi * 70 * t)) * exp(-8 * t)
+        }
+        return normalized(x, peak: 0.8)
+    }
+
+    /// The crowd going up: a dozen voices shouting "yeah" (harmonic stacks shaped by an "ah"
+    /// vowel's formants, pitches rising then falling), over the low roar of the rest of the
+    /// arena. Everything sits below ~2 kHz: warm, no hiss.
+    static func crowd() -> [Float] {
+        let seconds = 1.6
+        let n = Int(seconds * rate)
+        var out = [Double](repeating: 0, count: n)
+        var rng = Noise(seed: 97)
+        /// The "ah" vowel: formants near 750 and 1150 Hz.
+        func vowel(_ f: Double) -> Double {
+            0.12 + exp(-pow((f - 750) / 260, 2)) + 0.6 * exp(-pow((f - 1150) / 300, 2))
+        }
+        for _ in 0..<12 {
+            let f0 = rng.range(150...320)
+            let onset = rng.range(0...0.14)
+            let rise = rng.range(1.08...1.25)
+            let vibRate = rng.range(4.5...6.5)
+            let level = rng.range(0.6...1)
+            var phase = 0.0
+            let start = Int(onset * rate)
+            for i in start..<n {
+                let t = Double(i - start) / rate
+                // Up over a quarter second, then sagging as the shout tails off.
+                let contour = 1 + (rise - 1) * min(t / 0.25, 1) - 0.12 * max(t - 0.3, 0)
+                let f = f0 * contour * (1 + 0.015 * sin(2 * .pi * vibRate * t))
+                phase += 2 * .pi * f / rate
+                let env = min(t / 0.07, 1) * exp(-1.9 * max(t - 0.25, 0))
+                var s = 0.0
+                for k in 1...8 {
+                    s += vowel(Double(k) * f) / Double(k) * sin(Double(k) * phase)
+                }
+                out[i] += level * env * s
+            }
+        }
+        // The rest of the arena: a low roar under the voices.
+        var noise = Noise(seed: 5)
+        var lp1 = LowPass(600), lp2 = LowPass(600), warm1 = LowPass(1900), warm2 = LowPass(1900)
+        for i in 0..<n {
+            let t = Double(i) / rate
+            let swell = min(t / 0.15, 1) * exp(-1.6 * max(t - 0.15, 0))
+            let roar = 9 * lp2(lp1(noise.next())) * swell
+            out[i] = warm2(warm1(out[i] * 0.12 + roar))
+        }
+        let fade = Int(0.01 * rate)
+        for i in (n - fade)..<n { out[i] *= Double(n - i) / Double(fade) }
+        return normalized(out.map { Float($0) }, peak: 0.6)
+    }
+
+    /// The arena between rallies: a very soft, heavily low-passed hum of people, looping
+    /// seamlessly (its last half second crossfades into its first). Nothing above a few hundred Hz.
+    static func bed() -> [Float] {
+        let loop = 4.0, overlap = 0.5
+        var noise = Noise(seed: 41)
+        var lp1 = LowPass(320), lp2 = LowPass(320), lp3 = LowPass(260)
+        // Run the filters in before keeping anything.
+        for _ in 0..<Int(0.2 * rate) { _ = lp3(lp2(lp1(noise.next()))) }
+        let long = render(loop + overlap) { t in
+            lp3(lp2(lp1(noise.next()))) * (0.8 + 0.2 * sin(2 * .pi * 0.5 * t))
+        }
+        let n = Int(loop * rate), m = Int(overlap * rate)
+        var out = Array(long[0..<n])
+        for i in 0..<m {
+            let w = Double(i) / Double(m)
+            out[i] = Float(Double(long[i]) * w + Double(long[i + n]) * (1 - w))
+        }
+        return normalized(out, peak: 0.25)
+    }
+
+    // MARK: Officials
+
+    /// A pea whistle: about 3 kHz, the pea's rattle wobbling its loudness and pitch at ~45 Hz,
+    /// blown for `blast` seconds after a short breath.
+    static func whistle(blast: Double) -> [Float] {
+        let lead = 0.05
+        var rattle = 0.0, phase = 0.0
+        var noise = Noise(seed: 7)
+        var breath = LowPass(4000)
+        let x = render(lead + blast + 0.03) { t in
+            let u = t - lead
+            guard u >= 0 else { return 0 }
+            // The pea's rate drifts: it's a ball bouncing in a chamber.
+            rattle += 2 * .pi * (45 + 7 * sin(2 * .pi * 2.3 * u)) / rate
+            let r = sin(rattle)
+            // Pitch rises into the note as the breath builds.
+            let f = 3050 * (1 - 0.05 * exp(-u / 0.025)) + 120 * r
+            phase += 2 * .pi * f / rate
+            let env = min(u / 0.012, 1) * min(max((blast - u) / 0.03, 0), 1) * (blast > 0.8 ? 0.85 + 0.15 * min(u / 0.3, 1) : 1)
+            let tone = sin(phase) + 0.16 * sin(2 * phase) + 0.04 * sin(3 * phase)
+            return env * ((0.7 + 0.3 * r) * tone + 0.05 * breath(noise.next()))
+        }
+        return normalized(x, peak: 0.7)
     }
 }

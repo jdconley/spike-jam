@@ -178,7 +178,10 @@ final class CourtScene {
         }
     }
 
-    /// The serve hasn't gone up yet: the line-ups are forming, or a human's serve clock runs.
+    /// Where the ball is drawn, if it is.
+    var ballPosition: SIMD3<Float>? { ball.isEnabled ? ball.position : nil }
+
+    /// The serve hasn't gone up yet:the line-ups are forming, or a human's serve clock runs.
     static func isServeWaiting(_ s: GameState) -> Bool {
         if case .preServe = s.phase { return true }
         guard case .rally = s.phase, let p = s.pending else { return false }

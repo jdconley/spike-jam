@@ -27,6 +27,8 @@ scripts/device.sh --demo assist    # launch arguments: -demo autoplay | solo | a
 
 `-demo autoplay` plays bots against bots, `-demo solo` skips the start screen into a solo match, and
 `-demo assist` is a solo match whose touches a robot finger plays through the real touch path.
+For art screenshots, `-cam px,py,pz,tx,ty,tz,fov` pins the match camera, and `-settings` opens the
+start screen with the settings sheet up.
 
 Two phones on two simulators (see `LaunchOptions` in `App/SpikeJamApp.swift`):
 

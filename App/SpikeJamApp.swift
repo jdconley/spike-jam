@@ -25,6 +25,9 @@ struct SpikeJamApp: App {
 /// touches in the match. `-port <n>` makes the host listen on port n, and a guest that found a
 /// host with Bonjour connect to 127.0.0.1 on port n instead: two simulators on one Mac whose
 /// firewall turns away UDP to the Mac's own network address.
+///
+/// For art screenshots, `-cam px,py,pz,tx,ty,tz,fov` pins the match camera at (px, py, pz) looking at
+/// (tx, ty, tz) with a vertical field of view of `fov` degrees.
 struct LaunchOptions: Equatable {
     enum Demo: String { case autoplay, solo, assist }
 
@@ -33,6 +36,9 @@ struct LaunchOptions: Equatable {
     var auto = false
     var robot = false
     var port: UInt16?
+    var camera: CameraShot?
+    /// `-settings`: the start screen opens with the settings sheet up.
+    var settings = false
 
     init(arguments: [String]) {
         if let i = arguments.firstIndex(of: "-port"), i + 1 < arguments.count { port = UInt16(arguments[i + 1]) }
@@ -42,6 +48,11 @@ struct LaunchOptions: Equatable {
         if let i = arguments.firstIndex(of: "-together"), i + 1 < arguments.count {
             together = arguments[i + 1] == "host" ? .host : .join
         }
+        if let i = arguments.firstIndex(of: "-cam"), i + 1 < arguments.count {
+            let v = arguments[i + 1].split(separator: ",").compactMap { Float($0) }
+            if v.count == 7 { camera = CameraShot(position: [v[0], v[1], v[2]], target: [v[3], v[4], v[5]], fov: v[6]) }
+        }
+        settings = arguments.contains("-settings")
         auto = arguments.contains("-auto")
         robot = arguments.contains("-robot")
     }
@@ -86,7 +97,7 @@ struct RootView: View {
                                startTab: launch.together, auto: launch.auto, loopbackPort: launch.port)
         } else {
             StartScreen(play: { match = Match(mode: .solo($0)) }, watch: { match = Match(mode: .autoplay) },
-                        together: { together = true })
+                        together: { together = true }, startInSettings: launch.settings)
         }
     }
 }

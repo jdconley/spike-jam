@@ -61,6 +61,27 @@ public enum Palette {
     public static let gearDark: SIMD3<Float> = [0.12, 0.12, 0.14]
     public static let gearLight: SIMD3<Float> = [0.94, 0.94, 0.94]
 
+    /// The officials' uniform, in one place: white polo, black trousers, black shoes, a
+    /// black-and-white whistle lanyard, and the line judges' red-and-yellow checkered flags. For
+    /// black-and-white stripes or FIVB colors, change it here.
+    public enum Official {
+        public static let shirt: SIMD3<Float> = [0.97, 0.97, 0.97]
+        /// The polo's collar and placket.
+        public static let collar: SIMD3<Float> = [0.9, 0.9, 0.92]
+        public static let trousers: SIMD3<Float> = [0.07, 0.07, 0.09]
+        public static let shoes: SIMD3<Float> = [0.05, 0.05, 0.06]
+        public static let belt: SIMD3<Float> = [0.12, 0.1, 0.1]
+        /// The lanyard's two colors, alternating along the cord.
+        public static let lanyard: (SIMD3<Float>, SIMD3<Float>) = ([0.06, 0.06, 0.07], [0.97, 0.97, 0.97])
+        public static let whistle: SIMD3<Float> = [0.12, 0.12, 0.14]
+        public static let flagRed: SIMD3<Float> = [0.9, 0.1, 0.08]
+        public static let flagYellow: SIMD3<Float> = [1.0, 0.85, 0.1]
+        public static let flagStick: SIMD3<Float> = [0.15, 0.15, 0.17]
+        /// The first referee's stand: a painted steel frame and a dark platform.
+        public static let standFrame: SIMD3<Float> = [0.75, 0.78, 0.85]
+        public static let standPad: SIMD3<Float> = [0.2, 0.25, 0.6]
+    }
+
     public static func jersey(_ team: ArtTeam, libero: Bool) -> SIMD3<Float> {
         switch (team, libero) {
         case (.home, false): homeJersey
