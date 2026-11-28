@@ -111,6 +111,7 @@ final class Haptics {
     }
 
     func play(_ pulses: [Pulse]) {
+        guard !pulses.isEmpty, FeelSettings.hapticsOn() else { return }
         for p in pulses {
             guard let g = generators[p.style] else { continue }
             g.impactOccurred(intensity: CGFloat(p.intensity))

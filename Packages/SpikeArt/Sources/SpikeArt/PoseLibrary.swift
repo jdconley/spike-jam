@@ -36,6 +36,25 @@ struct PoseSpec {
     var armR = LimbSpec.hanging().mirrored
     var legL = LimbSpec(upper: [0.05, -1, 0.03], lower: [0.04, -1, -0.03])
     var legR = LimbSpec(upper: [-0.05, -1, 0.03], lower: [-0.04, -1, -0.03])
+    /// Fingers shown on each hand (officials' rigs only): 0 is the plain hand.
+    var fingersL = 0
+    var fingersR = 0
+    /// Where a line judge's flag points, in the torso's frame; nil is along the forearm.
+    var flagDir: SIMD3<Float>?
+
+    /// The same pose with left and right swapped.
+    var mirrored: PoseSpec {
+        var m = self
+        m.spineTwist = -spineTwist
+        m.armL = armR.mirrored
+        m.armR = armL.mirrored
+        m.legL = legR.mirrored
+        m.legR = legL.mirrored
+        m.fingersL = fingersR
+        m.fingersR = fingersL
+        m.flagDir = flagDir.map { $0 * [-1, 1, 1] }
+        return m
+    }
 }
 
 enum PoseLibrary {

@@ -51,6 +51,35 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test(.enabled(if: dir != nil)) func officialSheet() async throws {
+        for (view, yaw) in [("front", Float(0)), ("three-quarter", Float(0.6))] {
+            let root = Entity()
+            for (i, pose) in OfficialPose.allCases.enumerated() {
+                let role: OfficialLook.Role = pose.rawValue.hasPrefix("flag") || pose == .crouch ? .lineJudge
+                    : i % 2 == 0 ? .firstReferee : .secondReferee
+                let rig = PlayerRig(official: OfficialLook(role: role, skinTone: (i * 3) % 10,
+                                                           hair: PlayerLook.HairStyle.allCases[i % 6], hairColor: i % 6),
+                                    heightM: 1.8)
+                rig.pose(pose, phase: 0.6, mirrored: false)
+                rig.entity.position = [Float(i) * 1.25 - 10, 0, 0]
+                rig.entity.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0])
+                root.addChild(rig.entity)
+            }
+            let stand = RefereeStand.make(platformHeight: 1.2)
+            stand.position = [10.3, 0, 0]
+            stand.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0])
+            root.addChild(stand)
+            root.addChild(ToonModel.make(.box([40, 0.1, 10], center: [0, -0.05, 0]), color: [0.93, 0.6, 0.3], outlineWidth: 0))
+            let cam = PerspectiveCamera()
+            cam.camera.fieldOfViewInDegrees = 8.4
+            cam.look(at: [0.5, 1.1, 0], from: [0.5, 1.8, 30], relativeTo: nil)
+            root.addChild(cam)
+            let img = try await OffscreenRender.image(of: root, camera: cam, width: 3200, height: 560,
+                                                      background: [0.05, 0.04, 0.1])
+            try Self.write(img, "officials-\(view)")
+        }
+    }
+
     @Test(.enabled(if: dir != nil)) func atlases() throws {
         for key in [JerseyTexture.Key(team: .home, number: 17, libero: false),
                     .init(team: .home, number: 12, libero: true), .init(team: .away, number: 1, libero: true)] {

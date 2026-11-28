@@ -24,6 +24,10 @@ public final class PlayerRig {
     public private(set) var currentPose: Pose = .stand
     public private(set) var currentPhase: Float = 0
     public var isOnFire: Bool { fire != nil }
+    /// Set for a match official, who wears `Palette.Official`'s uniform and takes `OfficialPose`s.
+    public let official: OfficialLook?
+    public private(set) var currentOfficialPose: OfficialPose?
+    public private(set) var currentMirrored = false
 
     // Joints. `body` carries the grounding offset; `pelvis` the whole-body tilt (dives).
     let body = Entity()
@@ -37,6 +41,9 @@ public final class PlayerRig {
     let ankle: [Entity] = [Entity(), Entity()]
     var probes: [Entity] = []
     var fire: Entity?
+    /// An official's fingers, per hand (shown for the finger signals), and a line judge's flag.
+    var fingers: [[Entity]] = [[], []]
+    var flag: Entity?
 
     // Proportions at the reference height, in meters.
     enum Dim {
@@ -56,11 +63,32 @@ public final class PlayerRig {
         self.look = look
         self.heightM = heightM
         self.style = style
+        official = nil
         entity = Entity()
         entity.name = "PlayerRig #\(look.number)"
         entity.scale = SIMD3(repeating: Self.scale(forHeight: heightM))
         build()
         pose(.stand, phase: 0)
+    }
+
+    /// A match official on the same rig: polo, trousers and shoes from `Palette.Official`, a
+    /// whistle on a lanyard for the referees, a flag for a line judge.
+    public init(official: OfficialLook, heightM: Float, style: ArtStyle = .placeholder) {
+        look = PlayerLook(skinTone: official.skinTone, number: 0, team: .home, hair: official.hair,
+                          hairColor: official.hairColor, build: official.build)
+        self.official = official
+        self.heightM = heightM
+        self.style = style
+        entity = Entity()
+        entity.name = "Official \(official.role)"
+        entity.scale = SIMD3(repeating: Self.scale(forHeight: heightM))
+        build()
+        pose(.stand, phase: 0, mirrored: false)
+    }
+
+    /// Eye height above the soles, standing, for an official or player of `heightM`.
+    public nonisolated static func eyeHeight(forHeight heightM: Float) -> Float {
+        (Dim.hipY + Dim.spineY + Dim.torsoH - 0.05 + 0.21) * scale(forHeight: heightM)
     }
 
     // MARK: Building
@@ -82,11 +110,15 @@ public final class PlayerRig {
         let w = look.build.widthScale
         let skin = Palette.skin[min(max(look.skinTone, 0), Palette.skin.count - 1)]
         let hairColor = Palette.hair[min(max(look.hairColor, 0), Palette.hair.count - 1)]
-        let shoe = Palette.shoes[min(max(look.shoeColor, 0), Palette.shoes.count - 1)]
+        let isOfficial = official != nil
+        let shoe = isOfficial ? Palette.Official.shoes : Palette.shoes[min(max(look.shoeColor, 0), Palette.shoes.count - 1)]
         let gear = look.gear.contains(.darkGear) ? Palette.gearDark : Palette.gearLight
-        let jerseyTex = try? JerseyTexture.texture(team: look.team, number: look.number, libero: look.isLibero)
-        let jersey = Palette.jersey(look.team, libero: look.isLibero)
-        let shorts = Palette.shorts(look.team, libero: look.isLibero)
+        let jerseyTex = isOfficial ? nil : try? JerseyTexture.texture(team: look.team, number: look.number, libero: look.isLibero)
+        let jersey = isOfficial ? Palette.Official.shirt : Palette.jersey(look.team, libero: look.isLibero)
+        let shorts = isOfficial ? Palette.Official.trousers : Palette.shorts(look.team, libero: look.isLibero)
+        // Trousers to the shoe for an official; bare legs for a player.
+        let thighColor = isOfficial ? Palette.Official.trousers : skin
+        let legGrow: Float = isOfficial ? 1.12 : 1
         let white: SIMD3<Float> = [1, 1, 1]
         let texColor = { (fallback: SIMD3<Float>) in jerseyTex == nil ? fallback : white }
 
@@ -165,21 +197,29 @@ public final class PlayerRig {
             let h = hip[side]
             h.position = [sx * 0.1 * w, -0.02, 0]
             pelvis.addChild(h)
-            h.addChild(part(.limb(length: Dim.thigh, topRadius: 0.092 * w, bottomRadius: 0.068), skin, name: "thigh"))
+            h.addChild(part(.limb(length: Dim.thigh, topRadius: 0.092 * w * legGrow, bottomRadius: 0.068 * legGrow), thighColor,
+                            name: "thigh"))
             // Shorts legs over the top of the thigh.
             h.addChild(part(.limb(length: 0.17, topRadius: 0.105 * w, bottomRadius: 0.095 * w, uv: JerseyTexture.Region.shortsSolid)
                 .translated([0, 0.04, 0]), texColor(shorts), texture: jerseyTex, name: "shortsLeg"))
             let k = knee[side]
             k.position.y = -Dim.thigh
             h.addChild(k)
-            k.addChild(part(.limb(length: Dim.shin, topRadius: 0.064, bottomRadius: 0.048), skin, name: "shin"))
+            if isOfficial {
+                // Straight trouser legs, a little flare at the hem over the shoe.
+                k.addChild(part(.limb(length: Dim.shin, topRadius: 0.072, bottomRadius: 0.068), thighColor, name: "shin"))
+            } else {
+                k.addChild(part(.limb(length: Dim.shin, topRadius: 0.064, bottomRadius: 0.048), skin, name: "shin"))
+            }
             if look.gear.contains(.kneePads) {
                 k.addChild(part(.limb(length: 0.12, topRadius: 0.082, bottomRadius: 0.078).translated([0, 0.05, 0.008]),
                                 gear, name: "kneePad"))
             }
             // A white sock, then the shoe.
-            k.addChild(part(.limb(length: 0.09, topRadius: 0.052, bottomRadius: 0.05).translated([0, -Dim.shin + 0.09, 0]),
-                            [0.95, 0.95, 0.95], outline: false, name: "sock"))
+            if !isOfficial {
+                k.addChild(part(.limb(length: 0.09, topRadius: 0.052, bottomRadius: 0.05).translated([0, -Dim.shin + 0.09, 0]),
+                                [0.95, 0.95, 0.95], outline: false, name: "sock"))
+            }
             probe([0, 0, 0.07], on: k)
             let a = ankle[side]
             a.position.y = -Dim.shin
@@ -187,6 +227,58 @@ public final class PlayerRig {
             a.addChild(part(.box([0.11, Dim.shoeH, 0.27], center: [0, -Dim.shoeH / 2, 0.045]), shoe, name: "shoe"))
             probe([0, -Dim.shoeH, 0.17], on: a)
             probe([0, -Dim.shoeH, -0.08], on: a)
+        }
+        if let official { buildOfficialKit(official, width: w) }
+    }
+
+    /// The polo's collar and placket, a belt, the lanyard and whistle, fingers, and the flag.
+    private func buildOfficialKit(_ o: OfficialLook, width w: Float) {
+        let kit = Palette.Official.self
+        let collar = LowPolyMesh.frustum(y0: -0.03, y1: 0.03, r0: 0.085, r1: 0.075, sides: 10, depthScale: 0.9)
+            .translated([0, Dim.torsoH - 0.06, 0])
+        spine.addChild(part(collar, kit.collar, name: "collar"))
+        spine.addChild(part(.box([0.06, 0.16, 0.012], center: [0, Dim.torsoH - 0.16, 0.128 * w]), kit.collar, outline: false,
+                            name: "placket"))
+        pelvis.addChild(part(.box([0.38 * w, 0.05, 0.24 * w], center: [0, 0.13, 0]), kit.belt, outline: false, name: "belt"))
+        if o.hasWhistle {
+            // A V of cord from the collar to the breastbone, in alternating bands.
+            var dark = LowPolyMesh(), light = LowPolyMesh()
+            let bottom = SIMD3<Float>(0, Dim.torsoH - 0.3, 0.135 * w)
+            for sx: Float in [-1, 1] {
+                let top = SIMD3<Float>(sx * 0.075, Dim.torsoH - 0.06, 0.1 * w)
+                for i in 0..<4 {
+                    let a = simd_mix(top, bottom, SIMD3(repeating: Float(i) / 4))
+                    let b = simd_mix(top, bottom, SIMD3(repeating: Float(i + 1) / 4))
+                    let seg = LowPolyMesh.rod(from: a, to: b, radius: 0.008, sides: 5)
+                    if i % 2 == 0 { dark.append(seg) } else { light.append(seg) }
+                }
+            }
+            spine.addChild(part(dark, kit.lanyard.0, outline: false, name: "lanyard"))
+            spine.addChild(part(light, kit.lanyard.1, outline: false, name: "lanyard"))
+            spine.addChild(part(.box([0.035, 0.03, 0.06], center: bottom + [0, -0.03, 0.02]), kit.whistle, name: "whistle"))
+        }
+        // Fingers, hidden until a signal shows them: four in a fan, pointing on from the hand.
+        let skin = Palette.skin[min(max(look.skinTone, 0), Palette.skin.count - 1)]
+        for side in 0..<2 {
+            let sx: Float = side == 0 ? 1 : -1
+            for i in 0..<4 {
+                let spread = (Float(i) - 1.5) * 0.11
+                let f = Entity()
+                f.name = "finger"
+                f.position = [sx * (Float(i) - 1.5) * 0.017, -Dim.forearm - 0.08, 0.005]
+                f.orientation = simd_quatf(angle: sx * spread, axis: [0, 0, 1])
+                f.addChild(part(.limb(length: 0.075, topRadius: 0.011, bottomRadius: 0.009, sides: 5), skin, outline: false,
+                                name: "fingerMesh"))
+                f.isEnabled = false
+                elbow[side].addChild(f)
+                fingers[side].append(f)
+            }
+        }
+        if o.holdsFlag {
+            let f = LineFlag.make(style: style)
+            f.position = [0, -Dim.forearm - 0.04, 0]
+            elbow[1].addChild(f)
+            flag = f
         }
     }
 
@@ -266,7 +358,18 @@ public final class PlayerRig {
     public func pose(_ p: Pose, phase: Float) {
         currentPose = p
         currentPhase = phase
+        currentOfficialPose = nil
         apply(PoseLibrary.spec(p, phase: phase))
+    }
+
+    /// Sets an official's pose. Side signals are toward the official's right; `mirrored` gives the
+    /// left-handed one, toward their left.
+    public func pose(_ p: OfficialPose, phase: Float, mirrored: Bool) {
+        currentOfficialPose = p
+        currentPhase = phase
+        currentMirrored = mirrored
+        let spec = PoseLibrary.official(p, phase: phase)
+        apply(mirrored ? spec.mirrored : spec)
     }
 
     func apply(_ s: PoseSpec) {
@@ -288,6 +391,16 @@ public final class PlayerRig {
             knee[side].orientation = hu.inverse * kq
             // Feet stay level with the pelvis, toes tipped by `toePoint`.
             ankle[side].orientation = kq.inverse * simd_quatf(angle: s.toePoint, axis: [1, 0, 0])
+            let shown = side == 0 ? s.fingersL : s.fingersR
+            // One finger is the index; two, the index and middle; four, the open hand.
+            let order = shown == 1 ? [1] : shown == 2 ? [1, 2] : Array(0..<min(shown, 4))
+            for (i, f) in fingers[side].enumerated() where f.isEnabled != order.contains(i) {
+                f.isEnabled = order.contains(i)
+            }
+        }
+        if let flag {
+            // The flag on along the forearm, or held along `flagDir` (in the torso's frame).
+            flag.orientation = s.flagDir.map { Self.aim(s.armR.lower).inverse * Self.aim($0) } ?? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
         }
         // Ground the lowest point.
         let minY = probes.map { $0.position(relativeTo: entity).y }.min() ?? 0
@@ -295,7 +408,7 @@ public final class PlayerRig {
     }
 
     /// The rotation taking a hanging segment (pointing −y) to point along `d`.
-    static func aim(_ d: SIMD3<Float>) -> simd_quatf {
+    nonisolated static func aim(_ d: SIMD3<Float>) -> simd_quatf {
         let n = simd_normalize(d)
         let down = SIMD3<Float>(0, -1, 0)
         if simd_dot(n, down) < -0.9999 { return simd_quatf(angle: .pi, axis: [1, 0, 0]) }

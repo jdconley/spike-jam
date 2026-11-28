@@ -63,6 +63,8 @@ struct StartScreen: View {
     let watch: () -> Void
     /// Opens "Play together (same Wi-Fi)".
     var together: () -> Void = {}
+    /// Opens with the settings sheet up (`-settings`, for screenshots).
+    var startInSettings = false
 
     @AppStorage("start.gameType") private var gameType: GameType = .mens
     @AppStorage("start.tempo") private var tempo: Tempo = .faster
@@ -70,6 +72,7 @@ struct StartScreen: View {
     @AppStorage("start.system") private var system: OffenseSystem = .fiveOne
     @AppStorage("start.rotation") private var rotation = 1
     @State private var showTeam = false
+    @State private var showSettings = false
 
     var choices: StartChoices {
         StartChoices(gameType: gameType, tempo: tempo, difficulty: difficulty, system: system, startingRotation: rotation)
@@ -90,6 +93,8 @@ struct StartScreen: View {
             .padding(.horizontal, max(geo.safeAreaInsets.leading, 24))
         }
         .background(StartBackground())
+        .sheet(isPresented: $showSettings) { SettingsSheet() }
+        .onAppear { if startInSettings { showSettings = true } }
     }
 
     private var titleColumn: some View {
@@ -142,6 +147,21 @@ struct StartScreen: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Settings, tucked in the corner.
+        .overlay(alignment: .topLeading) {
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .frame(width: 36, height: 36)
+                    .background(.white.opacity(0.12), in: Circle())
+            }
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("settings")
+            .padding(.top, 14)
+        }
     }
 
     private var options: some View {

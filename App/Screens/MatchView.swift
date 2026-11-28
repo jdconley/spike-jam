@@ -226,6 +226,9 @@ final class MatchHost {
     let translator: TouchTranslator?
     let presentation = Presentation()
     private(set) var scene: CourtScene?
+    /// The referees and line judges (presentation only), and the sneakers on the floor.
+    let officials = OfficialsView()
+    private var squeaks = Squeaks()
     private(set) var loop: GameLoop?
     private(set) var controller: ControllerInput?
     private(set) var demo: DemoFinger?
@@ -239,6 +242,8 @@ final class MatchHost {
     var viewSize: CGSize = .zero { didSet { relayout() } }
 
     private let makeClient: ClientFactory
+    /// `-cam`: a fixed camera for art screenshots.
+    private static let pinnedCamera = LaunchOptions(arguments: ProcessInfo.processInfo.arguments).camera
     private weak var arView: ARView?
     private var haptics: Haptics?
     private let sounds = Sounds()
@@ -293,6 +298,7 @@ final class MatchHost {
         guard scene == nil else { return }
         self.arView = arView
         let scene = CourtScene(arView: arView)
+        scene.root.addChild(officials.root)
         let client = makeClient(settings, humans)
         let loop = GameLoop(client: client)
         loop.onFrame = { [weak self] client, events in self?.frame(client, events) }
@@ -338,6 +344,8 @@ final class MatchHost {
         overSince = nil
         reportedOver = false
         presentation.reset()
+        officials.reset()
+        squeaks.reset()
         ownership.reset()
         director.reset(to: client.current)
         onNewMatch?()
@@ -348,6 +356,8 @@ final class MatchHost {
         reportedOver = false
         let client = makeClient(settings, humans)
         presentation.reset()
+        officials.reset()
+        squeaks.reset()
         ownership.reset()
         director.reset(to: client.current)
         loop?.replace(client: client)
@@ -395,7 +405,8 @@ final class MatchHost {
             director.aspect = Float(v.bounds.width / v.bounds.height)
             if v.bounds.size != viewSize || hud.layout.insets == EdgeInsets() && v.window != nil { viewSize = v.bounds.size }
         }
-        let shot = director.frame(for: f.cur, events: f.events.map(\.event), dt: f.dt)
+        var shot = director.frame(for: f.cur, events: f.events.map(\.event), dt: f.dt)
+        if let pinned = Self.pinnedCamera { shot = pinned }
         scene.apply(shot)
         let view = ScreenProjector(shot: shot, size: viewSize)
         translator?.projector = view
@@ -418,7 +429,12 @@ final class MatchHost {
         translator?.labelTargets = hud.setLabels.map { ($0.id, CGRect(x: $0.at.x - 50, y: $0.at.y - 26, width: 100, height: 52)) }
 
         haptics?.play(Haptics.pulses(for: f.events, ownership: ownership, in: f.cur))
-        sounds.play(Sounds.cues(for: f.events, ownership: ownership))
+        var cues = Sounds.cues(for: f.events, ownership: ownership)
+        if officials.update(f.cur, events: f.events, time: f.time, ball: scene.ballPosition) { cues.append(.whistle(.serve)) }
+        for s in squeaks.detect(prev: f.prev, cur: f.cur, events: f.events, local: ownership.controlled(in: f.cur)) {
+            cues.append(.squeak(volume: Squeaks.volume(strength: s.strength, distance: simd_distance(s.position, shot.position))))
+        }
+        sounds.play(cues)
 
         let s = f.cur
         guard s.phase == .matchOver else {
