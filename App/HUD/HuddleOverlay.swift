@@ -23,7 +23,7 @@ struct HuddleOverlay: View {
                 .allowsHitTesting(false)
             ForEach(huddle.players) { p in
                 PlayerTag(player: p, open: huddle.ring?.athlete == p.id)
-                    .position(x: p.head.x, y: p.head.y - (p.me || p.takenBy != nil ? 14 : 0))
+                    .position(x: p.tagAt.x, y: p.tagAt.y - (p.me || p.takenBy != nil ? 11 : 0))
                     .onTapGesture { model.tapCourt(at: p.body) }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)

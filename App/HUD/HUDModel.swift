@@ -127,6 +127,8 @@ final class HUDModel {
             var head: CGPoint
             var body: CGPoint
             var floor: CGPoint
+            /// Where the tag goes: over their head, nudged up clear of the tags in front.
+            var tagAt: CGPoint
             var call: PlayCall?
             /// You play as them.
             var me: Bool

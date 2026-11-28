@@ -241,6 +241,31 @@ extension HUDModel {
         return best?.0
     }
 
+    /// A tag's rough size on screen: its text, its padding, and the badge over it.
+    static func tagSize(_ p: HuddleModel.Player) -> CGSize {
+        CGSize(width: CGFloat(p.tag.count) * 8.5 + 14, height: p.me || p.takenBy != nil ? 44 : 22)
+    }
+
+    /// Nudges tags up until none overlaps another: the nearer players (lower on screen) keep
+    /// theirs, the ones behind move up.
+    static func spreadTags(_ players: inout [HuddleModel.Player]) {
+        func rect(_ p: HuddleModel.Player) -> CGRect {
+            let s = tagSize(p)
+            return CGRect(x: p.tagAt.x - s.width / 2, y: p.tagAt.y - s.height + 11, width: s.width, height: s.height)
+        }
+        var placed: [CGRect] = []
+        for i in players.indices.sorted(by: { players[$0].head.y > players[$1].head.y }) {
+            var r = rect(players[i])
+            for _ in 0..<8 {
+                guard let hit = placed.first(where: { $0.intersects(r.insetBy(dx: 1, dy: 1)) }) else { break }
+                let dy = r.maxY - hit.minY + 2
+                players[i].tagAt.y -= dy
+                r = rect(players[i])
+            }
+            placed.append(r)
+        }
+    }
+
     /// From `p` to the segment `a`–`b`.
     static func distance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
         let ab = CGPoint(x: b.x - a.x, y: b.y - a.y)
@@ -307,9 +332,11 @@ extension HUDModel {
             let call = currentCall(id, s)
             let taker = Self.takenBy(id, s, human: human)
             players.append(HuddleModel.Player(id: id, number: number, tag: call.map { "#\(number) · \($0.display)" } ?? "#\(number)",
-                                              head: spot.head, body: spot.body, floor: spot.floor, call: call, me: me == id,
+                                              head: spot.head, body: spot.body, floor: spot.floor, tagAt: spot.head,
+                                              call: call, me: me == id,
                                               takenBy: taker.map { nickname($0) ?? "TEAMMATE" }))
         }
+        Self.spreadTags(&players)
         var ring: RadialRing?
         if let id = openAthlete, let spot = spots[id] {
             var slices = Self.slices(for: id, s, human: human, pick: pick, call: currentCall(id, s))

@@ -58,7 +58,7 @@
 - Removes: `StripChip`, `strip`, `tapStrip`, `tapPick`, `tapCall`, `showMeaning`, `static func strip`, `tags` (drawn tags move to the huddle's players).
 
 - [ ] **Step 1: Write the failing tests** in `HUDModelTests`:
-  - `ringContentsPerRoleAndRow`: in a huddle, a front-row OH's slices are `[.me, .ball, .play(.four), .play(.go), .play(.hut), .play(.thirtyTwo)]`; a back-row OH's plays are PIPE, BIC, A; a front-row middle's are 1, 31, BACK 1, SLIDE; a 5-1 front-row setter's is DUMP; the libero's slices are exactly `[.me, .ball]`. The current call is checked, BALL is checked while following the ball.
+  - `ringContentsPerRoleAndRow`: in a huddle, a front-row OH's slices are `[.me, .play(.four), .play(.go), .play(.hut), .play(.thirtyTwo), .ball]` (ME at the top of the ring, BALL last); a back-row OH's plays are PIPE, BIC, A; a front-row middle's are 1, 31, BACK 1, SLIDE; a 5-1 front-row setter's is DUMP; the libero's slices are exactly `[.me, .ball]`. The current call is checked, BALL is checked while following the ball.
   - `pickMeAndBall`: `tapCourt` on a player's screen spot opens their ring; `choose(.me)` sends `[.pick(.athlete(id))]`, closes the ring, marks that player `me` and `ballPicked == false`; `choose(.ball)` from another ring sends `.pick(.ball)` and no player is `me`. `choose(.play(.go))` sends `.call(id, .go)` and the tag reads "#n · GO". `tapCourt` far from everyone closes the ring.
   - `teammateLocksMe`: two home humans; the other picked the outside; that player's `takenBy` is the resolver's nickname, the ME slice is `locked`, `choose(.me)` sends nothing; plays can still be called.
   - `noSwitchFromTheUI`: through a huddle (open, pick, call, ball, ready) and a rally, `sink.actions` never contains a `.switchTo`.
@@ -123,6 +123,7 @@
 ### Task 5: The black pill, screenshots, ship
 
 - [ ] **Step 1:** Run `-demo solo` on an iPhone 17 Pro simulator; find what draws the black pill at the left edge in `docs/art/serve-ring.png` and remove it.
+  Found: nothing in the app. It is the 17 Pro's Dynamic Island (37×126 pt, centered on the landscape edge, 14 pt in). `xcrun simctl io screenshot` sometimes bakes the display cutout into a frame while the Metal court view renders (in a 20-shot burst during a match, 3–7 frames have it, on whichever side the island is; never on the start screen); with `--mask=alpha` that region is masked in every frame. On a phone it is the hardware island. The new screenshots are checked to be free of it.
 - [ ] **Step 2:** Screenshots to `docs/art/`: `huddle.png`, `huddle-ring.png` (ring open), `serve-ring.png`, `hud-solo.png` (a rally with the translucent ring). Check by eye: nothing along the bottom edge, no black pill.
 - [ ] **Step 3:** `swift test -c release -Xswiftc -enable-testing` in touched packages; the app build and tests.
 - [ ] **Step 4:** PR, green CI, squash-merge, follow the TestFlight job.

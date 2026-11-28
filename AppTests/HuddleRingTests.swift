@@ -85,6 +85,20 @@ import Testing
             #expect(p.tag == (p.call.map { "#\(n) · \($0.display)" } ?? "#\(n)"))
         }
         #expect(tags.contains { $0.call == nil }) // the libero or a back-row middle or setter
+        // No tag covers another, even with two players side by side.
+        var close = tags
+        close[1].head = CGPoint(x: close[0].head.x + 10, y: close[0].head.y + 4)
+        close[1].tagAt = close[1].head
+        for var set in [tags, close] {
+            HUDModel.spreadTags(&set)
+            let rects = set.map { p in
+                let size = HUDModel.tagSize(p)
+                return CGRect(x: p.tagAt.x - size.width / 2, y: p.tagAt.y - size.height + 11, width: size.width, height: size.height)
+            }
+            for a in rects.indices {
+                for b in rects.indices where b > a { #expect(!rects[a].insetBy(dx: 1, dy: 1).intersects(rects[b].insetBy(dx: 1, dy: 1))) }
+            }
+        }
         rig.s.phase = .rally
         hud.update(.init(live: rig.s, view: rig.view))
         #expect(hud.huddle == nil)
