@@ -142,13 +142,16 @@ final class CourtScene {
     private func drawBall(_ cur: GameState, at t: Double) {
         var p: SIMD3<Float>?
         var flying = false
-        if case .preServe = cur.phase {
-            // In the server's hand, waiting.
+        if let toss = cur.serveToss, let m = cur.motion[toss.server] {
+            // A human's toss: up to the contact point as the timing ring closes on it.
+            let heightM = cur.rosters[toss.server.team.rawValue][toss.server].heightM
+            p = SceneMapping.tossBall(m.pos, team: toss.server.team, heightM: heightM, game: cur.settings.gameType,
+                                      pressTime: toss.toss.start.time, contactTime: toss.toss.contactTime, at: t)
+        } else if Self.isServeWaiting(cur), let rig = rigs[cur.lineups[cur.score.serving.rawValue].server()], rig.entity.isEnabled {
+            // In the server's hand, waiting (for a human, until the toss).
             let server = cur.lineups[cur.score.serving.rawValue].server()
-            if let rig = rigs[server], rig.entity.isEnabled {
-                let fwd = simd_quatf(angle: yaws[server] ?? 0, axis: [0, 1, 0]).act([0, 0, 1])
-                p = rig.entity.position + fwd * 0.32 * rig.scale + [0, 1.05 * rig.scale, 0]
-            }
+            let fwd = simd_quatf(angle: yaws[server] ?? 0, axis: [0, 1, 0]).act([0, 0, 1])
+            p = rig.entity.position + fwd * 0.32 * rig.scale + [0, 1.05 * rig.scale, 0]
         } else if let flight = cur.ball, let at = SceneMapping.ballPosition(flight, at: t) {
             p = at
             flying = t < flight.endTime
@@ -173,6 +176,13 @@ final class CourtScene {
         if ballTrail.components[ParticleEmitterComponent.self]?.isEmitting != hot {
             ballTrail.components[ParticleEmitterComponent.self]?.isEmitting = hot
         }
+    }
+
+    /// The serve hasn't gone up yet: the line-ups are forming, or a human's serve clock runs.
+    static func isServeWaiting(_ s: GameState) -> Bool {
+        if case .preServe = s.phase { return true }
+        guard case .rally = s.phase, let p = s.pending else { return false }
+        return p.kind == .serve
     }
 
     private func buildRigs(_ s: GameState) {

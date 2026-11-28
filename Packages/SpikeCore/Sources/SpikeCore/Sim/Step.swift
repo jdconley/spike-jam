@@ -49,7 +49,8 @@ public func step(_ s: inout GameState, inputs: [PlayerInput], touches: (any Touc
             }
         }
     case .huddle(let until):
-        if s.tick >= until {
+        // It runs its full length, unless every human is ready sooner.
+        if s.tick >= until || s.humans.allSatisfy(\.ready) {
             s.phase = .preServe(untilTick: s.tick + ticks(Tuning.serveDelay))
         }
     case .matchOver:
@@ -92,8 +93,9 @@ func apply(_ input: PlayerInput, _ s: inout GameState, _ events: inout [GameEven
     }
     let open = [s.pending, s.notes.afterBlock].compactMap { $0 }.first { $0.id == id && $0.owner == input.human }
     guard let c = open else { return }
-    if c.kind == .serve, case .press = input.action, HumanTouch.press(s.inputs(for: c)) == nil, s.pending?.id == id {
-        // The toss goes up: the serve is now judged against its top.
+    if c.kind == .serve, HumanTouch.press([input]) != nil, HumanTouch.press(s.inputs(for: c)) == nil, s.pending?.id == id {
+        // The toss goes up (a press, or a tap for a float): the serve is now
+        // judged against the moment it reaches the contact point.
         let apex = HumanTouch.apexTime(pressTime: input.time)
         let tick = max(s.tick, Int((apex * Double(Tuning.stepsPerSecond) - 1e-9).rounded(.up)))
         s.pending!.tick = tick

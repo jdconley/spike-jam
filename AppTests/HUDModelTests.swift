@@ -35,6 +35,48 @@ import Testing
         #expect(!HUDModel.ring(for: block, at: .zero, time: block.contactTime).perfect)
     }
 
+    /// The serve's ring closes on the ball, at the contact point the toss rises to (never on the
+    /// aim, which has its reticle on their court), from the toss to the contact; it's green only
+    /// within ±60 ms of the contact, then passes and fades.
+    @Test func serveRingOnTheBall() {
+        let rig = WindowRig()
+        let server = rig.s.lineups[0].server()
+        let c = ContactID(raw: 2)
+        rig.open(.serve, 2, athlete: server, inTicks: 300)
+        let (hud, _) = model(rig)
+        let press = rig.s.time + 0.2
+        let tick = Int((press / Tuning.dt).rounded(.down))
+        rig.s.inputBuffer = [PlayerInput(human: soloHuman, tick: tick, offset: Float(press - Double(tick) * Tuning.dt),
+                                         action: .press(contact: c))]
+        let contact = press + Tuning.tossSeconds
+        rig.ownership.observe([.window(c, .serve, owner: soloHuman, contactTick: Int((contact * 60).rounded(.up)))], in: rig.s)
+        let ball = rig.view.point(SceneMapping.tossContact(rig.s.motion[server]!.pos, team: .home, game: rig.s.settings.gameType))!
+        // Dragging an aim: the reticle is on their court, the ring stays on the ball.
+        let spot = LocalFrame.toWorld(LocalSpot(d: 6, l: 1), team: .away)
+        let aim = TouchTranslator.Aim(contact: c, kind: .serve, point: rig.view.point(spot, height: 0)!, floor: spot)
+        hud.update(.init(live: rig.s, time: press + 0.3, view: rig.view, aim: aim))
+        guard let ring = hud.ring, let reticle = hud.reticle else {
+            Issue.record("no ring or reticle")
+            return
+        }
+        #expect(hypot(ring.center.x - ball.x, ring.center.y - ball.y) < 0.5)
+        #expect(hypot(reticle.at.x - ball.x, reticle.at.y - ball.y) > 40)
+        // Wide as the toss goes up, closing to the contact.
+        hud.update(.init(live: rig.s, time: press + 0.01, view: rig.view))
+        #expect(hud.ring!.progress > 0.95)
+        for (off, perfect) in [(-0.2, false), (-0.0605, false), (-0.0595, true), (0, true), (0.059, true), (0.0605, false), (0.2, false)] {
+            hud.update(.init(live: rig.s, time: contact + off, view: rig.view))
+            #expect(hud.ring?.perfect == perfect, "at \(off)")
+        }
+        hud.update(.init(live: rig.s, time: contact, view: rig.view))
+        #expect(hud.ring!.progress == 0 && hud.ring!.opacity == 1)
+        // Held past it: the ring shrinks through and fades out over the LATE window.
+        hud.update(.init(live: rig.s, time: contact + 0.15, view: rig.view))
+        #expect(hud.ring!.progress < 0 && hud.ring!.opacity < 0.5)
+        hud.update(.init(live: rig.s, time: contact + Tuning.earlyLateWindow, view: rig.view))
+        #expect(hud.ring!.opacity == 0)
+    }
+
     /// With your setter's window open, the labels read the live calls' names, and calls that
     /// aren't live off this pass are greyed.
     @Test func setLabelsUsePlayNames() {
@@ -144,8 +186,15 @@ import Testing
         let (hud, _) = model(rig)
         rig.open(.serve, 2, athlete: rig.s.lineups[0].server(), inTicks: 300)
         hud.update(.init(live: rig.s, view: rig.view))
-        #expect(hud.prompt == "HOLD TO TOSS • DRAG TO AIM • LET GO TO SERVE")
+        #expect(hud.prompt == "TAP TO TOSS • DRAG TO AIM • LET GO ON THE RING")
         #expect(hud.ring == nil) // no ring until the toss is up
+        rig.s.inputBuffer = [PlayerInput(human: soloHuman, tick: rig.s.tick, action: .press(contact: ContactID(raw: 2)))]
+        hud.update(.init(live: rig.s, view: rig.view))
+        #expect(hud.prompt == "DRAG TO AIM • LET GO ON THE RING")
+        rig.s.inputBuffer.append(PlayerInput(human: soloHuman, tick: rig.s.tick + 3, action: .release(contact: ContactID(raw: 2), aim: nil)))
+        hud.update(.init(live: rig.s, view: rig.view))
+        #expect(hud.prompt == "FLOAT! TAP THEIR COURT ON THE RING")
+        rig.s.inputBuffer = []
         rig.closeAll()
         let w = rig.open(.attack, 3, athlete: rig.home(.z4))
         hud.update(.init(live: rig.s, view: rig.view))

@@ -53,15 +53,44 @@ import Testing
         #expect(rig.sink.actions == [.tap(contact: ContactID(raw: 3))])
     }
 
-    /// A quick tap on the serve is a safe float: press and release with no aim.
-    @Test func serveFloat() {
+    /// A float is a tap, then a tap on their court: the quick tap tosses it (press and release
+    /// with no aim), and the second tap is the contact, aimed where it touches, timed as it goes
+    /// down. SpikeCore reads it as a judged, aimed float.
+    @Test func serveFloatTapThenTap() {
         let rig = WindowRig()
+        let c = ContactID(raw: 2)
         rig.open(.serve, 2, athlete: rig.s.lineups[0].server(), inTicks: 300)
         let p = rig.onTheirCourt(d: 6)
         rig.translator.began(p, t: 30, touch: 1)
         rig.translator.ended(p, t: 30.15, touch: 1)
-        #expect(rig.sink.actions == [.press(contact: ContactID(raw: 2)), .release(contact: ContactID(raw: 2), aim: nil)])
-        #expect(rig.sink.sent.map(\.time) == [30, 30.15])
+        #expect(rig.sink.actions == [.press(contact: c), .release(contact: c, aim: nil)])
+        #expect(rig.translator.floats.contains(c))
+        // The toss is up: SpikeCore's window comes again with the contact moment.
+        rig.ownership.observe([.window(c, .serve, owner: soloHuman, contactTick: rig.s.tick + 60)], in: rig.s)
+        let spot = LocalFrame.toWorld(LocalSpot(d: 6.5, l: 2), team: .away)
+        let q = rig.view.point(spot, height: 0)!
+        rig.translator.began(q, t: 31, touch: 2)
+        rig.translator.ended(q, t: 31.05, touch: 2)
+        guard rig.sink.actions.count == 3, case .release(c, let aim?) = rig.sink.actions[2] else {
+            Issue.record("no aimed second tap: \(rig.sink.actions)")
+            return
+        }
+        #expect((aim - spot).length < 0.01)
+        #expect(rig.sink.sent.map(\.time) == [30, 30.15, 31])
+        // A third tap does nothing.
+        rig.translator.began(q, t: 31.1, touch: 3)
+        #expect(rig.sink.sent.count == 3)
+
+        // The same inputs, stamped as the client would, are a judged, aimed float.
+        func at(_ t: Double, _ a: InputAction) -> PlayerInput {
+            let tick = Int((t / Tuning.dt).rounded(.down))
+            return PlayerInput(human: soloHuman, tick: tick, offset: Float(t - Double(tick) * Tuning.dt), action: a)
+        }
+        let inputs = zip(rig.sink.sent, [30.0, 30.15, 30 + Tuning.tossSeconds]).map { at($0.1, $0.0.action) }
+        let pending = PendingContact(kind: .serve, team: .home, athlete: rig.s.lineups[0].server(), tick: 5000, id: c,
+                                     owner: soloHuman)
+        let play = HumanTouch.play(for: pending, inputs: inputs)
+        #expect(play.float && play.grade == .perfect && play.aim != nil)
     }
 
     /// Hold, drag onto their court and let go: the serve is aimed where the finger is.
@@ -211,6 +240,10 @@ import Testing
             let view = ScreenProjector(shot: director.frame(for: client.current, events: events, dt: Tuning.dt), size: size)
             translator.projector = view
             finger.frame(client.current, time: client.current.time + client.alpha * Tuning.dt, clock: clock, view: view)
+            // GO in the huddle, as a person would.
+            if case .huddle = client.current.phase, client.current.human(soloHuman)?.ready == false {
+                client.send(PlayerInput(human: soloHuman, tick: 0, action: .ready), at: clock)
+            }
             for e in events {
                 if case .judged(let id, let g) = e, let w = ownership.window(id) {
                     grades.append(g)

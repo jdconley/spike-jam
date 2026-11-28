@@ -45,8 +45,7 @@ enum Rally {
         let server = s.lineups[team.rawValue].server()
         // Struck from where the server stands, behind the end line: a jump
         // serve higher than a float.
-        let height: Float = s.settings.gameType == .mens ? 3.0 : 2.6
-        let from = s.motion[server]!.pos.atHeight(height)
+        let from = s.motion[server]!.pos.atHeight(Tuning.serveContactHeight(s.settings.gameType))
         s.phase = .rally
         s.touchesThisSide = 0
         s.serveTick = s.tick
@@ -80,13 +79,18 @@ enum Rally {
 
     /// Whether contact `c` is played on this step: on its tick, but an owned
     /// one waits for its owner's input, up to `graceWindow` late. A serve is
-    /// struck the moment it's released, or missed when the toss comes down
-    /// (or never goes up). A block's timing was its jump, so it never waits.
+    /// struck the moment it's released (or, for a float, tapped), missed
+    /// when the clock runs out before the toss, and WAY LATE when the toss
+    /// comes down past the LATE window unstruck. A block's timing was its
+    /// jump, so it never waits.
     static func due(_ c: PendingContact, _ s: GameState) -> Bool {
         guard c.owner != nil, let kind = c.kind, kind != .block else { return s.tick >= c.tick }
         let mine = s.inputs(for: c)
         if HumanTouch.striking(c, inputs: mine) != nil { return kind == .serve || s.tick >= c.tick }
-        if kind == .serve && HumanTouch.press(mine) == nil { return s.tick >= c.tick }
+        if kind == .serve {
+            if HumanTouch.press(mine) == nil { return s.tick >= c.tick }
+            return s.tick >= c.tick + nearestTicks(Tuning.earlyLateWindow)
+        }
         return s.tick >= c.tick + nearestTicks(Tuning.graceWindow)
     }
 
@@ -98,7 +102,7 @@ enum Rally {
         var play: HumanPlay?
         if c.owner != nil && kind != .block {
             let p = HumanTouch.play(for: c, inputs: s.inputs(for: c))
-            if !p.float { events.append(.judged(c.id, p.grade)) }
+            events.append(.judged(c.id, p.grade))
             play = p
         }
         switch kind {

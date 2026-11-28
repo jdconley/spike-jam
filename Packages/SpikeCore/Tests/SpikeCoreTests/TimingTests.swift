@@ -125,29 +125,111 @@ private func attackContext(_ s: GameState, team: TeamSide = .home) -> TouchConte
     #expect(tips > 80 && swings > 80)
 }
 
-@Test func floatOnQuickTap() {
+@Test func floatTossThenTap() {
     let s = homeHuman()
     let server = s.lineups[TeamSide.home.rawValue].server()
     let c = PendingContact(kind: .serve, team: .home, athlete: server, tick: 1000, id: ContactID(raw: 9), owner: h1)
     func input(_ tick: Int, _ a: InputAction) -> PlayerInput { PlayerInput(human: h1, tick: tick, offset: 0.002, action: a) }
-    // A press and a release 0.1 s later: a float.
-    let quick = HumanTouch.play(for: c, inputs: [input(700, .press(contact: c.id)), input(706, .release(contact: c.id, aim: nil))])
-    #expect(quick.float && quick.timing >= 0.45)
-    // Held to the top of the toss: a timed serve.
-    let apexTick = 700 + Int(Tuning.tossSeconds * 60)
-    let timed = HumanTouch.play(for: c, inputs: [input(700, .press(contact: c.id)), input(apexTick, .release(contact: c.id, aim: nil))])
+    let contactTick = 700 + Int(Tuning.tossSeconds * 60)
+    let spot = LocalFrame.toWorld(LocalSpot(d: 6, l: -2), team: .away)
+    // A press and a release 0.1 s later tosses a float; nothing strikes it yet.
+    let tossed = [input(700, .press(contact: c.id)), input(706, .release(contact: c.id, aim: nil))]
+    #expect(HumanTouch.striking(c, inputs: tossed) == nil)
+    #expect(HumanTouch.toss(tossed)?.float == true)
+    // The second tap on their court is the contact: judged like any serve, and aimed.
+    let float = HumanTouch.play(for: c, inputs: tossed + [input(contactTick, .release(contact: c.id, aim: spot))])
+    #expect(float.float && float.grade == .perfect && float.aim == spot)
+    let early = HumanTouch.play(for: c, inputs: tossed + [input(contactTick - 12, .release(contact: c.id, aim: spot))])
+    #expect(early.float && early.grade == .early)
+    // A tap tosses a float too.
+    #expect(HumanTouch.play(for: c, inputs: [input(700, .tap(contact: c.id)),
+                                             input(contactTick, .release(contact: c.id, aim: spot))]).grade == .perfect)
+    // No second tap: as late as can be.
+    #expect(HumanTouch.play(for: c, inputs: tossed) == HumanPlay(grade: .wayLate, float: true))
+    // Held to the contact: a timed serve.
+    let timed = HumanTouch.play(for: c, inputs: [input(700, .press(contact: c.id)), input(contactTick, .release(contact: c.id, aim: spot))])
     #expect(!timed.float && timed.grade == .perfect)
-    #expect(HumanTouch.play(for: c, inputs: [input(700, .tap(contact: c.id))]).float)
+
     let context = Rally.context(.serve, server, s, timing: 0, quality: 1, power: 0, slack: 1, blockers: 0)
     var rng = SeededRNG(seed: 8)
     var floatPower: Float = 0, timedPower: Float = 0
-    for _ in 0..<200 {
-        let f = HumanTouch.result(quick, context, rng: &rng, settings: s.settings)
-        #expect(f.error == nil && f.quality >= 0.45 && f.target != nil)
+    var floatErrors = 0, lateErrors = 0
+    let late = HumanPlay(grade: .wayLate, float: true)
+    for _ in 0..<400 {
+        let f = HumanTouch.result(float, context, rng: &rng, settings: s.settings)
+        if let target = f.target, f.error == nil {
+            // Softer, still tough to pass, and about where it was aimed.
+            #expect(f.quality >= Tuning.floatMinQuality && f.power == Tuning.floatServePower)
+            #expect((target.xz - spot).length < 1.5)
+        } else {
+            floatErrors += 1
+        }
         floatPower += f.power
         timedPower += HumanTouch.result(timed, context, rng: &rng, settings: s.settings).power
+        if HumanTouch.result(late, context, rng: &rng, settings: s.settings).error != nil { lateErrors += 1 }
     }
     #expect(floatPower < timedPower)
+    // A float can err, and a badly timed one errs more.
+    #expect(lateErrors > floatErrors)
+}
+
+@Test func floatServeInAMatch() {
+    // Home serves a float: quick tap, then a tap on their court as the toss
+    // reaches the contact point. It's judged, and it goes where it was aimed.
+    var settings = MatchSettings()
+    settings.firstServer = .home
+    var s = GameState(settings: settings, humans: [HumanSlot(id: h1, team: .home)])
+    let spot = LocalFrame.toWorld(LocalSpot(d: 5, l: 2), team: .away)
+    var serve: (id: ContactID, tick: Int)?
+    var tossTick: Int?
+    var landing: Vec3?
+    var erred = false
+    let events = play(&s, inputs: { s in
+        guard let w = serve else { return [] }
+        guard let t = tossTick else {
+            return s.tick % 2 == 0 ? [PlayerInput(human: h1, tick: s.tick, action: .press(contact: w.id))] : []
+        }
+        if s.tick == t + 6 { return [PlayerInput(human: h1, tick: s.tick, action: .release(contact: w.id, aim: nil))] }
+        if s.tick == w.tick { return [PlayerInput(human: h1, tick: s.tick, action: .release(contact: w.id, aim: spot))] }
+        return []
+    }, until: { s, events in
+        for w in windows(events) where w.kind == .serve {
+            if serve != nil, tossTick == nil { tossTick = s.tick - 1 }
+            serve = (w.id, w.tick)
+        }
+        if events.contains(where: { if case .erred = $0 { true } else { false } }) { erred = true }
+        if events.contains(where: { if case .served = $0 { true } else { false } }), let f = s.ball {
+            landing = f.position(at: f.endTime)
+            return true
+        }
+        return false
+    })
+    guard let w = serve, let landing else { Issue.record("no float served"); return }
+    #expect(events.contains(.judged(w.id, .perfect)))
+    if !erred { #expect((landing.xz - spot).length < 2.5) }
+}
+
+@Test func heldTossIsWayLate() {
+    // Pressed and never let go: the ring passes, the LATE window runs out,
+    // and the serve goes as WAY LATE.
+    var settings = MatchSettings()
+    settings.firstServer = .home
+    var s = GameState(settings: settings, humans: [HumanSlot(id: h1, team: .home)])
+    var serve: (id: ContactID, tick: Int)?
+    var pressed = false
+    var judgedTick: Int?
+    let events = play(&s, inputs: { s in
+        guard let w = serve, !pressed else { return [] }
+        pressed = true
+        return [PlayerInput(human: h1, tick: s.tick, action: .press(contact: w.id))]
+    }, until: { s, events in
+        for w in windows(events) where w.kind == .serve { serve = (w.id, w.tick) }
+        if events.contains(where: { if case .judged = $0 { true } else { false } }) { judgedTick = s.tick }
+        return judgedTick != nil
+    })
+    guard let w = serve, let judgedTick else { Issue.record("no serve"); return }
+    #expect(events.contains(.judged(w.id, .wayLate)))
+    #expect(judgedTick - w.tick >= Int(Tuning.earlyLateWindow * 60))
 }
 
 @Test func catchUpIgnoresHumans() {

@@ -8,7 +8,8 @@ public struct HumanPlay: Equatable, Sendable {
     public var aim: Vec2?
     /// The hitter a set goes to; nil leaves the choice to the AI setter.
     public var hitter: AthleteID?
-    /// A quick tap of a serve: a safe float, never an error.
+    /// A float serve (a quick tap tossed it): softer, and it moves, so it's
+    /// tougher to pass.
     public var float: Bool
 
     public init(grade: Grade, timing: Float? = nil, aim: Vec2? = nil, hitter: AthleteID? = nil, float: Bool = false) {
@@ -25,8 +26,11 @@ public struct HumanPlay: Equatable, Sendable {
 /// athlete's traits still count but the difficulty and the catch-up never do.
 /// Each kind reads its own gesture:
 /// - serve: the press starts the toss; the release is judged against the
-///   toss's apex and aims the serve. A release within `floatTap` of the
-///   press (or a tap) is a safe float.
+///   toss's contact moment (`Tuning.tossSeconds` after the press) and aims
+///   the serve. A release within `floatTap` of the press (or a tap) tosses a
+///   float instead: the next release (the second tap, on their court) is the
+///   contact, judged the same way and aimed where it lands. A toss nobody
+///   strikes in time is WAY LATE.
 /// - pass and dig: the tap.
 /// - set: the `setTo` hitter (or a tap, for the AI's choice) and its timing.
 /// - attack: the release's timing and aim; an aim within `tipZone` of the
@@ -40,9 +44,8 @@ public enum HumanTouch {
     public static func striking(_ c: PendingContact, inputs: [PlayerInput]) -> PlayerInput? {
         switch c.kind {
         case .serve?:
-            if let tap = inputs.first(where: { if case .tap = $0.action { true } else { false } }) { return tap }
-            guard let press = press(inputs) else { return nil }
-            return inputs.first { if case .release = $0.action { $0.time >= press.time } else { false } }
+            guard let toss = toss(inputs) else { return nil }
+            return toss.strike
         case .receive?, .dig?:
             return inputs.first {
                 switch $0.action {
@@ -69,35 +72,66 @@ public enum HumanTouch {
         }
     }
 
-    /// The serve toss's first press.
-    static func press(_ inputs: [PlayerInput]) -> PlayerInput? {
-        inputs.first { if case .press = $0.action { true } else { false } }
+    /// A serve toss read from its owner's inputs: when it went up, whether
+    /// it's a float, and the input that strikes it, if any yet.
+    public struct Toss: Equatable, Sendable {
+        /// The press (or tap) that tossed it.
+        public var start: PlayerInput
+        public var float: Bool
+        public var strike: PlayerInput?
+
+        /// When the ball reaches the contact point.
+        public var contactTime: Double { HumanTouch.apexTime(pressTime: start.time) }
     }
 
-    /// When the serve toss peaks for a press at `pressTime`.
+    /// The serve toss in `inputs`, if it's up. A tap, or a press let go
+    /// within `floatTap`, tosses a float, which the next release strikes; a
+    /// held press is struck by its release.
+    public static func toss(_ inputs: [PlayerInput]) -> Toss? {
+        guard let start = press(inputs) else { return nil }
+        let releases = inputs.filter { if case .release = $0.action { $0.time >= start.time } else { false } }
+        if case .tap = start.action { return Toss(start: start, float: true, strike: releases.first) }
+        guard let first = releases.first else { return Toss(start: start, float: false, strike: nil) }
+        if first.time - start.time < Tuning.floatTap {
+            return Toss(start: start, float: true, strike: releases.dropFirst().first)
+        }
+        return Toss(start: start, float: false, strike: first)
+    }
+
+    /// The serve toss's first press (or tap).
+    static func press(_ inputs: [PlayerInput]) -> PlayerInput? {
+        inputs.first {
+            switch $0.action {
+            case .press, .tap: true
+            default: false
+            }
+        }
+    }
+
+    /// When the serve toss reaches the contact point for a press at
+    /// `pressTime`.
     public static func apexTime(pressTime: Double) -> Double {
         pressTime + Tuning.tossSeconds
     }
 
-    /// The moment contact `c` is judged against: the toss's apex for a
-    /// tossed serve, else the contact tick.
+    /// The moment contact `c` is judged against: the toss's contact moment
+    /// for a tossed serve, else the contact tick.
     public static func contactTime(_ c: PendingContact, inputs: [PlayerInput]) -> Double {
         if c.kind == .serve, let p = press(inputs) { return apexTime(pressTime: p.time) }
         return Double(c.tick) * Tuning.dt
     }
 
-    /// The play `inputs` make of contact `c`: a miss without a striking input.
+    /// The play `inputs` make of contact `c`: a miss without a striking
+    /// input, except a serve toss nobody struck, which is WAY LATE.
     public static func play(for c: PendingContact, inputs: [PlayerInput]) -> HumanPlay {
-        guard let hit = striking(c, inputs: inputs) else { return HumanPlay(grade: .miss) }
-        if c.kind == .serve {
-            let quick: Bool
-            if case .tap = hit.action { quick = true } else { quick = hit.time - (press(inputs)?.time ?? hit.time) < Tuning.floatTap }
-            if quick {
-                var aim: Vec2?
-                if case .release(_, let a) = hit.action { aim = a }
-                return HumanPlay(grade: .good, timing: Tuning.floatMinQuality, aim: aim, float: true)
-            }
+        if c.kind == .serve, let toss = toss(inputs) {
+            guard let hit = toss.strike else { return HumanPlay(grade: .wayLate, float: toss.float) }
+            let grade = TimingJudge.grade(inputTime: hit.time, contactTime: toss.contactTime)
+            var aim: Vec2?
+            if case .release(_, let a) = hit.action { aim = a }
+            return HumanPlay(grade: grade, aim: aim, float: toss.float)
         }
+        guard let hit = striking(c, inputs: inputs) else { return HumanPlay(grade: .miss) }
         let grade = TimingJudge.grade(inputTime: hit.time, contactTime: contactTime(c, inputs: inputs))
         switch hit.action {
         case .release(_, let aim): return HumanPlay(grade: grade, aim: aim)
@@ -124,9 +158,9 @@ public enum HumanTouch {
         switch c.kind {
         case .serve:
             if play.float {
-                r.error = nil
-                r.quality = max(r.quality, Tuning.floatMinQuality)
+                // Softer, and it moves: a float that goes over is never easy to pass.
                 r.power = Tuning.floatServePower
+                if r.error == nil { r.quality = max(r.quality, Tuning.floatMinQuality) }
             }
             guard r.error == nil else { return r }
             if let aim = play.aim {
@@ -178,5 +212,16 @@ public enum HumanTouch {
         let context = Rally.context(kind, athlete, s, timing: play.timing, quality: c.quality, power: c.power,
                                     slack: c.slack, blockers: blockers)
         return result(play, context, rng: &s.rng, settings: s.settings)
+    }
+}
+
+extension GameState {
+    /// A human's serve toss in the air, for drawing it: the server and the
+    /// toss, from the inputs buffered for the pending serve. Nil before the
+    /// toss and once the serve is struck.
+    public var serveToss: (server: AthleteID, toss: HumanTouch.Toss)? {
+        guard case .rally = phase, let c = pending, c.kind == .serve, let server = c.athlete,
+              let toss = HumanTouch.toss(inputs(for: c)) else { return nil }
+        return (server, toss)
     }
 }

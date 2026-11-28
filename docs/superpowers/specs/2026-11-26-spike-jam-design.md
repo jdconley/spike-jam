@@ -125,7 +125,7 @@ The aim-by-location gestures for serves and spikes come from playtest 2, which r
 
 | Touch | Gesture | What decides the outcome |
 |---|---|---|
-| Serve | Hold to toss, drag onto their court to aim, let go at the top of the toss | Release timing against the contact moment, and the aim spot. A quick tap is a safe float serve |
+| Serve | Tap to toss (the ball goes up at once, about a second to the contact point), drag onto their court to aim, let go as the timing ring closes on the ball. Float: a quick tap tosses it, then tap their court as the ring closes (playtest 5, JD) | Release (or second-tap) timing against the contact moment, and the aim spot, graded like every other touch. A float is softer but moves, so it's tougher to pass |
 | Pass / dig | Tap as the ring closes on the ball | Timing. Pass quality decides which sets are possible |
 | Set | Swipe toward a hitter (a compass around the setter matches where the hitters stand). Tapping a hitter label also works **(Claude's call)** | Which hitter. Timing affects set quality. A bad pass greys out the quick |
 | Spike | Touch their court where you want the ball, drag to adjust, let go to hit | Release timing and spot. Aiming near the net makes it a tip or roll shot |
@@ -144,7 +144,7 @@ This is JD's direction, modeled on how the high-level game runs. The play catalo
   - **Pick the plays as the setter:** a play call for each attacker who can hit in this rotation, the front-row hitters and the back-row pipe or D ball. You make the calls whoever you're playing, because you're coaching the team.
   - Who can hit changes with the rotation. In a 5-1 with the setter in the front row, there are two front-row hitters and the setter can dump. Otherwise there are three.
   - Each attacker has a few play options, named with the calls US teams use: 4, Go, 32 and Hut for the outside, 1, 31, Back 1 and Slide for the middle, 5 and Red for the opposite, and Pipe, Bic and D in the back row. The full catalog and how it's drawn are in §4.8 (JD, 2026-11-26).
-  - Your last pick and the team's last calls stay as the defaults, so doing nothing is always fine. The huddle closes on its own after a few seconds (the builder tunes it, about 3–5) and never pauses the game.
+  - Your last pick and the team's last calls stay as the defaults, so doing nothing is always fine. The huddle closes on its own after at least 10 seconds (playtest 5: 4 s went by too fast), or as soon as every human taps GO, and never pauses the game.
   - Calls are a few big taps, with no nested menus.
   - With two humans on a side, each picks their own player, either can change the calls, and the last change wins **(Claude's call)**.
 - **What a call does:** it sets each hitter's approach path and the tempo and location of the set they'll get. The AI runs the hitters to the call, and the set compass shows that play's options.
@@ -168,7 +168,7 @@ This is JD's direction, modeled on how the high-level game runs. The play catalo
   - These rules come from the spike, and the builder tunes them.
 - **Celebrations:** slow motion on the last moments of a kill, camera shake, a close-up of the hero, teammates mobbing, and big banners (KILL, ROOF, ACE...).
 - **Camera:**
-  - Behind the server for the serve, swooping on attacks, and a wide sideline shot otherwise.
+  - Behind the server for your own team's serve, with the server and the toss on screen. When the other team serves, behind your own back line looking at their server, so the serve comes at you, until your pass (playtest 5, JD). Swooping on attacks, and a wide sideline shot otherwise. Online, each phone sees its own side's view.
   - The playtests showed the camera has to keep the other team's court visible during aimed touches, because you aim on it.
 - **Readability (lessons from the playtests):**
   - A white arrow over the player you control right now.
