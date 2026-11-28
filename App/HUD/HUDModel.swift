@@ -3,15 +3,16 @@ import Foundation
 import Observation
 import SpikeCore
 
-/// The prompts the playtests settled (spec §4.2), and the short ones for the other touches.
+/// The prompts (spec §4.2), short since the floor shows how (aim-glow plan): their court glows
+/// for an aim, the set's lanes run to the hitters. The serve keeps its toss hint and the float's.
 enum Prompt {
-    static let serve = "TAP TO TOSS • DRAG TO AIM • LET GO ON THE RING"
-    static let serveToss = "DRAG TO AIM • LET GO ON THE RING"
+    static let serve = "TAP TO TOSS"
+    static let serveToss = "AIM!"
     static let serveFloat = "FLOAT! TAP THEIR COURT ON THE RING"
-    static let attack = "TOUCH THEIR COURT WHERE YOU WANT IT"
-    static let attackAim = "LET GO WHEN THE RING CLOSES • NEAR THE NET = TIP"
+    static let attack = "AIM!"
+    static let attackAim = "AIM!"
     static let pass = "TAP WHEN THE RING CLOSES"
-    static let set = "SWIPE TO A HITTER"
+    static let set = "SET!"
     static let block = "TAP TO BLOCK"
     static let read = "TAP WHO GETS THEIR SET"
 }
