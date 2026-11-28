@@ -5,7 +5,9 @@ import SpikeCore
 /// Turns fingers on the court into SpikeCore actions for the local human's open window
 /// (spec §4.2), one gesture per touch:
 /// - serve: `press` on down (the toss), `release` on up with the aim under the finger if it is on
-///   their court; let go within `Tuning.floatTap` and it's a float, `release` with no aim;
+///   their court, timed against the toss reaching the contact point; let go within
+///   `Tuning.floatTap` and it tosses a float (`release` with no aim), and the next tap, on their
+///   court, sends `release` with that aim as it touches down: the float's timed contact;
 /// - pass and dig: `tap` on down; block: `block` on down (the jump starts at once);
 /// - set: a swipe sends `setTo` the hitter the compass points at, a tap on a set label `setTo`
 ///   that hitter, any other tap `tap` (the AI's choice), timed from the finger going down;
@@ -63,6 +65,9 @@ final class TouchTranslator {
     private(set) var state: GameState?
     /// Contacts this human has already acted on.
     private var acted: Set<ContactID> = []
+    /// Serves this human has tossed, and those tossed as floats (waiting for the second tap).
+    private var tossed: Set<ContactID> = []
+    private(set) var floats: Set<ContactID> = []
 
     init(human: HumanID, ownership: HumanOwnership, send: @escaping (InputAction, Double) -> Void) {
         self.human = human
@@ -86,6 +91,8 @@ final class TouchTranslator {
     func update(_ s: GameState) {
         state = s
         acted = acted.filter { ownership.window($0) != nil }
+        tossed = tossed.filter { ownership.isOpen($0) }
+        floats = floats.filter { ownership.isOpen($0) }
         for (key, t) in touches where !t.done {
             guard let w = t.window, w.kind == .set, ownership.isOpen(w.id) else { continue }
             // SpikeCore waits `graceWindow` past the contact for the input; leave two steps.
@@ -101,7 +108,17 @@ final class TouchTranslator {
         touches[key] = touch
         guard let w = window else { return }
         switch w.kind {
-        case .serve, .attack:
+        case .serve where floats.contains(w.id):
+            // A float's second tap: the contact, aimed where it touches.
+            act(w, .release(contact: w.id, aim: aimSpot(p)), at: t)
+            touch.done = true
+        case .serve where tossed.contains(w.id):
+            // Another finger while the toss is held: not a gesture.
+            touch.done = true
+        case .serve:
+            tossed.insert(w.id)
+            act(w, .press(contact: w.id), at: t, final: false)
+        case .attack:
             act(w, .press(contact: w.id), at: t, final: false)
         case .receive, .dig:
             act(w, .tap(contact: w.id), at: t)
@@ -141,8 +158,13 @@ final class TouchTranslator {
             guard ownership.isOpen(w.id) else { return }
             switch w.kind {
             case .serve:
-                let quick = t - touch.startTime < Tuning.floatTap
-                act(w, .release(contact: w.id, aim: quick ? nil : aimSpot(p)), at: t)
+                if t - touch.startTime < Tuning.floatTap {
+                    // A quick tap tosses a float: the next tap strikes it.
+                    floats.insert(w.id)
+                    act(w, .release(contact: w.id, aim: nil), at: t, final: false)
+                } else {
+                    act(w, .release(contact: w.id, aim: aimSpot(p)), at: t)
+                }
             case .attack:
                 act(w, .release(contact: w.id, aim: aimSpot(p)), at: t)
             case .set:

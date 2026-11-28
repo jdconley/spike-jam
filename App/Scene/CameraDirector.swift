@@ -55,8 +55,10 @@ struct CameraShot: Equatable, Sendable {
     }
 }
 
-/// Picks and moves the camera (spec §4.4): behind the server for the serve, swooping on attacks,
-/// a wide sideline shot otherwise, and a punch-in on the last moments of a kill or a stuff.
+/// Picks and moves the camera (spec §4.4): behind the server for your own team's serve, behind
+/// your own back line when the other team serves (the serve comes at you, until your pass),
+/// swooping on attacks, a wide sideline shot otherwise, and a punch-in on the last moments of a
+/// kill or a stuff. With nobody playing (`-demo autoplay`) every serve is from behind the server.
 /// During the local player's aimed touches (`LocalOwnership.aimWindow`) the other team's court
 /// stays in view, because that's where you aim.
 ///
@@ -66,7 +68,7 @@ struct CameraShot: Equatable, Sendable {
 @MainActor
 final class CameraDirector {
     enum Kind: Equatable, Sendable {
-        case wide, serve, swoop, killFinish
+        case wide, serve, receive, swoop, killFinish
     }
 
     /// The whole court from high on the near sideline, home on the left.
@@ -112,7 +114,7 @@ final class CameraDirector {
         switch s.phase {
         case .preServe:
             finish = nil
-            return (.serve, serveShot(s))
+            return serveOrReceive(s)
         case .rally:
             if let p = s.pending, p.kind == nil, let reason = p.reason, reason == .kill || reason == .block,
                let landing = landingSpot(s) {
@@ -125,7 +127,7 @@ final class CameraDirector {
             finish = nil
             if let p = s.pending, p.kind == .serve {
                 // A human's serve clock: the line-ups are set and the server waits for the toss.
-                return (.serve, serveShot(s))
+                return serveOrReceive(s)
             }
             if let p = s.pending, p.kind == .attack {
                 return (.swoop, swoopShot(attacking: p.team, contact: landingSpot(s) ?? contactGuess(p, s),
@@ -134,6 +136,10 @@ final class CameraDirector {
             if let hitter = s.lastTouch, isAttackInFlight(s), let from = s.ball?.p0 {
                 // The block and the dig, still from behind the hitter.
                 return (.swoop, swoopShot(attacking: hitter.team, contact: [from.x, from.y, from.z]))
+            }
+            if isServeFlight(s), let local = ownership.localSide, local != s.score.serving {
+                // Their serve coming at you, until your pass.
+                return (.receive, receiveShot(s, local: local))
             }
             if isServeApproaching(s) {
                 return (.serve, serveShot(s))
@@ -148,16 +154,46 @@ final class CameraDirector {
         }
     }
 
-    /// Behind the server and a little above, over their shoulder, at the other court.
-    func serveShot(_ s: GameState) -> CameraShot {
+    /// The serve as the local player sees it: from behind the server when it's their own team's
+    /// (or nobody plays), from behind their own back line when the other team serves.
+    private func serveOrReceive(_ s: GameState) -> (kind: Kind, shot: CameraShot) {
+        if let local = ownership.localSide, local != s.score.serving { return (.receive, receiveShot(s, local: local)) }
+        return (.serve, serveShot(s))
+    }
+
+    /// The serving side's server: where they stand, and their side.
+    private func server(_ s: GameState) -> (pos: Vec2, side: TeamSide) {
         let side = s.score.serving
         let server = s.lineups[side.rawValue].server()
-        let p = s.motion[server]?.pos ?? LocalFrame.toWorld(Formations.serverSpot, team: side)
+        return (s.motion[server]?.pos ?? LocalFrame.toWorld(Formations.serverSpot, team: side), side)
+    }
+
+    /// High behind the server, over their shoulder, at the other court: the server from about the
+    /// knees up and the toss's contact point stay on screen (above the switch strip), and
+    /// their court opens up over the net, where you aim.
+    func serveShot(_ s: GameState) -> CameraShot {
+        let (p, side) = server(s)
         let dir = side.dir
-        // High enough that their court opens up over the net, where you aim.
-        let shot = CameraShot(position: [p.x - dir * 4.2, 6.4, p.z * 0.55],
-                              target: [dir * 3.2, 0, p.z * 0.1], fov: 40)
-        return fit(shot, Self.courtCorners(side.other), aiming: ownership.aimWindow(in: s) == .serve)
+        let shot = CameraShot(position: [p.x - dir * 8, 8, p.z * 0.6], target: [-dir * 1, 0, p.z * 0.15], fov: 30)
+        let toss = SceneMapping.tossContact(p, team: side, game: s.settings.gameType)
+        let body: [SIMD3<Float>] = [[p.x, 0.7, p.z], toss + [0, 0.3, 0]]
+        // Your own serve keeps clear of the HUD from the line-ups on, so the server is never under
+        // the switch strip.
+        let yours = ownership.localSide == side
+        return fit(shot, Self.courtCorners(side.other) + body, aiming: yours || ownership.aimWindow(in: s) == .serve)
+    }
+
+    /// Their serve, from high behind `local`'s back line, looking across the net at the server:
+    /// the serve flies at you. Your passers' half of the court and the server with their toss
+    /// stay on screen.
+    func receiveShot(_ s: GameState, local: TeamSide) -> CameraShot {
+        let (p, side) = server(s)
+        let dir = local.dir
+        let shot = CameraShot(position: [-dir * 16, 7.5, p.z * 0.3], target: [dir * 2, 0, p.z * 0.4], fov: 34)
+        let toss = SceneMapping.tossContact(p, team: side, game: s.settings.gameType)
+        let mine: [SIMD3<Float>] = [[-dir * 6, 0, -Court.halfWidth], [-dir * 6, 0, Court.halfWidth],
+                                    [0, 0, -Court.halfWidth], [0, 0, Court.halfWidth]]
+        return shot.fitting(mine + [[p.x, 0, p.z], toss + [0, 0.3, 0]], aspect: aspect)
     }
 
     /// Low behind the hitter on their side, toward the near sideline, looking over the net at the
@@ -232,13 +268,13 @@ final class CameraDirector {
             }
         }
         let (next, want) = pick(s, events)
-        if next == .serve && kind != .serve {
+        if (next == .serve || next == .receive) && kind != next {
             current = want
         } else {
             let rate: Double = switch next {
             case .swoop: 4.5
             case .killFinish: 5
-            case .serve: 4
+            case .serve, .receive: 4
             case .wide: 2.4
             }
             current = current.mixed(want, Float(1 - exp(-rate * max(dt, 0))))

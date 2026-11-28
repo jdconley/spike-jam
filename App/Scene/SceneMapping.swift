@@ -50,6 +50,8 @@ enum SceneMapping {
     /// The contact the pending touch gives `id`, if any.
     static func contact(for id: AthleteID, in s: GameState) -> Contact? {
         guard let p = s.pending, p.athlete == id, let kind = p.kind else { return nil }
+        // A human's serve has a contact once the toss is up.
+        if kind == .serve && s.serveToss == nil { return nil }
         return Contact(kind: kind.rawValue, secondsToGo: Double(p.tick - s.tick) * Tuning.dt)
     }
 
@@ -80,6 +82,10 @@ enum SceneMapping {
                 return PoseChoice(pose: .block, phase: min(1, 2 * u))
             }
             return PoseChoice(pose: .jump, phase: min(1, 2 * u))
+        }
+        if let c = contact, c.kind == TouchKind.serve.rawValue, c.secondsToGo <= Tuning.tossSeconds {
+            // The toss is up: the hitting arm cocks as the ball rises, struck at the contact.
+            return PoseChoice(pose: .spikeSwing, phase: Float(0.5 * (1 - max(c.secondsToGo, 0) / Tuning.tossSeconds)))
         }
         if let c = contact, c.secondsToGo <= contactLead {
             let p = Float(1 - max(c.secondsToGo, 0) / contactLead)
@@ -181,6 +187,41 @@ enum SceneMapping {
 
     /// Drawn a little over the real 0.105 m so it reads at phone size.
     static let ballRadius: Float = 0.14
+
+    // MARK: The serve toss
+
+    /// Where a server holds the ball and tosses it: a little in front of them, toward the net.
+    static func tossSpot(_ server: Vec2, team: TeamSide) -> Vec2 {
+        Vec2(x: server.x + team.dir * 0.35, z: server.z)
+    }
+
+    /// The ball in a server's hand: about waist high on an athlete of `heightM`.
+    static func handHeight(_ heightM: Float) -> Float { heightM * 0.58 }
+
+    /// Where the contact is: the toss spot at the serve's contact height. The timing ring closes
+    /// on it.
+    static func tossContact(_ server: Vec2, team: TeamSide, game: GameType) -> SIMD3<Float> {
+        let p = tossSpot(server, team: team)
+        return [p.x, Tuning.serveContactHeight(game), p.z]
+    }
+
+    /// The tossed ball at `time`: it leaves the hand at `pressTime`, slows as it rises and reaches
+    /// the contact point at `contactTime`, as the ring closes; left there unstruck it drops.
+    static func tossBall(_ server: Vec2, team: TeamSide, heightM: Float, game: GameType, pressTime: Double,
+                         contactTime: Double, at time: Double) -> SIMD3<Float> {
+        let top = tossContact(server, team: team, game: game)
+        let hand = handHeight(heightM)
+        let y: Float
+        if time <= contactTime {
+            let span = max(contactTime - pressTime, 1e-3)
+            let u = Float(min(max((contactTime - time) / span, 0), 1))
+            y = top.y - (top.y - hand) * u * u
+        } else {
+            let late = Float(time - contactTime)
+            y = max(top.y - 0.5 * 9.8 * late * late, ballRadius)
+        }
+        return [top.x, y, top.z]
+    }
 
     // MARK: On fire
 

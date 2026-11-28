@@ -5,8 +5,9 @@ import SpikeCore
 
 /// The prompts the playtests settled (spec §4.2), and the short ones for the other touches.
 enum Prompt {
-    static let serve = "HOLD TO TOSS • DRAG TO AIM • LET GO TO SERVE"
-    static let serveToss = "LET GO WHEN THE RING CLOSES"
+    static let serve = "TAP TO TOSS • DRAG TO AIM • LET GO ON THE RING"
+    static let serveToss = "DRAG TO AIM • LET GO ON THE RING"
+    static let serveFloat = "FLOAT! TAP THEIR COURT ON THE RING"
     static let attack = "TOUCH THEIR COURT WHERE YOU WANT IT"
     static let attackAim = "LET GO WHEN THE RING CLOSES • NEAR THE NET = TIP"
     static let pass = "TAP WHEN THE RING CLOSES"
@@ -31,10 +32,13 @@ struct ScoreLine: Equatable {
 final class HUDModel {
     struct RingState: Equatable {
         var center: CGPoint
-        /// 1 as the window opens, 0 at the moment to act.
+        /// 1 as the window opens, 0 at the moment to act; below 0 once it's passed, as the ring
+        /// shrinks through the target.
         var progress: Double
         /// Within the perfect window (±60 ms): the ring is green.
         var perfect: Bool
+        /// 1 until the moment to act, then fading out over the LATE window.
+        var opacity: Double = 1
     }
 
     struct Reticle: Equatable {
@@ -200,12 +204,14 @@ final class HUDModel {
             return view.point(m.pos, height: 0)
         }
 
+        // Your toss in the air: its ring and ball get the space over the server's head.
+        let tossing = ownership.next?.kind == .serve ? s.serveToss?.server : nil
         var tags: [Tag] = []
         if s.phase != .matchOver {
             for side in TeamSide.allCases {
                 let roster = drawn.rosters[side.rawValue]
                 for (_, id) in drawn.lineups[side.rawValue].onCourt(isServing: drawn.isServing(side)).sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
-                    guard let at = head(id) else { continue }
+                    guard id != tossing, let at = head(id) else { continue }
                     let athlete = roster[id]
                     tags.append(Tag(id: id, text: "#\(athlete.number) \(athlete.position.tag)", at: at))
                 }
@@ -215,16 +221,17 @@ final class HUDModel {
 
         let controlled = ownership.controlled(in: s)
         set(\.arrowAthlete, controlled)
-        set(\.arrowAt, controlled.flatMap { head($0, lift: 0.95) })
+        set(\.arrowAt, controlled.flatMap { $0 == tossing ? nil : head($0, lift: 0.95) })
 
         // The window you act on next: its prompt and ring.
         var prompt: String?
         var ring: RingState?
         var landing: CGPoint?
         if let w = ownership.next, s.phase == .rally {
+            let toss = w.kind == .serve ? s.serveToss?.toss : nil
             switch w.kind {
             case .serve:
-                prompt = w.tossed ? Prompt.serveToss : Prompt.serve
+                prompt = toss.map { $0.float ? Prompt.serveFloat : Prompt.serveToss } ?? Prompt.serve
             case .attack:
                 prompt = f.aim?.contact == w.id ? Prompt.attackAim : Prompt.attack
             case .receive, .dig:
@@ -234,10 +241,18 @@ final class HUDModel {
             case .block:
                 prompt = Prompt.block
             }
-            // While aiming, the ring sits on the aim: that's where your eyes are.
-            let aimed = f.aim.flatMap { $0.contact == w.id ? ($0.floor.flatMap { f.view?.point($0, height: 0) } ?? $0.point) : nil }
-            if w.kind != .serve || w.tossed, let center = aimed ?? ringCenter(w, s, f.view) {
-                ring = Self.ring(for: w, at: center, time: f.time)
+            if w.kind == .serve {
+                // The serve's ring closes on the ball, at the contact point the toss rises to,
+                // from the toss to the contact. The aim reticle is separate, on their court.
+                if let toss, let center = ringCenter(w, s, f.view) {
+                    ring = Self.ring(for: w, at: center, time: f.time, start: toss.start.time, contact: toss.contactTime)
+                }
+            } else {
+                // While aiming an attack, the ring sits on the aim: that's where your eyes are.
+                let aimed = f.aim.flatMap { $0.contact == w.id ? ($0.floor.flatMap { f.view?.point($0, height: 0) } ?? $0.point) : nil }
+                if let center = aimed ?? ringCenter(w, s, f.view) {
+                    ring = Self.ring(for: w, at: center, time: f.time)
+                }
             }
             if w.kind == .receive || w.kind == .dig, let b = s.ball, let view = f.view {
                 landing = view.point(b.position(at: b.endTime).xz, height: 0)
@@ -304,14 +319,19 @@ final class HUDModel {
     // MARK: Pieces
 
     /// The ring for window `w` at match time `time`: it closes over the last `ringLead` seconds
-    /// to the moment to act, and is green within the perfect window either side of it.
-    static func ring(for w: OwnedWindow, at center: CGPoint, time: Double) -> RingState {
-        let lead = max(min(w.actTime - w.openedTime, ringLead), 0.25)
-        let progress = min(max((w.actTime - time) / lead, 0), 1)
-        let off = abs(time - w.actTime)
+    /// to the moment to act (a serve's, from `start`, the toss, to `contact`, when the toss
+    /// reaches the contact point), and is green within the perfect window either side of it.
+    /// Past the moment it shrinks through the target and fades over the LATE window.
+    static func ring(for w: OwnedWindow, at center: CGPoint, time: Double, start: Double? = nil,
+                     contact: Double? = nil) -> RingState {
+        let act = contact ?? w.actTime
+        let lead = max(min(act - (start ?? w.openedTime), ringLead), 0.25)
+        let progress = min(max((act - time) / lead, -0.25), 1)
+        let off = abs(time - act)
         // Whole microseconds decide, as the judge rounds.
         let perfect = (off * 1_000_000).rounded() <= Tuning.perfectWindow * 1_000_000
-        return RingState(center: center, progress: progress, perfect: perfect)
+        let opacity = time <= act ? 1 : max(0, 1 - (time - act) / Tuning.earlyLateWindow)
+        return RingState(center: center, progress: progress, perfect: perfect, opacity: opacity)
     }
 
     static let ringLead = 1.1
@@ -321,7 +341,8 @@ final class HUDModel {
         guard let view else { return nil }
         if w.kind == .serve {
             guard let server = w.athlete, let m = s.motion[server] else { return nil }
-            return view.point(m.pos, height: 3)
+            let c = SceneMapping.tossContact(m.pos, team: server.team, game: s.settings.gameType)
+            return view.point(c)
         }
         if let b = s.ball, w.contactTime <= b.endTime + 1e-6 || w.kind == .block {
             return view.point(b.position(at: min(w.contactTime, b.endTime)))

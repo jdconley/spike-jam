@@ -5,7 +5,7 @@
 /// falls with `skill` (`spread(skill:)`). It aims serves and attacks at
 /// random legal spots, sometimes tips, sets a hitter the way the setter's
 /// odds lean, sometimes makes the defensive read, and picks `pick` in the
-/// huddle. Its randomness is its own, never the game's.
+/// huddle, then taps GO after `huddleBeat`. Its randomness is its own, never the game's.
 public struct SimHuman: Sendable {
     public var id: HumanID
     public var team: TeamSide
@@ -33,6 +33,9 @@ public struct SimHuman: Sendable {
     /// The slot to start a match with.
     public var slot: HumanSlot { HumanSlot(id: id, team: team, pick: pick) }
 
+    /// Seconds into a huddle it taps GO.
+    public static let huddleBeat: Double = 1.5
+
     /// The timing error's standard deviation in seconds: 160 ms at skill 0,
     /// 35 ms at 1.
     public static func spread(skill: Float) -> Double {
@@ -44,6 +47,8 @@ public struct SimHuman: Sendable {
         if case .huddle(let until) = s.phase, pickedIn != until {
             pickedIn = until
             if s.human(id)?.pick != pick { planned.append(input(s.tick, .pick(pick))) }
+            // Done after a beat, as a person taps GO.
+            planned.append(input(s.tick + ticks(SimHuman.huddleBeat), .ready))
         }
         if let w = s.notes.block, w.owner == id, !handled.contains(w.id) {
             handle(w.id)

@@ -34,6 +34,10 @@ final class DemoFinger {
     private var rng: SeededRNG
     private var handled: Set<ContactID> = []
     private var tossHandled: Set<ContactID> = []
+    /// Serves it tosses as floats (a quick tap, then a tap on their court), with their aims.
+    private var floatAims: [ContactID: Vec2] = [:]
+    /// How often it serves a float.
+    var floatShare = 0.3
     private(set) var queue: [Step] = []
     private var finger: CGPoint?
     static let touchKey = -2
@@ -71,10 +75,21 @@ final class DemoFinger {
                 handled.insert(w.id)
                 let aim = LocalFrame.toWorld(LocalSpot(d: Float.random(in: 4...8, using: &rng), l: Float.random(in: -3...3, using: &rng)),
                                              team: side.other)
-                queue.append(Step(time: max(time, w.openedTime) + 0.7, phase: .down, target: .floor(aim)))
+                let toss = max(time, w.openedTime) + 0.7
+                queue.append(Step(time: toss, phase: .down, target: .floor(aim)))
+                if rng.unit() < Float(floatShare) {
+                    floatAims[w.id] = aim
+                    queue.append(Step(time: toss + 0.08, phase: .up, target: .here))
+                }
             } else if w.tossed, !tossHandled.contains(w.id) {
                 tossHandled.insert(w.id)
-                queue.append(Step(time: max(act, time), phase: .up, target: .here))
+                if let aim = floatAims.removeValue(forKey: w.id) {
+                    queue.append(Step(time: max(act, time), phase: .down, target: .floor(aim)))
+                    queue.append(Step(time: max(act, time) + 0.05, phase: .up, target: .here))
+                } else {
+                    queue.append(Step(time: max(act, time), phase: .up, target: .here))
+                }
+                queue.sort { $0.time < $1.time }
             }
             return
         }

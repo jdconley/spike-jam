@@ -156,25 +156,40 @@ private func expectFollows(_ h: HumanID, picked a: AthleteID, _ s: GameState, _ 
 }
 
 @Test func huddleNeverPauses() {
-    // However much the humans do, each huddle is exactly huddleSeconds long.
-    var s = GameState(settings: MatchSettings(), humans: [HumanSlot(id: h1, team: .home), HumanSlot(id: h2, team: .away)])
-    let oh = s.rosters[TeamSide.home.rawValue].ids(.outside)[0]
-    var lengths: [Int] = []
-    var start: Int? = 0
-    for _ in 0..<(60 * 60 * 30) where s.phase != .matchOver && lengths.count < 4 {
-        var inputs = perfectInputs(h1, s) + perfectInputs(h2, s)
-        inputs += [PlayerInput(human: h1, tick: s.tick, action: .ready), PlayerInput(human: h1, tick: s.tick, action: .pick(.athlete(oh))),
-                   PlayerInput(human: h2, tick: s.tick, action: .ready)]
-        _ = step(&s, inputs: inputs)
-        if case .huddle = s.phase {
-            if start == nil { start = s.tick }
-        } else if let st = start {
-            lengths.append(s.tick - st)
-            start = nil
+    // However much the humans do, each huddle lasts huddleSeconds (at least
+    // ten), unless everyone is ready sooner.
+    #expect(Tuning.huddleSeconds >= 10)
+    func lengths(ready: [HumanID]) -> [Int] {
+        var s = GameState(settings: MatchSettings(), humans: [HumanSlot(id: h1, team: .home), HumanSlot(id: h2, team: .away)])
+        let oh = s.rosters[TeamSide.home.rawValue].ids(.outside)[0]
+        var lengths: [Int] = []
+        var start: Int? = 0
+        for _ in 0..<(60 * 60 * 30) where s.phase != .matchOver && lengths.count < 4 {
+            var inputs = perfectInputs(h1, s) + perfectInputs(h2, s)
+            inputs.append(PlayerInput(human: h1, tick: s.tick, action: .pick(.athlete(oh))))
+            if let st = start, s.tick - st >= 120 {
+                inputs += ready.map { PlayerInput(human: $0, tick: s.tick, action: .ready) }
+            }
+            _ = step(&s, inputs: inputs)
+            if case .huddle = s.phase {
+                if start == nil { start = s.tick }
+            } else if let st = start {
+                lengths.append(s.tick - st)
+                start = nil
+            }
         }
+        return lengths
     }
-    #expect(lengths.count == 4)
-    #expect(lengths.allSatisfy { $0 == Int(Tuning.huddleSeconds * 60) }, "\(lengths)")
+    // One of two ready, or nobody: the full length.
+    for ready in [[], [h1]] {
+        let l = lengths(ready: ready)
+        #expect(l.count == 4)
+        #expect(l.allSatisfy { $0 == Int(Tuning.huddleSeconds * 60) }, "\(ready): \(l)")
+    }
+    // Both ready two seconds in: the serve comes then.
+    let l = lengths(ready: [h1, h2])
+    #expect(l.count == 4)
+    #expect(l.allSatisfy { $0 >= 120 && $0 <= 123 }, "\(l)")
 }
 
 @Test func readShiftsDefense() {

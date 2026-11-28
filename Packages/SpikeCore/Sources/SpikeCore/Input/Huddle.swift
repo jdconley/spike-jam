@@ -1,6 +1,7 @@
 /// The huddle between rallies (spec §4.3): each human picks who they play and
 /// either can change their team's calls; the last change wins. It lasts
-/// `Tuning.huddleSeconds` whatever anyone does and never pauses the game.
+/// `Tuning.huddleSeconds`, or until every human is ready, and never pauses
+/// the game.
 /// Doing nothing keeps the previous picks and calls. Bot teams call their
 /// plays as the serve goes up (`SetterAI.huddle`).
 public enum Huddle {

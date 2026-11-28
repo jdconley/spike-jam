@@ -153,13 +153,17 @@ private struct HUDCanvas: View {
                 cross.addLine(to: CGPoint(x: r.at.x, y: r.at.y + 24))
                 ctx.stroke(cross, with: .color(.white.opacity(r.onCourt ? 1 : 0.4)), lineWidth: 2)
             }
-            if let ring = model.ring {
+            if let ring = model.ring, ring.opacity > 0 {
                 let inner: CGFloat = 30
-                let size = inner + 120 * ring.progress
+                // Past the moment it shrinks through the target as it fades: too late.
+                let size = max(inner + 120 * ring.progress, 2)
                 let outer = CGRect(x: ring.center.x - size / 2, y: ring.center.y - size / 2, width: size, height: size)
                 let core = CGRect(x: ring.center.x - inner / 2, y: ring.center.y - inner / 2, width: inner, height: inner)
-                ctx.fill(Path(ellipseIn: core), with: .color(ring.perfect ? HUDStyle.perfect.opacity(0.5) : .white.opacity(0.2)))
-                ctx.stroke(Path(ellipseIn: outer), with: .color(ring.perfect ? HUDStyle.perfect : .white), lineWidth: ring.perfect ? 7 : 4)
+                var faded = ctx
+                faded.opacity = ring.opacity
+                faded.fill(Path(ellipseIn: core), with: .color(ring.perfect ? HUDStyle.perfect.opacity(0.5) : .white.opacity(0.15)))
+                faded.stroke(Path(ellipseIn: core), with: .color(.white.opacity(0.6)), lineWidth: 1.5)
+                faded.stroke(Path(ellipseIn: outer), with: .color(ring.perfect ? HUDStyle.perfect : .white), lineWidth: ring.perfect ? 7 : 4)
             }
             for flash in model.flashes {
                 let text = ctx.resolve(Text(flash.text).font(.system(size: 22, weight: .black).italic())

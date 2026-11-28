@@ -81,8 +81,8 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
         }
     }
 
-    /// Spec §4.4: during `.preServe` the camera stands behind the server, from the serving team's
-    /// side, whichever team serves.
+    /// Spec §4.4: with nobody playing, during `.preServe` the camera stands behind the server,
+    /// from the serving team's side, whichever team serves.
     @Test func serveCamBehindServer() {
         let director = CameraDirector()
         var served: Set<TeamSide> = []
@@ -99,9 +99,97 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
             // Further from the net than the server, on the serving team's side.
             #expect((shot.position.x - pos.x) * side.dir < -1, "camera x \(shot.position.x), server x \(pos.x)")
             // Looking over the net at the other court.
-            #expect(shot.target.x * side.dir > 0)
+            #expect((shot.target.x - shot.position.x) * side.dir > 0)
         }
         #expect(served == Set(TeamSide.allCases))
+    }
+
+    /// Your own serve: the server from the waist up and the toss's contact point are on screen,
+    /// above the switch strip, with their court in view (the bottom-edge cut, fixed).
+    @Test func ownServeShowsServerAndToss() {
+        for layout in phoneLayouts {
+            for local in TeamSide.allCases {
+                let director = CameraDirector()
+                director.aspect = Float(layout.size.width / layout.size.height)
+                director.aimBands = layout.aimBands
+                var checked = 0
+                playSolo(local: local, seed: 4, seconds: 150) { s, events, ownership in
+                    director.ownership = ownership
+                    guard ownership.aimWindow(in: s) == .serve else { return }
+                    let side = s.score.serving
+                    let server = s.lineups[side.rawValue].server()
+                    let pos = s.motion[server]!.pos
+                    let view = ScreenProjector(shot: director.shot(for: s, events: events), size: layout.size)
+                    let toss = SceneMapping.tossContact(pos, team: side, game: s.settings.gameType)
+                    for p in [SIMD3<Float>(pos.x, 0.9, pos.z), toss, SIMD3<Float>(pos.x, 1.9, pos.z)] {
+                        guard let q = view.point(p) else {
+                            Issue.record("server point behind the camera")
+                            return
+                        }
+                        #expect(q.x > 0 && q.x < layout.size.width && q.y > HUDLayout.topBand && q.y < layout.stripRect.minY,
+                                "\(layout.size) \(p) at \(q)")
+                    }
+                    checked += 1
+                }
+                #expect(checked > 30)
+            }
+        }
+    }
+
+    /// When the other team serves, the camera is behind your own back line, looking at their
+    /// server across the net: the serve comes at you, from the line-ups until your pass, for a
+    /// home or an away local (each phone's own side, on the same Wi-Fi).
+    @Test func receiveCamFramesTheIncomingServe() {
+        for local in TeamSide.allCases {
+            for aspect in aspects {
+                let director = CameraDirector()
+                director.aspect = aspect
+                var receives = 0, flights = 0, passes = 0
+                playSolo(local: local, seed: 6, seconds: 150) { s, events, ownership in
+                    director.ownership = ownership
+                    let serving = s.score.serving
+                    let pick = director.pick(s, events)
+                    let theirServe: Bool
+                    if case .preServe = s.phase { theirServe = serving != local } else { theirServe = false }
+                    let inFlight = s.phase == .rally && serving != local && s.pending?.kind == .receive && s.touchesThisSide == 0
+                        && s.lastTouch == s.lineups[serving.rawValue].server()
+                    if theirServe || inFlight {
+                        #expect(pick.kind == .receive, "\(local): \(pick.kind)")
+                        guard pick.kind == .receive else { return }
+                        receives += 1
+                        if inFlight { flights += 1 }
+                        let shot = pick.shot
+                        // Behind your own back line, looking across the net toward their side.
+                        #expect(shot.position.x * local.dir < -Court.halfLength)
+                        #expect(shot.target.x * local.dir > 0)
+                        // The server and the ball coming at you are on screen.
+                        let server = s.lineups[serving.rawValue].server()
+                        let pos = s.motion[server]!.pos
+                        var points: [SIMD3<Float>] = [[pos.x, 0, pos.z], SceneMapping.tossContact(pos, team: serving, game: s.settings.gameType)]
+                        if inFlight, let b = s.ball {
+                            let p = b.position(at: s.time)
+                            // Until it's nearly at your passers.
+                            points = p.x * local.dir > -4 ? [[p.x, p.y, p.z]] : []
+                        }
+                        for p in points {
+                            guard let q = shot.project(p, aspect: aspect) else {
+                                Issue.record("behind the camera")
+                                return
+                            }
+                            #expect(abs(q.x) <= 1 && abs(q.y) <= 1, "\(local) at \(aspect): \(p) at \(q)")
+                        }
+                    } else if s.phase == .rally, s.pending?.kind == .set, s.pending?.team == local, s.touchesThisSide == 1 {
+                        // After your pass: the normal shots.
+                        #expect(pick.kind != .receive)
+                        passes += 1
+                    }
+                    if case .preServe = s.phase, serving == local {
+                        #expect(pick.kind == .serve)
+                    }
+                }
+                #expect(receives > 100 && flights > 10 && passes > 0, "\(local): \(receives) \(flights) \(passes)")
+            }
+        }
     }
 
     /// Off the aimed touches the camera goes wide, and a kill gets the punch-in on its landing.

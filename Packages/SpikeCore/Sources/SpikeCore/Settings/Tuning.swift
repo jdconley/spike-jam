@@ -280,21 +280,30 @@ extension Tuning {
     /// An input up to this long after the contact moment still plays the
     /// touch; an owned contact waits this long for one before it's a miss.
     public static let graceWindow: Double = 0.100
-    /// A serve released this soon after the press is a safe float.
+    /// A serve let go this soon after the press tosses a float, which a
+    /// second tap strikes.
     public static let floatTap: Double = 0.2
-    /// A float serve's power, and the least toughness it has.
+    /// A float serve's power, and the least toughness one that goes over has.
     public static let floatServePower: Float = 0.4
     public static let floatMinQuality: Float = 0.45
-    /// From the press to the top of the serve toss (Claude's number).
-    public static let tossSeconds: Double = 0.55
+    /// From the press (the toss) to the contact: the ball rises to the
+    /// contact point and the timing ring closes on it. Playtest 5: at 0.55 s
+    /// nobody could aim and let go in time. A second gives a kid time to
+    /// see the ball go up, drag to a spot and let go as the ring closes; the
+    /// ring closes over the same span as a pass's (`HUDModel.ringLead`).
+    public static let tossSeconds: Double = 1.0
+    /// Where a serve is struck, above the floor: a jump serve in the men's
+    /// game higher than a float in the women's.
+    public static func serveContactHeight(_ game: GameType) -> Float { game == .mens ? 3.0 : 2.6 }
     /// A human server who hasn't tossed after this long misses the serve
     /// (Claude's number; the rule book gives 8 s).
     public static let serveClock: Double = 5.0
     /// An attack aimed within this many metres of the net is a tip.
     public static let tipZone: Float = 2.4
-    /// The huddle between rallies (spec §4.3: about 3–5 s). It never pauses
-    /// the game.
-    public static let huddleSeconds: Double = 4.0
+    /// The huddle between rallies. Playtest 5: 4 s went by too fast to pick
+    /// and call, so 10 s, ended early once every human is ready. It never
+    /// pauses the game.
+    public static let huddleSeconds: Double = 10.0
 }
 
 // MARK: - On fire (spec §4.4, from the spike; the builder tunes them).

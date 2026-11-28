@@ -38,9 +38,11 @@ public enum InputAction: Codable, Equatable, Sendable {
     /// A finger down: the serve toss starts, or an attack starts aiming.
     case press(contact: ContactID)
     /// The finger up: the serve or attack is struck, at `aim` (a world point on
-    /// the floor of the other court) if given.
+    /// the floor of the other court) if given. Let go within `floatTap` of a
+    /// serve's press, it tosses a float instead, and the next release (the
+    /// second tap) strikes it.
     case release(contact: ContactID, aim: Vec2?)
-    /// A pass or dig; also a quick serve (a float) or a set left to the AI's
+    /// A pass or dig; also a float serve's toss, or a set left to the AI's
     /// choice of hitter.
     case tap(contact: ContactID)
     /// A set to `hitter`, which a swipe toward them resolves to on the device.
@@ -57,8 +59,7 @@ public enum InputAction: Codable, Equatable, Sendable {
     case combo(Combo)
     /// The switch strip: play this athlete (or the ball) until the next huddle.
     case switchTo(Pick)
-    /// Done in the huddle (online rooms show it; the huddle still runs its
-    /// full length).
+    /// Done in the huddle: once every human is, the huddle ends.
     case ready
     /// The team's system and starting rotation, accepted only in the huddle
     /// before the first serve.
