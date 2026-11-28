@@ -123,7 +123,7 @@
 ### Task 5: The black pill, screenshots, ship
 
 - [ ] **Step 1:** Run `-demo solo` on an iPhone 17 Pro simulator; find what draws the black pill at the left edge in `docs/art/serve-ring.png` and remove it.
-  Found: nothing in the app. It is the 17 Pro's Dynamic Island (37×126 pt, centered on the landscape edge, 14 pt in). `xcrun simctl io screenshot` sometimes bakes the display cutout into a frame while the Metal court view renders (in a 20-shot burst during a match, 3–7 frames have it, on whichever side the island is; never on the start screen); with `--mask=alpha` that region is masked in every frame. On a phone it is the hardware island. The new screenshots are checked to be free of it.
+  Found: nothing in the app. It is the 17 Pro's Dynamic Island (37×126 pt, centered on the landscape edge, 14 pt in). `xcrun simctl io screenshot` sometimes bakes the display cutout into a frame while the Metal court view renders (a few frames in every burst taken during a match have it, on whichever side the island is; never on the start screen); with `--mask=alpha` that region is masked in every frame. On a phone it is the hardware island. The new screenshots are checked to be free of it.
 - [ ] **Step 2:** Screenshots to `docs/art/`: `huddle.png`, `huddle-ring.png` (ring open), `serve-ring.png`, `hud-solo.png` (a rally with the translucent ring). Check by eye: nothing along the bottom edge, no black pill.
 - [ ] **Step 3:** `swift test -c release -Xswiftc -enable-testing` in touched packages; the app build and tests.
 - [ ] **Step 4:** PR, green CI, squash-merge, follow the TestFlight job.
