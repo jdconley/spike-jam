@@ -502,7 +502,7 @@ final class MatchHost {
         frame.sticks = sticks?.sticks ?? [:]
         hud.update(frame)
         let lit = pad.map { glow.frame(live: live, drawn: f.cur, ownership: ownership, choice: $0.choice, time: now) }
-        glowView.update(lit ?? GlowState(), camera: shot.position)
+        glowView.update(lit ?? GlowState(), view: view)
         let canSkip = human != nil && scenePlay.map { skipped != $0.dispute.startTick } == true
         argument.update(scenePlay, drawn: f.cur, view: view, canSkip: canSkip)
         excludeRects()

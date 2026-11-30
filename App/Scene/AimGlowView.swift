@@ -7,7 +7,7 @@ import SpikeCore
 import UIKit
 
 /// Draws `GlowState`: unlit, translucent planes a few millimetres above the court, depth-tested so
-/// the players stand on them, and soft lights on the blockers' hands. It reads as the court
+/// the players stand on them, and lights on the blockers' hands. It reads as the court
 /// lighting up, never as a sticker on the screen. Each piece fades with an `OpacityComponent` and is
 /// switched off when it has nothing to show.
 @MainActor
@@ -19,46 +19,86 @@ final class AimGlowView {
 
     /// One for each direction, so a zone keeps its own.
     private var zones: [ModelEntity] = []
-    private var hands: [ModelEntity] = []
+    private let zoneEdge = Edge(order: 4)
+    private var hands: [(fill: ModelEntity, edge: Edge)] = []
     private var lanes: [ModelEntity] = []
     private var discs: [ModelEntity] = []
+    private var hoops: [ModelEntity] = []
 
     /// Heights over the floor: over the lines (3 mm) and the ball's shadow, under any foot.
     private static let zoneY: Float = 0.008
     private static let litY: Float = 0.010
     private static let laneY: Float = 0.009
     private static let discY: Float = 0.011
+    private static let edgeY: Float = 0.013
 
     static let laneWidth: Float = 0.8
     static let discDiameter: Float = 1.8
-    static let handsSize: Float = 1.2
+    /// The light on a blocker's hands, across and up, and how far in front of them.
+    static let handsSize: SIMD2<Float> = [0.78, 0.7]
+    static let handsNearer: Float = 0.35
+    /// The chosen piece's edge, in points on screen.
+    static let edgePoints: Float = 2.5
+    /// How much bigger a piece is as it pops, how much thicker its edge and how much fuller.
+    private static let popSize: Float = 0.12
+    private static let popEdge: Float = 0.8
+    private static let popFill: Float = 0.2
+    /// A lane's opacity, of its disc's.
+    private static let laneShare: Float = 0.85
     /// The zone texture's opacity inside its edge.
     private static let zoneFill: Float = 0.7
-    /// The same for a hitter's spot.
-    private static let discFill: Float = 0.7
+
+    /// A rectangle's outline in its own x and y, `width` × `height` with edges drawn inside it.
+    @MainActor
+    private struct Edge {
+        let root = Entity()
+        private let sides: [ModelEntity]
+
+        init(order: Int32) {
+            sides = (0..<4).map { _ in
+                let e = AimGlowView.piece("edge", mesh: .generatePlane(width: 1, height: 1), texture: nil, order: order, tint: .white)
+                e.components.remove(OpacityComponent.self)
+                e.isEnabled = true
+                return e
+            }
+            root.isEnabled = false
+            for e in sides { root.addChild(e) }
+        }
+
+        /// `x` and `y` are the edges' thicknesses along those axes.
+        func lay(_ width: Float, _ height: Float, x: Float, y: Float) {
+            let x = min(x, width / 2), y = min(y, height / 2)
+            for (i, sign) in [Float(-1), 1].enumerated() {
+                sides[i].position = [0, sign * (height - y) / 2, 0]
+                sides[i].scale = [width, y, 1]
+                sides[i + 2].position = [sign * (width - x) / 2, 0, 0]
+                sides[i + 2].scale = [x, max(height - 2 * y, 0.001), 1]
+            }
+        }
+    }
 
     init() {
         root.name = "AimGlow"
-        let round = Self.texture(.disc), spot = Self.texture(.spot)
-        for _ in PadDirection.allCases {
-            zones.append(Self.plane("aimZone", texture: Self.texture(.zone), order: 1))
-        }
+        let patch = Self.texture(.zone), spot = Self.texture(.spot), hoop = Self.texture(.hoop), lane = Self.texture(.lane)
+        for _ in PadDirection.allCases { zones.append(Self.plane("aimZone", texture: patch, order: 1)) }
         for _ in 0..<3 {
-            let light = Self.piece("hands", mesh: .generatePlane(width: 1, height: 1), texture: round, order: 5)
-            light.scale = SIMD3(repeating: Self.handsSize)
-            hands.append(light)
+            let fill = Self.piece("hands", mesh: .generatePlane(width: 1, height: 1), texture: patch, order: 5)
+            hands.append((fill, Edge(order: 6)))
         }
         for _ in 0..<6 {
-            lanes.append(Self.plane("setLane", texture: Self.texture(.lane), order: 2))
-            let disc = Self.plane("hitterDisc", texture: spot, order: 3)
-            disc.scale = [Self.discDiameter, 1, Self.discDiameter]
-            discs.append(disc)
+            lanes.append(Self.plane("setLane", texture: lane, order: 2))
+            discs.append(Self.plane("hitterDisc", texture: spot, order: 3))
+            hoops.append(Self.plane("hitterHoop", texture: hoop, order: 4, tint: .white))
         }
-        for e in zones + hands + lanes + discs { root.addChild(e) }
+        for e in zones + hands.map(\.fill) + lanes + discs + hoops { root.addChild(e) }
+        for e in [zoneEdge] + hands.map(\.edge) { root.addChild(e.root) }
     }
 
-    /// Draws `g`, the hands' lights turned to `camera`.
-    func update(_ g: GlowState, camera: SIMD3<Float>) {
+    /// Draws `g` as seen by `view`.
+    func update(_ g: GlowState, view: ScreenProjector) {
+        let camera = view.shot.position
+        let basis = view.shot.basis
+        let facing = simd_quatf(simd_float3x3(basis.right, basis.up, -basis.forward))
         for d in PadDirection.allCases {
             let e = zones[Int(d.rawValue)]
             guard let z = g.zones.first(where: { $0.direction == d }) else {
@@ -66,25 +106,48 @@ final class AimGlowView {
                 continue
             }
             e.position = [z.area.center.x, z.lit == .no ? Self.zoneY : Self.litY, z.area.center.z]
-            e.scale = [z.area.depth, 1, z.area.across]
-            show(e, z.alpha / Self.zoneFill)
+            let grown = 1 + Self.popSize * z.light.pop
+            e.scale = [z.area.depth * grown, 1, z.area.across * grown]
+            show(e, fill(z.light) / Self.zoneFill)
+        }
+        if let z = g.zones.first(where: { $0.light.edge > 0 }) {
+            let p = SIMD3<Float>(z.area.center.x, Self.edgeY, z.area.center.z)
+            let t = thickness(z.light, at: p, view), grown = 1 + Self.popSize * z.light.pop
+            zoneEdge.root.position = p
+            // Flat on the floor: its x along the court, its y across.
+            zoneEdge.root.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+            // Lying down, the depth is foreshortened.
+            let slope = max(-simd_normalize(p - camera).y, 0.2)
+            zoneEdge.lay(z.area.depth * grown, z.area.across * grown, x: t / slope, y: t)
+            show(zoneEdge.root, z.light.edge)
+        } else {
+            hide(zoneEdge.root)
         }
         for i in hands.indices {
+            let (light, edge) = hands[i]
             guard i < g.blockers.count else {
-                hide(hands[i])
+                hide(light)
+                hide(edge.root)
                 continue
             }
             let b = g.blockers[i]
-            let p = SIMD3<Float>(b.hands.x, b.hands.y, b.hands.z)
-            // The plane faces +z, and `look` turns -z: away from the camera.
-            hands[i].look(at: p * 2 - camera, from: p, relativeTo: root)
-            hands[i].scale = SIMD3(repeating: Self.handsSize)
-            show(hands[i], b.alpha * Self.handsBoost)
+            let at = SIMD3<Float>(b.hands.x, b.hands.y, b.hands.z)
+            // Just in front of the hands, square to the screen.
+            let toCamera = simd_normalize(camera - at)
+            let p = at + toCamera * Self.handsNearer
+            let size = Self.handsSize * (1 + Self.popSize * b.light.pop), t = thickness(b.light, at: p, view)
+            light.position = p
+            light.orientation = facing
+            light.scale = [size.x, size.y, 1]
+            show(light, fill(b.light) / Self.zoneFill)
+            edge.root.position = p + toCamera * 0.02
+            edge.root.orientation = facing
+            edge.lay(size.x, size.y, x: t, y: t)
+            show(edge.root, b.light.edge)
         }
         for i in lanes.indices {
             guard i < g.lanes.count else {
-                hide(lanes[i])
-                hide(discs[i])
+                for e in [lanes[i], discs[i], hoops[i]] { hide(e) }
                 continue
             }
             let l = g.lanes[i]
@@ -95,18 +158,30 @@ final class AimGlowView {
                 lanes[i].position = (a + b) / 2
                 lanes[i].orientation = simd_quatf(angle: atan2(d.x, d.z), axis: [0, 1, 0])
                 lanes[i].scale = [Self.laneWidth * (l.lit == .no ? 1 : 1.4), 1, length]
-                show(lanes[i], min(AimGlow.laneOpacity * l.level, AimGlow.pushedAlpha))
+                show(lanes[i], l.light.alpha * Self.laneShare)
             } else {
                 // A read: the disc alone.
                 hide(lanes[i])
             }
-            discs[i].position = [l.to.x, Self.discY, l.to.z]
-            show(discs[i], min(AimGlow.discOpacity * l.level, AimGlow.flashAlpha) / Self.discFill)
+            let diameter = Self.discDiameter * (1 + 2 * Self.popSize * l.light.pop)
+            for (e, y) in [(discs[i], Self.discY), (hoops[i], Self.edgeY)] {
+                e.position = [l.to.x, y, l.to.z]
+                e.scale = [diameter, 1, diameter]
+            }
+            show(discs[i], fill(l.light))
+            show(hoops[i], l.light.edge)
         }
     }
 
-    /// A light on small hands in the air needs more than one on the floor.
-    private static let handsBoost: Float = 2
+    private func fill(_ l: Light) -> Float { l.alpha + Self.popFill * l.pop * (l.alpha > 0 ? 1 : 0) }
+
+    /// The edge's thickness in metres at `p`, facing the camera.
+    private func thickness(_ l: Light, at p: SIMD3<Float>, _ view: ScreenProjector) -> Float {
+        guard view.size.height > 0 else { return 0 }
+        let depth = max(simd_dot(p - view.shot.position, view.shot.basis.forward), 1)
+        let metresPerPoint = 2 * depth * tanf(view.shot.fov * .pi / 360) / Float(view.size.height)
+        return Self.edgePoints * (1 + Self.popEdge * l.pop) * metresPerPoint
+    }
 
     func reset() {
         for e in root.children { e.isEnabled = false }
@@ -125,16 +200,17 @@ final class AimGlowView {
     // MARK: Pieces
 
     /// A 1×1 m floor plane (x across, z along), its texture's alpha the shape.
-    private static func plane(_ name: String, texture: TextureResource?, order: Int32) -> ModelEntity {
-        piece(name, mesh: .generatePlane(width: 1, depth: 1), texture: texture, order: order)
+    private static func plane(_ name: String, texture: TextureResource?, order: Int32, tint: UIColor = warm) -> ModelEntity {
+        piece(name, mesh: .generatePlane(width: 1, depth: 1), texture: texture, order: order, tint: tint)
     }
 
-    private static func piece(_ name: String, mesh: MeshResource, texture: TextureResource?, order: Int32) -> ModelEntity {
+    private static func piece(_ name: String, mesh: MeshResource, texture: TextureResource?, order: Int32,
+                              tint: UIColor = warm) -> ModelEntity {
         var m = UnlitMaterial()
         if let texture {
-            m.color = .init(tint: warm, texture: .init(texture))
+            m.color = .init(tint: tint, texture: .init(texture))
         } else {
-            m.color = .init(tint: warm)
+            m.color = .init(tint: tint)
         }
         m.blending = .transparent(opacity: .init(floatLiteral: 1))
         let e = ModelEntity(mesh: mesh, materials: [m])
@@ -147,15 +223,15 @@ final class AimGlowView {
 
     private static let sortGroup = ModelSortGroup(depthPass: nil)
 
-    enum Shape { case zone, lane, disc, spot }
+    enum Shape { case zone, lane, spot, hoop }
 
     /// White, with the shape in the alpha:
     /// - zone: an even light, brighter at its edge, its corners rounded;
     /// - lane: a full core, soft at its edges and ends;
-    /// - disc: full in the middle, falling off softly to its rim;
-    /// - spot: an even disc, brighter at its rim.
+    /// - spot: an even disc;
+    /// - hoop: its rim alone.
     private static func texture(_ shape: Shape) -> TextureResource? {
-        let w = 128, h = 128
+        let w = 256, h = 256
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
@@ -174,12 +250,11 @@ final class AimGlowView {
                     a = smooth(edge / 0.03) * (zoneFill + (1 - zoneFill) * smooth(1 - edge / 0.06))
                 case .lane:
                     a = smooth((1 - abs(u - 0.5) * 2) / 0.5) * smooth(min(v, 1 - v) / 0.1)
-                case .disc:
-                    let r = min(1, hypot(u - 0.5, v - 0.5) * 2)
-                    a = smooth((1 - r) / 0.7)
                 case .spot:
+                    a = smooth((1 - min(1, hypot(u - 0.5, v - 0.5) * 2)) / 0.03)
+                case .hoop:
                     let r = min(1, hypot(u - 0.5, v - 0.5) * 2)
-                    a = max(discFill * smooth((1 - r) / 0.05), smooth(1 - abs(r - 0.9) / 0.1))
+                    a = smooth((1 - r) / 0.02) * smooth((r - 0.89) / 0.02)
                 }
                 let byte = UInt8(max(0, min(1, a)) * 255)
                 let i = (y * w + x) * 4

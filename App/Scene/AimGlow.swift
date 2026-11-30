@@ -4,6 +4,17 @@ import SpikeCore
 /// How a choice is lit: not, the AI's (no push yet), or your push's.
 enum Lit: Equatable { case no, auto, pushed }
 
+/// How one piece is lit.
+struct Light: Equatable {
+    var lit: Lit
+    /// Its fill's opacity.
+    var alpha: Float
+    /// Its crisp edge's opacity; 0 for none.
+    var edge: Float
+    /// 1 as it's picked, gone in `AimGlow.popSeconds`: it's bigger and bolder for a moment.
+    var pop: Float = 0
+}
+
 /// What the glow shows this frame (`AimGlow` decides it, `AimGlowView` draws it).
 struct GlowState: Equatable {
     /// A patch of their floor a push aims at.
@@ -12,16 +23,16 @@ struct GlowState: Equatable {
         /// Where a release would aim: inside the patch.
         var aim: PadAim
         var area: AimGlow.Area
-        var lit: Lit
-        var alpha: Float
+        var light: Light
+        var lit: Lit { light.lit }
     }
 
     /// A blocker's hands, for a tool.
     struct Blocker: Equatable {
         var athlete: AthleteID
         var hands: Vec3
-        var lit: Lit
-        var alpha: Float
+        var light: Light
+        var lit: Lit { light.lit }
     }
 
     /// A set lane: from the setter's feet to a live hitter's, with a disc under the hitter; for a
@@ -30,9 +41,8 @@ struct GlowState: Equatable {
         var hitter: AthleteID
         var from: Vec2
         var to: Vec2
-        /// 1 at rest, more when lit; after the set the chosen lane flashes and the rest fade to 0.
-        var level: Float
-        var lit: Lit
+        var light: Light
+        var lit: Lit { light.lit }
     }
 
     /// The court the zones are on: the other team's.
@@ -51,11 +61,12 @@ struct GlowState: Equatable {
 /// - your set: lanes from the setter to each live hitter, the one it's going to lit;
 /// - their pass and set: discs under their hitters, the one you read lit.
 ///
-/// Without a push the AI's choice is lit, dimmer and slowly breathing: pushing does something.
-/// After the strike, what was sent flashes as the rest fade.
+/// What you push is unmistakable, with a crisp bright edge, a full fill and a quick pop as it's
+/// picked. Without a push the AI's choice is lit, dimmer and slowly breathing: pushing does
+/// something. After the strike, what was sent flashes as the rest fade.
 ///
 /// Only this phone's own windows (`HumanOwnership`), only in a rally: local and visual, nothing
-/// sent. Never brighter than the ball or the timing ring.
+/// sent. Only the ball is brighter.
 @MainActor
 struct AimGlow {
     /// A patch of floor, along the court's axes.
@@ -67,38 +78,35 @@ struct AimGlow {
 
     // MARK: Looks
 
-    /// A zone's opacity when it's not the choice (its thin edge is a little brighter than that).
-    nonisolated static let faint: Float = 0.09
-    /// The AI's choice, breathing `breath` either side, and yours, steady.
-    nonisolated static let autoAlpha: Float = 0.21
+    /// A zone's opacity when it's not the choice, and a lane's and its disc's, which are smaller.
+    nonisolated static let faint: Float = 0.06
+    nonisolated static let laneFaint: Float = 0.08
+    /// The AI's choice, breathing `breath` either side, and yours, steady: fill and edge.
+    nonisolated static let autoAlpha: Float = 0.2
     nonisolated static let breath: Float = 0.04
     nonisolated static let breathPeriod = 1.6
-    nonisolated static let pushedAlpha: Float = 0.34
-    /// A lane and its hitter's disc at rest; `level` times that when lit.
-    nonisolated static let laneOpacity: Float = 0.1
-    nonisolated static let discOpacity: Float = 0.1
+    nonisolated static let autoEdge: Float = 0.3
+    nonisolated static let pushedAlpha: Float = 0.4
+    nonisolated static let pushedEdge: Float = 0.75
+    /// How long a new choice pops.
+    nonisolated static let popSeconds = 0.2
     /// After the strike: what was sent flashes, and how fast the others go.
     nonisolated static let flashSeconds = 0.7
-    nonisolated static let flashBoost: Float = 1.2
-    nonisolated static let flashAlpha: Float = 0.35
     nonisolated static let fadeSeconds = 0.25
 
-    /// A zone's opacity at match time `time`.
-    nonisolated static func alpha(_ lit: Lit, time: Double) -> Float {
+    /// How a piece is lit at match time `time`.
+    nonisolated static func light(_ lit: Lit, time: Double, faint: Float = AimGlow.faint, pop: Float = 0) -> Light {
         switch lit {
-        case .no: faint
-        case .auto: autoAlpha + breath * Float(sin(time * 2 * .pi / breathPeriod))
-        case .pushed: pushedAlpha
+        case .no: Light(lit: .no, alpha: faint, edge: 0)
+        case .auto: Light(lit: .auto, alpha: autoAlpha + breath * Float(sin(time * 2 * .pi / breathPeriod)), edge: autoEdge)
+        case .pushed: Light(lit: .pushed, alpha: pushedAlpha, edge: pushedEdge, pop: pop)
         }
     }
 
-    /// How much brighter a lane is.
-    nonisolated static func level(_ lit: Lit) -> Float {
-        switch lit {
-        case .no: 1
-        case .auto: 1.9
-        case .pushed: 2.8
-        }
+    /// The pop `t` seconds after a piece was picked.
+    nonisolated static func pop(after t: Double) -> Float {
+        let left = Float(max(0, 1 - max(t, 0) / popSeconds))
+        return left * left
     }
 
     // MARK: Zones
@@ -151,9 +159,18 @@ struct AimGlow {
     /// What's shown for a window, kept for the flash once it's played.
     private struct Shown {
         var contact: ContactID
+        var kind: TouchKind
         /// Your side.
         var side: TeamSide
         var glow: GlowState
+    }
+
+    /// What a push picked.
+    private struct Pick: Equatable {
+        var contact: ContactID
+        var kind: TouchKind
+        var aim: PadAim?
+        var hitter: AthleteID?
     }
 
     private struct Flash {
@@ -166,8 +183,10 @@ struct AimGlow {
     private var strike: (contact: ContactID, aim: PadAim?)?
     private var shown: Shown?
     private var flash: Flash?
+    private var pick: (pick: Pick, since: Double)?
 
     mutating func reset() {
+        pick = nil
         strike = nil
         shown = nil
         flash = nil
@@ -193,8 +212,10 @@ struct AimGlow {
         let at = drawn ?? s
         if let f = flash, time < f.start - 1 { flash = nil }
         let window = ownership.open.values.sorted { $0.id < $1.id }.first { [.serve, .attack, .set].contains($0.kind) }
-        let now = window.map { Self.show($0, s, at, choice.flatMap { c in c.contact == window?.id ? c : nil }, side, time) }
-        if let shown, shown.contact != now?.contact {
+        let pop = popped(choice, time)
+        let mine = choice.flatMap { c in c.contact == window?.id && c.kind == window?.kind ? c : nil }
+        let now = window.map { Self.show($0, s, at, mine, side, time, pop) }
+        if let shown, shown.contact != now?.contact || shown.kind != now?.kind {
             // Played (or the rally ended): a set's flash is who it went to, the attack coming next
             // on your side.
             let chosen = s.pending.flatMap { $0.kind == .attack && $0.team == side ? $0.athlete : nil }
@@ -216,22 +237,34 @@ struct AimGlow {
                 flash = nil
             }
         }
-        if window == nil, out.lanes.isEmpty { out.lanes = Self.reads(s, at, ownership, choice) }
+        if window == nil, out.lanes.isEmpty { out.lanes = Self.reads(s, at, ownership, choice, time, pop) }
         return out
+    }
+
+    /// How much the choice still pops.
+    private mutating func popped(_ choice: ActionPad.Choice?, _ time: Double) -> Float {
+        guard let c = choice, c.pushed else {
+            pick = nil
+            return 0
+        }
+        let new = Pick(contact: c.contact, kind: c.kind, aim: c.aim, hitter: c.hitter)
+        if pick?.pick != new { pick = (new, time) }
+        return pick.map { Self.pop(after: time - $0.since) } ?? 0
     }
 
     /// The window's zones, hands or lanes, what `c` chooses lit.
     private static func show(_ w: OwnedWindow, _ s: GameState, _ at: GameState, _ c: ActionPad.Choice?, _ side: TeamSide,
-                             _ time: Double) -> Shown {
+                             _ time: Double, _ pop: Float) -> Shown {
         let thumb = c?.thumb ?? .power
         let on: Lit = c?.pushed == true ? .pushed : .auto
-        var out = Shown(contact: w.id, side: side, glow: GlowState())
+        var out = Shown(contact: w.id, kind: w.kind, side: side, glow: GlowState())
         if w.kind == .set, c?.dump != true {
             guard let setter = w.athlete, let from = floor(setter, at, s) else { return out }
             for id in hitters(AimPad.hitters(s, team: side)) {
                 guard let to = floor(id, at, s) else { continue }
                 let lit = id == c?.hitter ? on : .no
-                out.glow.lanes.append(GlowState.Lane(hitter: id, from: from, to: to, level: level(lit), lit: lit))
+                out.glow.lanes.append(GlowState.Lane(hitter: id, from: from, to: to,
+                                                     light: light(lit, time: time, faint: laneFaint, pop: pop)))
             }
             return out
         }
@@ -241,12 +274,12 @@ struct AimGlow {
             if aim.shot == .tool {
                 let lit = c?.aim?.shot == .tool ? on : .no
                 out.glow.blockers = blockers(against: side, s, at).map {
-                    GlowState.Blocker(athlete: $0, hands: hands($0, at), lit: lit, alpha: alpha(lit, time: time))
+                    GlowState.Blocker(athlete: $0, hands: hands($0, at), light: light(lit, time: time, pop: pop))
                 }
             } else {
                 let lit = aim == c?.aim ? on : .no
-                out.glow.zones.append(GlowState.Zone(direction: d, aim: aim, area: area(w.kind, zoneThumb, d, aim, side: side), lit: lit,
-                                                     alpha: alpha(lit, time: time)))
+                out.glow.zones.append(GlowState.Zone(direction: d, aim: aim, area: area(w.kind, zoneThumb, d, aim, side: side),
+                                                     light: light(lit, time: time, pop: pop)))
             }
         }
         return out
@@ -255,13 +288,13 @@ struct AimGlow {
     /// `shown` with what was sent (`aim`; nil for nothing) lit and nothing else.
     private static func struck(_ shown: Shown, _ aim: PadAim?) -> GlowState {
         var g = shown.glow
-        for i in g.zones.indices { g.zones[i].lit = g.zones[i].aim == aim ? .pushed : .no }
-        for i in g.blockers.indices { g.blockers[i].lit = aim?.shot == .tool ? .pushed : .no }
+        for i in g.zones.indices { g.zones[i].light.lit = g.zones[i].aim == aim ? .pushed : .no }
+        for i in g.blockers.indices { g.blockers[i].light.lit = aim?.shot == .tool ? .pushed : .no }
         // The other thumb struck before its zones were ever drawn: the spot itself.
         if let aim, aim.shot != .tool, !g.zones.contains(where: { $0.aim == aim }) {
             let spot = area(.attack, .soft, .up, aim, side: shown.side)
             g.side = shown.side.other
-            g.zones = [GlowState.Zone(direction: .up, aim: aim, area: spot, lit: .pushed, alpha: pushedAlpha)]
+            g.zones = [GlowState.Zone(direction: .up, aim: aim, area: spot, light: light(.pushed, time: 0))]
         }
         return g
     }
@@ -270,34 +303,29 @@ struct AimGlow {
     private static func fade(_ f: Flash, _ t: Double, _ at: GameState) -> GlowState? {
         guard t <= flashSeconds else { return nil }
         let flashing = Float(1 - t / flashSeconds), fading = Float(max(0, 1 - t / fadeSeconds))
+        /// What was sent pops and goes; the rest are gone sooner.
+        func faded(_ lit: Lit, _ faint: Float) -> Light {
+            lit == .pushed ? Light(lit: .pushed, alpha: pushedAlpha * flashing, edge: pushedEdge * flashing, pop: pop(after: t))
+                : Light(lit: .no, alpha: faint * fading, edge: 0)
+        }
         var g = f.glow
-        g.zones = g.zones.compactMap { z in
-            var z = z
-            z.alpha = z.lit == .no ? faint * fading : flashAlpha * flashing
-            return z.alpha > 0 ? z : nil
+        for i in g.zones.indices { g.zones[i].light = faded(g.zones[i].lit, faint) }
+        for i in g.blockers.indices {
+            g.blockers[i].light = faded(g.blockers[i].lit, faint)
+            g.blockers[i].hands = hands(g.blockers[i].athlete, at)
         }
-        g.blockers = g.blockers.compactMap { b in
-            var b = b
-            b.alpha = b.lit == .no ? faint * fading : flashAlpha * flashing
-            b.hands = hands(b.athlete, at)
-            return b.alpha > 0 ? b : nil
+        for i in g.lanes.indices {
+            g.lanes[i].light = g.lanes[i].hitter == f.chosen ? faded(.pushed, 0) : faded(.no, g.lanes[i].light.alpha)
         }
-        g.lanes = g.lanes.compactMap { l in
-            var l = l
-            if l.hitter == f.chosen {
-                l.lit = .pushed
-                l.level = level(.pushed) * flashBoost * flashing
-            } else {
-                l.level = level(l.lit) * fading
-                l.lit = .no
-            }
-            return l.level > 0 ? l : nil
-        }
+        g.zones.removeAll { $0.light.alpha <= 0 }
+        g.blockers.removeAll { $0.light.alpha <= 0 }
+        g.lanes.removeAll { $0.light.alpha <= 0 }
         return g
     }
 
     /// Discs under their hitters while a read can still change, or is being played.
-    private static func reads(_ s: GameState, _ at: GameState, _ ownership: HumanOwnership, _ choice: ActionPad.Choice?) -> [GlowState.Lane] {
+    private static func reads(_ s: GameState, _ at: GameState, _ ownership: HumanOwnership, _ choice: ActionPad.Choice?,
+                              _ time: Double, _ pop: Float) -> [GlowState.Lane] {
         guard let side = ownership.localSide, let c = s.pending, c.team == side.other, let kind = c.kind else { return [] }
         let blocking = ownership.open.values.contains { $0.kind == .block }
         guard [.receive, .dig, .set].contains(kind) || kind == .attack && blocking else { return [] }
@@ -305,7 +333,7 @@ struct AimGlow {
         return hitters(AimPad.reads(s, against: c.team)).compactMap { id in
             guard let p = floor(id, at, s) else { return nil }
             let lit: Lit = id == pointed?.hitter ? .pushed : .no
-            return GlowState.Lane(hitter: id, from: p, to: p, level: level(lit), lit: lit)
+            return GlowState.Lane(hitter: id, from: p, to: p, light: light(lit, time: time, faint: laneFaint, pop: pop))
         }
     }
 
@@ -320,20 +348,23 @@ struct AimGlow {
         at.motion[id]?.pos ?? s.motion[id]?.pos
     }
 
-    /// How far along the net from the ball a blocker's hands are still worth a glow.
-    private static let blockerReach: Float = 2
-
-    /// Their front-row players a tool from `side` goes off: the two nearest along the net to where
-    /// the ball will be met, within reach, or the nearest one.
+    /// Their front-row players a tool from `side` goes off: all who are lined up with where the ball
+    /// will be met or on their way there, or the nearest one when nobody is.
     private static func blockers(against side: TeamSide, _ s: GameState, _ at: GameState) -> [AthleteID] {
         let team = side.other, lineup = at.lineups[team.rawValue]
         let l = s.ball.map { LocalFrame.toLocal($0.position(at: $0.endTime).xz, team: team).l } ?? 0
         let front = [Zone.z4, .z3, .z2].map { lineup.occupant($0, isServing: at.isServing(team)) }
-            .compactMap { id in at.motion[id].map { (id: id, off: abs(LocalFrame.toLocal($0.pos, team: team).l - l)) } }
-            .sorted { $0.off < $1.off }
-        let near = front.prefix(2).filter { $0.off <= blockerReach }
-        return (near.isEmpty ? Array(front.prefix(1)) : near).map(\.id)
+            .compactMap { id in at.motion[id].map { (id: id, m: $0) } }
+        func off(_ p: Vec2) -> Float { abs(LocalFrame.toLocal(p, team: team).l - l) }
+        func isLinedUp(_ p: Vec2) -> Bool {
+            LocalFrame.toLocal(p, team: team).d <= blockDepth && off(p) <= Tuning.blockLinedUp + 0.05
+        }
+        let up = front.filter { isLinedUp($0.m.pos) || isLinedUp($0.m.goal) }
+        return up.isEmpty ? front.min { off($0.m.pos) < off($1.m.pos) }.map { [$0.id] } ?? [] : up.map(\.id)
     }
+
+    /// How far off the net SpikeCore still counts a blocker.
+    private static let blockDepth: Float = 1.2
 
     /// Where a blocker's hands are when they're up, right over their head.
     private static func hands(_ id: AthleteID, _ at: GameState) -> Vec3 {

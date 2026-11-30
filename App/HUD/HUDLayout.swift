@@ -16,7 +16,7 @@ struct HUDLayout: Equatable {
     static let thumbRoom: CGFloat = 46
     /// The corner hints' height, right above the thumbs' room.
     static let hintBand: CGFloat = 22
-    static let hintWidth: CGFloat = 110
+    static let hintWidth: CGFloat = 66
     static let edge: CGFloat = 8
     /// The top band's height: the menu button, the prompt and the score.
     static let topBand: CGFloat = 44

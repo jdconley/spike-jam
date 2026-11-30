@@ -81,6 +81,8 @@ final class HUDModel {
         var text: String
         /// Over the right corner.
         var right: Bool
+        /// Where the word goes: over its corner, or above its thumb's ring when that's there.
+        var rect: CGRect
         /// Its thumb is the one that counts now.
         var active: Bool
         var id: PadThumb { thumb }
@@ -387,8 +389,8 @@ final class HUDModel {
         }
         set(\.setLabels, labels)
 
-        set(\.hints, hints(s, f.choice))
         set(\.thumbs, thumbRings(f))
+        set(\.hints, hints(s, f.choice))
 
         // Grades, as they're judged.
         var flashes = self.flashes.filter { $0.until > f.time }
@@ -462,14 +464,30 @@ final class HUDModel {
     /// The words over the corners, while a touch is yours and still worth a hint.
     private func hints(_ s: GameState, _ choice: ActionPad.Choice?) -> [CornerHint] {
         guard let w = ownership.next, s.phase == .rally, uses(w.kind) < Hint.enough else { return [] }
-        let c = choice.flatMap { $0.contact == w.id ? $0 : nil }
+        let c = choice.flatMap { $0.contact == w.id && $0.kind == w.kind ? $0 : nil }
         return [PadThumb.power, .soft].compactMap { thumb in
             guard var text = Hint.word(w.kind, thumb) else { return nil }
             if w.kind == .set, thumb == .soft, !AimPad.canDump(s, contact: w.id) { return nil }
             if thumb == .soft, c?.aim?.shot == .tool { text = Hint.tool }
-            return CornerHint(thumb: thumb, text: text, right: (thumb == .power) != swapped(), active: c?.thumb == thumb)
+            let right = (thumb == .power) != swapped()
+            let rect = Self.hintRect(layout.hintRect(right: right), clearOf: thumbs)
+            return CornerHint(thumb: thumb, text: text, right: right, rect: rect, active: c?.thumb == thumb)
         }
     }
+
+    /// `home`, or right above the thumb's ring that's over it.
+    static func hintRect(_ home: CGRect, clearOf rings: [ThumbRing]) -> CGRect {
+        var rect = home
+        for r in rings {
+            let reach = ThumbOverlay.ringRadius + hintGap
+            let x = min(max(r.center.x, home.minX), home.maxX), y = min(max(r.center.y, home.minY), home.maxY)
+            if hypot(r.center.x - x, r.center.y - y) < reach { rect.origin.y = min(rect.minY, r.center.y - reach - home.height) }
+        }
+        return rect
+    }
+
+    /// Between a hint and its thumb's ring.
+    private static let hintGap: CGFloat = 4
 
     /// The GOOD-or-better uses of a touch so far.
     private func uses(_ kind: TouchKind) -> Int {

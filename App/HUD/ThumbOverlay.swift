@@ -34,13 +34,14 @@ struct ThumbOverlay: View {
                 }
             }
             ForEach(model.hints) { hint in
-                let rect = layout.hintRect(right: hint.right)
+                let rect = hint.rect
                 Text(hint.text)
                     .font(HUDStyle.font(15)).italic()
                     .foregroundStyle(.white.opacity(hint.active ? Self.activeHintOpacity : Self.hintOpacity))
                     .shadow(color: .black.opacity(0.35), radius: 1)
                     .frame(width: rect.width, height: rect.height, alignment: hint.right ? .trailing : .leading)
                     .position(x: rect.midX, y: rect.midY)
+                    .animation(.easeOut(duration: 0.12), value: rect)
                     .accessibilityHidden(true)
             }
         }

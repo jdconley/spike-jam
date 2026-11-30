@@ -48,7 +48,7 @@ import Testing
             }
             let on = lit.zones.filter { $0.lit != .no }
             #expect(lit.side == .away)
-            #expect(lit.zones.filter { $0.lit == .no }.allSatisfy { $0.alpha <= AimGlow.faint })
+            #expect(lit.zones.filter { $0.lit == .no }.allSatisfy { $0.light.alpha <= AimGlow.faint && $0.light.edge == 0 })
             if shot == .tool {
                 #expect(on.isEmpty)
                 #expect(!lit.blockers.isEmpty && lit.blockers.allSatisfy { $0.lit == .pushed && $0.athlete.team == .away })
@@ -93,8 +93,9 @@ import Testing
         #expect(auto.map(\.aim) == [AutoAim.aim(w.id, .attack, .power, rig.s)!])
         #expect(auto.allSatisfy { $0.lit == .auto })
         for t in stride(from: 0.0, to: 4, by: 0.05) {
-            let a = AimGlow.alpha(.auto, time: t)
-            #expect(a > AimGlow.alpha(.no, time: t) + 0.05 && a < AimGlow.alpha(.pushed, time: t) - 0.05)
+            let no = AimGlow.light(.no, time: t), auto = AimGlow.light(.auto, time: t), pushed = AimGlow.light(.pushed, time: t)
+            #expect(auto.alpha > no.alpha + 0.08 && auto.alpha < pushed.alpha - 0.12)
+            #expect(no.edge == 0 && auto.edge > 0 && auto.edge < pushed.edge - 0.3)
         }
         // The soft thumb lights its own, and the hands it can tool.
         rig.pad.down(.soft, at: rig.clock(w.contactTime - 0.4))
@@ -156,14 +157,85 @@ import Testing
         #expect(Double(covered) / Double(all) > 0.9)
     }
 
-    /// Chosen is clearly brighter than the rest, and nothing outshines the timing ring's stroke.
-    @Test func faint() {
-        let ring = Float(HUDStyle.ringStroke)
-        #expect(AimGlow.alpha(.pushed, time: 0) < ring && AimGlow.flashAlpha <= ring)
-        #expect(AimGlow.alpha(.pushed, time: 0) >= 3 * AimGlow.faint)
-        #expect(AimGlow.laneOpacity * AimGlow.level(.pushed) < ring)
-        #expect(AimGlow.discOpacity * AimGlow.level(.pushed) * AimGlow.flashBoost < ring)
-        #expect(AimGlow.level(.no) < AimGlow.level(.auto) && AimGlow.level(.auto) < AimGlow.level(.pushed))
+    /// What you push is unmistakable: a bright edge, a full fill, and the rest faint. Only the ball,
+    /// which is opaque, is brighter.
+    @Test func theChoiceIsUnmistakable() {
+        let pushed = AimGlow.light(.pushed, time: 0)
+        #expect(pushed.alpha >= 0.4 && pushed.edge >= 0.75 && pushed.edge < 1)
+        #expect(AimGlow.faint <= pushed.alpha / 5 && AimGlow.laneFaint <= pushed.alpha / 4)
+        #expect((2...3).contains(AimGlowView.edgePoints))
+    }
+
+    /// A new choice pops for a moment; the same one, held, and the AI's don't.
+    @Test func aNewChoicePops() {
+        var g = AimGlow()
+        let rig = WindowRig()
+        let w = rig.open(.attack, 3, athlete: rig.home(.z4))
+        let t = rig.clock(w.contactTime)
+        func pop(_ time: Double) -> Float { glow(rig, &g, time: time).zones.map(\.light.pop).max()! }
+        #expect(pop(10) == 0)
+        rig.pad.down(.power, at: t - 0.5)
+        #expect(pop(10) == 0)
+        rig.pad.push(.power, .upLeft, at: t - 0.45)
+        #expect(pop(10.1) == 1)
+        let later = pop(10.2)
+        #expect(later > 0 && later < 1)
+        #expect(pop(10.11 + AimGlow.popSeconds) == 0)
+        // Back to the same zone: it isn't new.
+        rig.pad.push(.power, .left, at: t - 0.3)
+        #expect(pop(10.5) == 1)
+        rig.pad.push(.power, .downLeft, at: t - 0.28)
+        #expect(pop(10.8) == 0)
+        // The zone the AI had chosen, pushed: it's yours now.
+        let auto = WindowRig()
+        let wa = auto.open(.attack, 3, athlete: auto.home(.z4))
+        var a = AimGlow()
+        let its = glow(auto, &a, time: 10).zones.first { $0.lit == .auto }!.direction
+        auto.pad.down(.power, at: auto.clock(wa.contactTime) - 0.5)
+        auto.pad.push(.power, its, at: auto.clock(wa.contactTime) - 0.4)
+        #expect(glow(auto, &a, time: 10.1).zones.first { $0.direction == its }!.light.pop == 1)
+        // A hitter, the same.
+        let set = WindowRig()
+        let ws = set.open(.set, 7, athlete: setter(set))
+        var h = AimGlow()
+        #expect(glow(set, &h, time: 10).lanes.allSatisfy { $0.light.pop == 0 })
+        set.pad.down(.power, at: set.clock(ws.contactTime) - 0.5)
+        set.pad.push(.power, .left, at: set.clock(ws.contactTime) - 0.4)
+        let lanes = glow(set, &h, time: 10).lanes
+        #expect(lanes.filter { $0.light.pop == 1 }.map(\.hitter) == lanes.filter { $0.lit == .pushed }.map(\.hitter))
+    }
+
+    /// Every blocker a tool would go off glows, there already or on the way, and no one else; with
+    /// nobody lined up, the nearest does.
+    @Test func everyBlockerLinedUpGlows() {
+        let rig = WindowRig()
+        let w = rig.open(.attack, 3, athlete: rig.home(.z4))
+        let front = [Zone.z4, .z3, .z2].map { rig.s.lineups[1].occupant($0, isServing: rig.s.isServing(.away)) }
+        func stand(_ i: Int, _ l: Float, d: Float = 0.5, goal: Float? = nil) {
+            rig.s.motion[front[i]]!.pos = LocalFrame.toWorld(LocalSpot(d: d, l: l), team: .away)
+            rig.s.motion[front[i]]!.goal = LocalFrame.toWorld(LocalSpot(d: 0.5, l: goal ?? l), team: .away)
+        }
+        func lit() -> Set<AthleteID> {
+            rig.update()
+            var g = AimGlow()
+            let b = glow(rig, &g).blockers
+            #expect(b.allSatisfy { $0.lit == .pushed && $0.light.edge >= 0.75 && $0.light.alpha >= 0.4 })
+            return Set(b.map(\.athlete))
+        }
+        rig.s.ball = nil // met in the middle
+        stand(0, -0.7)
+        stand(1, 0.1)
+        stand(2, 3.5, goal: 0.8)
+        rig.pad.down(.soft, at: rig.clock(w.contactTime - 0.4))
+        rig.pad.push(.soft, .down, at: rig.clock(w.contactTime - 0.3))
+        #expect(lit() == Set(front))
+        stand(2, 3.5)
+        #expect(lit() == Set(front.prefix(2)))
+        stand(1, 0.1, d: 2.5, goal: 2)
+        #expect(lit() == [front[0]])
+        stand(0, -3)
+        stand(1, 2)
+        #expect(lit() == [front[1]])
     }
 
     /// After the strike the flash is what was sent, even when the thumb slid as it lifted, and the
@@ -186,7 +258,7 @@ import Testing
         rig.closeAll()
         let first = glow(rig, &g, time: 10.05)
         #expect(first.zones.filter { $0.lit != .no }.map(\.aim.spot) == [aim])
-        #expect(first.zones.first { $0.lit != .no }!.alpha > AimGlow.alpha(.auto, time: 0))
+        #expect(first.zones.first { $0.lit != .no }!.light.edge > 0.6)
         let mid = glow(rig, &g, time: 10.4)
         #expect(mid.zones.map(\.aim.spot) == [aim])
         #expect(glow(rig, &g, time: 10.9).isEmpty)
@@ -253,7 +325,8 @@ import Testing
             rig.pad.down(.power, at: t - 0.4)
             if let d { rig.pad.push(.power, d, at: t - 0.3) }
             let lit = glow(rig, &g).lanes.filter { $0.lit != .no }
-            #expect(lit.count == 1 && lit[0].lit == (d == nil ? .auto : .pushed) && lit[0].level == AimGlow.level(lit[0].lit))
+            #expect(lit.count == 1 && lit[0].lit == (d == nil ? .auto : .pushed) 
+                    && lit[0].light.alpha == AimGlow.light(lit[0].lit, time: 10).alpha)
             rig.pad.up(.power, at: t)
             #expect(rig.sink.actions == [.setTo(contact: w.id, hitter: lit[0].hitter)])
         }
@@ -287,10 +360,10 @@ import Testing
         rig.ownership.observe([], in: rig.s)
         let first = glow(rig, &g, time: 10.05)
         #expect(first.lanes.filter { $0.lit != .no }.map(\.hitter) == [chosen])
-        #expect(first.lanes.first { $0.lit != .no }!.level >= AimGlow.level(.pushed))
+        #expect(first.lanes.first { $0.lit != .no }!.light.edge > 0.6)
         let later = glow(rig, &g, time: 10.2)
-        #expect(later.lanes.first { $0.hitter == chosen }!.level < first.lanes.first { $0.hitter == chosen }!.level)
-        #expect(later.lanes.filter { $0.lit == .no }.allSatisfy { $0.level < 0.5 })
+        #expect(later.lanes.first { $0.hitter == chosen }!.light.alpha < first.lanes.first { $0.hitter == chosen }!.light.alpha)
+        #expect(later.lanes.filter { $0.lit == .no }.allSatisfy { $0.light.alpha < 0.1 })
         // The rest are gone before the flash is.
         #expect(glow(rig, &g, time: 10.4).lanes.map(\.hitter) == [chosen])
         #expect(glow(rig, &g, time: 10.9).lanes.isEmpty)

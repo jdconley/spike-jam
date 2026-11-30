@@ -345,6 +345,41 @@ import Testing
         #expect(hud.thumbs.isEmpty)
     }
 
+    /// A hint keeps off its thumb's ring wherever the thumb comes down: over its corner, or right above
+    /// the ring.
+    @Test func hintsKeepOffTheRings() {
+        for layout in phoneLayouts {
+            for right in [false, true] {
+                let home = layout.hintRect(right: right)
+                #expect(HUDModel.hintRect(home, clearOf: []) == home)
+                for x in stride(from: CGFloat(0), through: layout.size.width, by: 9) {
+                    for y in stride(from: layout.size.height * 0.3, through: layout.size.height, by: 7) {
+                        let ring = HUDModel.ThumbRing(thumb: .power, center: CGPoint(x: x, y: y), direction: nil, opacity: 1)
+                        let r = HUDModel.hintRect(home, clearOf: [ring])
+                        let near = CGPoint(x: min(max(x, r.minX), r.maxX), y: min(max(y, r.minY), r.maxY))
+                        #expect(hypot(near.x - x, near.y - y) > ThumbOverlay.ringRadius)
+                        #expect(r.minX == home.minX && r.maxY <= home.maxY && r.minY > HUDLayout.topBand)
+                    }
+                }
+            }
+        }
+        // Through the model, from where the thumb is.
+        let rig = WindowRig()
+        rig.open(.attack, 3, athlete: rig.home(.z4))
+        let (hud, _) = model(rig)
+        hud.swapped = { false }
+        hud.layout = HUDLayout(size: rig.view.size)
+        let sticks = ThumbSticks(pad: rig.pad)
+        sticks.size = rig.view.size
+        sticks.swapped = { false }
+        sticks.began(CGPoint(x: 800, y: 320), t: rig.clock(rig.s.time), touch: 1)
+        var f = HUDModel.Frame(live: rig.s, view: rig.view, choice: rig.pad.choice)
+        f.sticks = sticks.sticks
+        hud.update(f)
+        let kill = hud.hints.first { $0.thumb == .power }!, tip = hud.hints.first { $0.thumb == .soft }!
+        #expect(kill.rect.maxY < 320 - ThumbOverlay.ringRadius && tip.rect == hud.layout.hintRect(right: false))
+    }
+
     /// The fixed pieces: the hints sit in the corners, under the court you aim on and inside the safe
     /// area; a grade is beside the ball, on screen and under the top band.
     @Test func cornersAndGrades() {
