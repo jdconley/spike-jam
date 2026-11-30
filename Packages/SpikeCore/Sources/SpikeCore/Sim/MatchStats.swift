@@ -67,6 +67,10 @@ public struct MatchStats: Equatable, Sendable {
     /// hundredths of a second, the limits apart.
     public var hardDigs = 0
     public var greatDigSlack: [Int: Int] = [:]
+    /// Digs of hard-driven balls by quality in hundredths, a human's team's and
+    /// the AI's against a human's, and the big plays made of each.
+    public var hardDigQuality: [Bool: [Int: Int]] = [:]
+    public var greatDigs: [Bool: Int] = [:]
 
     /// Big plays in the middle of a rally, per rally.
     public var midRallyBigPlays: Double {
@@ -139,6 +143,8 @@ public struct MatchStats: Equatable, Sendable {
         t.ralliesWithGreatDig += o.ralliesWithGreatDig
         t.dimes += o.dimes
         t.hardDigs += o.hardDigs
+        t.hardDigQuality.merge(o.hardDigQuality) { $0.merging($1, uniquingKeysWith: +) }
+        t.greatDigs.merge(o.greatDigs, uniquingKeysWith: +)
         t.greatDigSlack.merge(o.greatDigSlack, uniquingKeysWith: +)
         return t
     }
@@ -172,7 +178,7 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                     dug = false
                     stats.touches += 1
                     stats.serves += 1
-                case .touched(let kind, _, let q):
+                case .touched(let kind, let id, let q):
                     stats.touches += 1
                     switch kind {
                     case .attack:
@@ -184,7 +190,8 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                         stats.digs += 1
                         if let c = contact, c.power >= Tuning.hardHit {
                             stats.hardDigs += 1
-                            if q >= Tuning.greatDig { stats.greatDigSlack[Int((c.slack * 100).rounded(.down)), default: 0] += 1 }
+                            stats.hardDigQuality[sims.contains { $0.team == id.team }, default: [:]][Int(q * 100), default: 0] += 1
+                            if q >= (c.owner == nil ? Tuning.greatDigAI : Tuning.greatDig) { stats.greatDigSlack[Int((c.slack * 100).rounded(.down)), default: 0] += 1 }
                         }
                     case .block: stats.blockTouches += 1
                     default: break
@@ -223,9 +230,10 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                 case .fire(_, let on): if on { stats.fires += 1 }
                 case .bigPlay(let p):
                     stats.bigPlays[p.kind, default: 0] += 1
-                    if p.kind.pool == .dig && !dug {
+                    if p.kind.pool == .dig {
+                        stats.greatDigs[sims.contains { $0.team == p.athlete.team }, default: 0] += 1
+                        if !dug { stats.ralliesWithGreatDig += 1 }
                         dug = true
-                        stats.ralliesWithGreatDig += 1
                     }
                 case .dime: stats.dimes += 1
                 case .liberoIn, .matchWon, .window: break

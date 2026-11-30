@@ -387,11 +387,13 @@ extension Tuning {
     /// An attack this powerful is hard-driven: a swing, not a tip, a roll, a
     /// tool or a ball off the block.
     public static let hardHit: Float = 0.6
-    /// A dig of one this good is a great dig…
-    public static let greatDig: Float = 0.9
+    /// A dig of one this good is a great dig, by a human, or by the AI, which
+    /// has no timing to dig with and hardly ever gets near that…
+    public static let greatDig: Float = 0.75
+    public static let greatDigAI: Float = 0.55
     /// …and at full stretch with this many seconds or fewer to spare getting
     /// there.
-    public static let pancakeSlack: Double = 0.05
+    public static let pancakeSlack: Double = 0.085
     /// A kill this near the net, in metres, came down steep.
     public static let steepDepth: Float = 3
 }

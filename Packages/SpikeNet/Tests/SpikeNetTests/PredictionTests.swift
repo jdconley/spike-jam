@@ -99,7 +99,7 @@ func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away,
     let loop = guest.loop!
     var judged: Set<ContactID> = []
     var windows: [ContactID: [(Int, Int)]] = [:]
-    for (tick, e) in guest.events {
+    for (tick, e, from) in guest.events {
         switch e {
         // A correction can renumber the contacts after it, so a contact is the guest's if the
         // newest window for it was.
@@ -126,7 +126,7 @@ func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away,
             let grace = Int((Tuning.graceWindow * Double(Tuning.stepsPerSecond)).rounded())
             let at = predictedTick[id] ?? contactTick[id]!
             let due = max(at + (grade == .miss ? grace : 0), (lastInput[id] ?? .min) + 1)
-            if tick > due + 2 {
+            if from > due + 2 {
                 report.shownLate += 1
                 print("late judged seed \(seed) team \(guestTeam) \(id.raw) \(grade): shown at \(tick), windows \(windows[id]!), input \(lastInput[id] ?? -1)")
             }

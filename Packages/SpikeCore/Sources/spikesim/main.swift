@@ -151,6 +151,12 @@ if settings.bigPlays != .off {
     print("midRallyBigPlays a rally: \(fmt(stats.midRallyBigPlays))")
     print("ralliesWithGreatDig: \(fmt(Double(stats.ralliesWithGreatDig) / Double(stats.rallies)))")
     print("hardDigs: \(stats.hardDigs), great \(stats.greatDigSlack.values.reduce(0, +))")
+    for (human, name) in [(true, "human's team"), (false, "AI")] {
+        let byQuality = stats.hardDigQuality[human] ?? [:]
+        func share(_ q: Int) -> String { fmt(Double(byQuality.filter { $0.key >= q }.values.reduce(0, +)) / Double(stats.matches)) }
+        print("hard digs a match, \(name), by quality: " + [50, 55, 60, 65, 70, 75, 80, 90].map { "\($0)+ \(share($0))" }.joined(separator: ", ")
+            + "; great \(fmt(Double(stats.greatDigs[human] ?? 0) / Double(stats.matches)))")
+    }
     print("greatDigSlack: " + stats.greatDigSlack.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: " "))
     print("dimes a match: \(fmt(Double(stats.dimes) / Double(stats.matches)))")
 }

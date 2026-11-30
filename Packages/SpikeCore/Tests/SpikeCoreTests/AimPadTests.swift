@@ -45,7 +45,10 @@ private func front(_ p: Position, _ s: GameState, _ side: TeamSide = .home) -> A
         #expect(past(spot(kind, .power, .upRight)) > 6.5 && leftOf(spot(kind, .power, .upRight)) < -2)
         // Sideways, and back and sideways, is the sharp short-court angle; down the middle seam.
         for (d, sign) in [(PadDirection.left, Float(1)), (.downLeft, 1), (.right, -1), (.downRight, -1)] {
-            #expect(past(spot(kind, .power, d)) < 4.5 && leftOf(spot(kind, .power, d)) * sign > 2)
+            // A swing's is inside the 3 m line, for a bounce, but no tip.
+            let depth = past(spot(kind, .power, d))
+            #expect(kind == .serve ? depth < 4.5 : depth > Tuning.tipZone && depth < Tuning.steepDepth)
+            #expect(leftOf(spot(kind, .power, d)) * sign > 2)
         }
         #expect(spot(kind, .power, .left) == spot(kind, .power, .downLeft))
         #expect(abs(leftOf(spot(kind, .power, .down))) < 1 && past(spot(kind, .power, .down)) < 6)

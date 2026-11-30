@@ -220,7 +220,7 @@ extension BigPlays {
         let at = ball.p0.xz
         switch c.kind {
         case .dig? where next.kind == .set && c.power >= Tuning.hardHit:
-            guard let q = quality(.dig, events), q >= Tuning.greatDig else { return nil }
+            guard let q = quality(.dig, events), q >= (c.owner == nil ? Tuning.greatDigAI : Tuning.greatDig) else { return nil }
             return Made(kind: c.slack <= Tuning.pancakeSlack ? .pancake : .dig, athlete: toucher, spot: at)
         case .set? where next.kind == .attack && c.owner != nil:
             // Aimed: they chose the hitter, rather than leaving it to the AI.

@@ -85,7 +85,7 @@ func playBig(seed: UInt64, link: SimNetwork.Link, level: Difficulty, guestTeam: 
                     }
                 }
                 for e in g.events[w.read...] {
-                    if case .bigPlay(let p) = e.event { w.shown.append((p, e.tick, loop.snapshotStep ?? -1)) }
+                    if case .bigPlay(let p) = e.event { w.shown.append((p, e.from, loop.snapshotStep ?? -1)) }
                 }
                 w.read = g.events.count
                 if let p = loop.predicted.bigPlay, loop.isConfirmed(p), w.confirmed.last != p { w.confirmed.append(p) }

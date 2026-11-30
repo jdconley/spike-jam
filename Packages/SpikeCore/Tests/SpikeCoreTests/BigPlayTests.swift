@@ -248,12 +248,16 @@ private func touch(_ c: PendingContact, next: TouchKind, by team: TeamSide? = ni
 
 @Test func greatDigs() {
     let digger = AthleteID(team: .away, index: 6)
-    func dig(_ q: Float, power: Float = 0.8, slack: Double = 0.5, next: TouchKind = .set, by: TeamSide? = nil, kind: TouchKind = .dig) -> BigPlay.Kind? {
-        touch(PendingContact(kind: kind, team: .away, athlete: digger, tick: 0, power: power, slack: slack, id: ContactID(raw: 7)),
+    func dig(_ q: Float, power: Float = 0.8, slack: Double = 0.5, next: TouchKind = .set, by: TeamSide? = nil, kind: TouchKind = .dig,
+             owner: HumanID? = h2) -> BigPlay.Kind? {
+        touch(PendingContact(kind: kind, team: .away, athlete: digger, tick: 0, power: power, slack: slack, id: ContactID(raw: 7), owner: owner),
               next: next, by: by, [.touched(kind, digger, quality: q)])
     }
-    #expect(dig(0.9) == .dig && dig(1) == .dig && dig(0.95, power: Tuning.hardHit) == .dig)
-    #expect(dig(0.89) == nil)
+    #expect(dig(0.75) == .dig && dig(1) == .dig && dig(0.95, power: Tuning.hardHit) == .dig)
+    #expect(dig(0.74) == nil)
+    // The AI's own digs never have a person's timing behind them: nearly perfect is less.
+    #expect(dig(0.55, owner: nil) == .dig && dig(0.6, slack: 0, owner: nil) == .pancake)
+    #expect(dig(0.54, owner: nil) == nil)
     // Off a tip, a roll, the block or a free ball it isn't hard-driven.
     for power in [Tuning.tipPower, Tuning.rollPower, 0.15, 0.1, Tuning.toolPower * Tuning.attackPower(.mens), Tuning.hardHit - 0.01] {
         #expect(dig(1, power: power) == nil)
@@ -382,6 +386,37 @@ private struct Commentator {
     for kind in BigPlay.Kind.allCases where kind.endsPoint && kind != .campfireAce && (kind != .dumpKill || game == .mens) {
         #expect(kinds[kind, default: 0] > 0, "\(kind)")
     }
+}
+
+@Test(arguments: [GameType.mens, .womens]) func aHumansSharpSwingBounces(game: GameType) {
+    // PERFECT at the sharp zones, a kill is a BOUNCE! more often than not.
+    var bounces = 0, others = 0
+    for state in setsInTheAir(game, count: 30) {
+        for (k, d) in [PadDirection.left, .right].enumerated() {
+            for seed in UInt64(0)..<10 {
+                var s = state
+                s.settings.bigPlays = .pointsOnly
+                s.rng = SeededRNG(seed: UInt64(k) * 1000 + seed)
+                let c = s.pending!, aim = AimPad.aim(.attack, .power, d, side: .home, s)!
+                var done = false
+                for _ in 0..<400 where !done {
+                    let swing = s.step == s.contactStep(c)
+                        ? [PlayerInput(human: h1, tick: s.step, action: .release(contact: c.id, aim: aim.spot, shot: aim.shot))] : []
+                    for e in step(&s, inputs: swing) {
+                        switch e {
+                        case .bigPlay(let p) where p.kind == .bounce: bounces += 1
+                        // Untouched, landed past the line.
+                        case .bigPlay(let p) where p.kind == .kill && s.lastTouch == p.athlete: others += 1
+                        case .point, .touched(.dig, _, _): done = true
+                        default: break
+                        }
+                    }
+                }
+            }
+        }
+    }
+    print("bounce \(game): \(bounces), past the line \(others)")
+    #expect(bounces > others && bounces > 40)
 }
 
 // MARK: - In the match
