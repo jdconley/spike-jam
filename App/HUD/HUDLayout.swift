@@ -4,9 +4,9 @@ import SwiftUI
 /// Where the HUD's fixed pieces sit for a view size (spec §4.4; Review Focus 5). The top band
 /// holds the menu button, the prompt and the score, and during the huddle the countdown along the
 /// top edge and READY beside the score. Nothing sits along the bottom, ever (radial huddle
-/// design). While the local player aims, the camera keeps their court below the top band and
-/// above `courtBottom` (`CameraDirector.aimBands`), so nothing fixed covers where you aim and
-/// your thumbs have room.
+/// design) but, while a touch is yours, a faint word over each bottom corner (thumb controls
+/// design). The camera keeps the court you aim on below the top band and above those hints
+/// (`CameraDirector.aimBands`), so nothing covers where you aim and your thumbs have room.
 struct HUDLayout: Equatable {
     var size: CGSize
     /// The safe area: the Dynamic Island side and the home indicator in landscape.
@@ -14,6 +14,9 @@ struct HUDLayout: Equatable {
 
     /// The thumbs' room under the court you aim on.
     static let thumbRoom: CGFloat = 46
+    /// The corner hints' height, right above the thumbs' room.
+    static let hintBand: CGFloat = 22
+    static let hintWidth: CGFloat = 66
     static let edge: CGFloat = 8
     /// The top band's height: the menu button, the prompt and the score.
     static let topBand: CGFloat = 44
@@ -23,10 +26,13 @@ struct HUDLayout: Equatable {
     var leading: CGFloat { max(insets.leading, Self.edge + 4) }
     var trailing: CGFloat { max(insets.trailing, Self.edge + 4) }
 
-    /// The lowest the court you aim on reaches: above the home indicator and the thumbs' room.
+    /// The top of the thumbs' room, above the home indicator.
     var courtBottom: CGFloat {
         size.height - max(insets.bottom, Self.edge) - Self.thumbRoom
     }
+
+    /// The lowest the court you aim on reaches: the top of the corner hints.
+    var hintTop: CGFloat { courtBottom - Self.hintBand }
 
     var menuRect: CGRect {
         CGRect(x: leading, y: (Self.topBand - Self.menuSize) / 2, width: Self.menuSize, height: Self.menuSize)
@@ -36,7 +42,14 @@ struct HUDLayout: Equatable {
         CGRect(x: size.width - trailing - Self.scoreWidth, y: 6, width: Self.scoreWidth, height: Self.topBand - 12)
     }
 
-    /// The prompt, between the menu button and the score.
+    /// A thumb's hint: a word right above its bottom corner.
+    func hintRect(right: Bool) -> CGRect {
+        let x = right ? size.width - trailing - Self.hintWidth : leading
+        return CGRect(x: x, y: hintTop, width: Self.hintWidth, height: Self.hintBand)
+    }
+
+    /// The prompt's place, between the menu button and the score. It starts at the menu button, off
+    /// the middle, where their back row's heads are.
     var promptRect: CGRect {
         let x0 = menuRect.maxX + 10, x1 = scoreRect.minX - 10
         return CGRect(x: x0, y: 6, width: max(x1 - x0, 0), height: Self.topBand - 12)
@@ -58,12 +71,12 @@ struct HUDLayout: Equatable {
     /// Everything fixed on screen during a rally.
     var fixedRects: [CGRect] { [menuRect, promptRect, scoreRect] }
 
-    /// The camera's NDC limits for the court you aim on: below the top band, above `courtBottom`.
+    /// The camera's NDC limits: the court you aim on stays below the top band and above the
+    /// corner hints, and your server above the thumbs' room.
     var aimBands: CameraDirector.AimBands {
         guard size.height > 0 else { return CameraDirector.AimBands() }
         let h = Float(size.height)
-        let top = 1 - 2 * Float(Self.topBand + 2) / h
-        let bottom = 1 - 2 * Float(size.height - courtBottom + 4) / h
-        return CameraDirector.AimBands(top: top, bottom: bottom)
+        func up(_ y: CGFloat) -> Float { 1 - 2 * Float(y) / h }
+        return CameraDirector.AimBands(top: up(Self.topBand + 2), bottom: -up(hintTop - 2), thumbs: -up(courtBottom - 4))
     }
 }

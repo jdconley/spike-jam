@@ -3,17 +3,33 @@ import Foundation
 import Observation
 import SpikeCore
 
-/// The prompts (spec §4.2), short since the floor shows how (aim-glow plan): their court glows
-/// for an aim, the set's lanes run to the hitters. The serve keeps its toss hint.
+/// The prompts, one word each (thumb controls spec §1): the floor and the corner hints show how.
 enum Prompt {
-    static let serve = "TAP TO TOSS"
-    static let serveToss = "AIM!"
-    static let attack = "AIM!"
-    static let attackAim = "AIM!"
-    static let pass = "TAP WHEN THE RING CLOSES"
+    static let serve = "SERVE!"
+    static let aim = "AIM!"
+    static let pass = "PASS!"
     static let set = "SET!"
-    static let block = "TAP TO BLOCK"
-    static let read = "TAP WHO GETS THEIR SET"
+    static let block = "BLOCK!"
+}
+
+/// The words in the bottom corners: what each thumb does with the touch that's yours.
+enum Hint {
+    /// A thumb's word for a touch; nil for a touch with no hints.
+    static func word(_ kind: TouchKind, _ thumb: PadThumb) -> String? {
+        switch (kind, thumb) {
+        case (.serve, .power): "JUMP"
+        case (.serve, .soft): "FLOAT"
+        case (.attack, .power): "KILL"
+        case (.attack, .soft): "TIP"
+        case (.set, .power): "SET"
+        case (.set, .soft): "DUMP"
+        default: nil
+        }
+    }
+
+    static let tool = "TOOL"
+    /// After this many GOOD-or-better uses of a touch, its hints stop.
+    static let enough = 5
 }
 
 /// The score readout.
@@ -29,8 +45,8 @@ struct ScoreLine: Equatable {
 }
 
 /// Everything the HUD draws (spec §4.4), derived each frame from the match: the score, the
-/// prompt, the timing ring, the aim reticle and its line, set labels with play names, the arrow
-/// over the player you control, grade flashes, banners and the huddle on the court (your six
+/// prompt, the timing ring, set labels with play names, the arrow over the player you control, the
+/// thumbs' rings and corner hints, grade flashes, banners and the huddle on the court (your six
 /// tagged, the ring around the one you tap). It never changes the match itself: its taps go out
 /// through `send`, and only as `pick`, `call` and `ready`.
 @MainActor
@@ -47,12 +63,29 @@ final class HUDModel {
         var opacity: Double = 1
     }
 
-    struct Reticle: Equatable {
-        var at: CGPoint
-        /// The hitter (or server), where the aim line starts.
-        var from: CGPoint?
-        /// The finger is on their court.
-        var onCourt: Bool
+    /// A faint ring where a thumb came down.
+    struct ThumbRing: Equatable, Identifiable {
+        var thumb: PadThumb
+        var center: CGPoint
+        var direction: PadDirection?
+        /// 1 while it's down, then fading out.
+        var opacity: Double
+        /// When it lifted.
+        var liftedAt: Double?
+        var id: PadThumb { thumb }
+    }
+
+    /// A word over a bottom corner.
+    struct CornerHint: Equatable, Identifiable {
+        var thumb: PadThumb
+        var text: String
+        /// Over the right corner.
+        var right: Bool
+        /// Where the word goes: over its corner, or above its thumb's ring when that's there.
+        var rect: CGRect
+        /// Its thumb is the one that counts now.
+        var active: Bool
+        var id: PadThumb { thumb }
     }
 
     struct SetLabel: Equatable, Identifiable {
@@ -62,6 +95,8 @@ final class HUDModel {
         var at: CGPoint
         /// Live off this pass; grey when not.
         var live: Bool
+        /// The set is going to them.
+        var lit: Lit = .no
     }
 
     struct Banner: Equatable {
@@ -77,6 +112,8 @@ final class HUDModel {
         var perfect: Bool
         var at: CGPoint
         var until: Double
+        /// Fading as its time runs out.
+        var opacity: Double = 1
     }
 
     /// What a slice of the huddle's ring does.
@@ -166,10 +203,11 @@ final class HUDModel {
 
     var prompt: String?
     var ring: RingState?
-    var reticle: Reticle?
     /// A faint marker where the ball you receive or dig comes down.
     var landing: CGPoint?
     var setLabels: [SetLabel] = []
+    var thumbs: [ThumbRing] = []
+    var hints: [CornerHint] = []
     var arrowAthlete: AthleteID?
     var arrowAt: CGPoint?
     var huddle: HuddleModel?
@@ -190,6 +228,14 @@ final class HUDModel {
     @ObservationIgnored var send: ((InputAction) -> Void)?
     /// A teammate's nickname, for the badge over the player they took (two phones on a team).
     @ObservationIgnored var nickname: @MainActor (HumanID) -> String? = { _ in nil }
+    /// Which side of the screen the thumbs are on.
+    @ObservationIgnored var swapped: () -> Bool = { FeelSettings.swapThumbs() }
+    /// Where the good uses of each touch are kept, so its hints stay gone; nil keeps them for this
+    /// match only.
+    @ObservationIgnored var defaults: UserDefaults? {
+        didSet { goodUses = [:] }
+    }
+    @ObservationIgnored private var goodUses: [TouchKind: Int] = [:]
     @ObservationIgnored private var serial = 0
     /// Calls and picks tapped but not yet in the state, so the ring shows them at once.
     @ObservationIgnored var pendingCalls: [AthleteID: PlayCall] = [:]
@@ -229,17 +275,20 @@ final class HUDModel {
         /// The live match time: the clock touches are judged on.
         var time: Double
         var view: ScreenProjector?
-        var aim: TouchTranslator.Aim?
+        /// What the thumbs are choosing.
+        var choice: ActionPad.Choice?
+        /// The thumbs on the glass.
+        var sticks: [PadThumb: ThumbSticks.Stick] = [:]
 
         init(live: GameState, events: [GameEvent] = [], time: Double? = nil, view: ScreenProjector? = nil,
-             aim: TouchTranslator.Aim? = nil) {
+             choice: ActionPad.Choice? = nil) {
             self.live = live
             self.events = events
             drawnPrev = live
             drawn = live
             self.time = time ?? live.time
             self.view = view
-            self.aim = aim
+            self.choice = choice
         }
     }
 
@@ -277,8 +326,6 @@ final class HUDModel {
 
         let controlled = ownership.controlled(in: s)
         set(\.arrowAthlete, controlled)
-        // In the huddle the ME badge marks them instead.
-        set(\.arrowAt, huddling ? nil : controlled.flatMap { $0 == tossing ? nil : head($0, lift: 0.95) })
 
         // The window you act on next: its prompt and ring.
         var prompt: String?
@@ -288,9 +335,9 @@ final class HUDModel {
             let toss = w.kind == .serve ? s.serveToss?.toss : nil
             switch w.kind {
             case .serve:
-                prompt = toss == nil ? Prompt.serve : Prompt.serveToss
+                prompt = toss == nil ? Prompt.serve : Prompt.aim
             case .attack:
-                prompt = f.aim?.contact == w.id ? Prompt.attackAim : Prompt.attack
+                prompt = Prompt.aim
             case .receive, .dig:
                 prompt = Prompt.pass
             case .set:
@@ -300,14 +347,12 @@ final class HUDModel {
             }
             if w.kind == .serve {
                 // The serve's ring closes on the ball, at the contact point the toss rises to,
-                // from the toss to the contact. The aim reticle is separate, on their court.
+                // from the toss to the contact.
                 if let toss, let center = ringCenter(w, s, f.view) {
                     ring = Self.ring(for: w, at: center, time: f.time, start: toss.start.time, contact: toss.contactTime)
                 }
             } else {
-                // While aiming an attack, the ring sits on the aim: that's where your eyes are.
-                let aimed = f.aim.flatMap { $0.contact == w.id ? ($0.floor.flatMap { f.view?.point($0, height: 0) } ?? $0.point) : nil }
-                if let center = aimed ?? ringCenter(w, s, f.view) {
+                if let center = ringCenter(w, s, f.view) {
                     ring = Self.ring(for: w, at: center, time: f.time)
                 }
             }
@@ -316,29 +361,36 @@ final class HUDModel {
             }
         } else if let side, s.phase == .rally, let c = s.pending, c.team == side.other,
                   c.kind == .receive || c.kind == .dig || c.kind == .set {
-            prompt = Prompt.read
+            // Your read moves the block.
+            prompt = Prompt.block
         }
         set(\.prompt, prompt)
         set(\.ring, ring)
-        set(\.landing, landing)
 
-        // The reticle and the line from the hitter.
-        var reticle: Reticle?
-        if let aim = f.aim, let w = ownership.window(aim.contact) {
-            let at = aim.floor.flatMap { f.view?.point($0, height: 0) } ?? aim.point
-            reticle = Reticle(at: at, from: w.athlete.flatMap { head($0, lift: -0.2) }, onCourt: aim.floor != nil)
+        // In the huddle the ME badge marks them instead. It's never over the ball, or where the ball
+        // is met.
+        let ball = s.ball.flatMap { b in f.view?.point(b.position(at: min(f.time, b.endTime))) }
+        func isClear(_ p: CGPoint) -> Bool {
+            [ball, ring?.center].compactMap { $0 }.allSatisfy { hypot($0.x - p.x, $0.y - (p.y - 7)) > Self.arrowClear }
         }
-        set(\.reticle, reticle)
+        let arrow = huddling ? nil : controlled.flatMap { $0 == tossing ? nil : head($0, lift: 0.95) }
+        set(\.arrowAt, arrow.flatMap { isClear($0) ? $0 : nil })
+        set(\.landing, landing)
 
         // Set labels over your hitters while your side's set is coming.
         var labels: [SetLabel] = []
         if let side, s.phase == .rally, let c = s.pending, c.kind == .set, c.team == side {
             for l in Self.setLabels(s, team: side) {
                 guard let at = head(l.id, lift: 0.9) else { continue }
-                labels.append(SetLabel(id: l.id, call: l.call, text: l.call.display, at: at, live: l.live))
+                var label = SetLabel(id: l.id, call: l.call, text: l.call.display, at: at, live: l.live)
+                if let choice = f.choice, choice.contact == c.id, choice.hitter == l.id { label.lit = choice.pushed ? .pushed : .auto }
+                labels.append(label)
             }
         }
         set(\.setLabels, labels)
+
+        set(\.thumbs, thumbRings(f))
+        set(\.hints, hints(s, f.choice))
 
         // Grades, as they're judged.
         var flashes = self.flashes.filter { $0.until > f.time }
@@ -346,8 +398,11 @@ final class HUDModel {
             guard case .judged(let id, let grade) = e, let w = ownership.window(id) else { continue }
             serial += 1
             let at = ringCenter(w, s, f.view) ?? w.athlete.flatMap(floor) ?? CGPoint(x: 0, y: 0)
-            flashes.append(Flash(id: serial, text: Self.name(grade), perfect: grade == .perfect, at: at, until: f.time + 0.8))
+            flashes.append(Flash(id: serial, text: Self.name(grade), perfect: grade == .perfect,
+                                 at: Self.beside(at, in: f.view?.size ?? viewSize), until: f.time + Self.flashSeconds))
+            if grade == .perfect || grade == .good { countGoodUse(w.kind) }
         }
+        for i in flashes.indices { flashes[i].opacity = min(1, (flashes[i].until - f.time) / (Self.flashSeconds / 2)) }
         set(\.flashes, flashes)
 
         // Banners, as the drawn match reaches them.
@@ -383,6 +438,89 @@ final class HUDModel {
 
     // MARK: Pieces
 
+    /// How near the ball, or where it's met, the arrow may be.
+    static let arrowClear: CGFloat = 34
+
+    /// How far from the ball a grade is, off to the side: the ball goes up, down or over the net from
+    /// where it's met, hardly ever flat across the screen.
+    static let flashOffset: CGFloat = 72
+    /// And how far down, off their floor over the net.
+    static let flashDrop: CGFloat = 34
+    /// The lowest one, as a share of the screen: nothing but the thumbs' hints goes along the bottom.
+    static let flashBottom: CGFloat = 0.77
+    static let flashSeconds = 0.8
+    /// Half a grade's width.
+    static let flashHalf: CGFloat = 52
+
+    /// Where a grade for a touch at `p` goes: beside it, away from the middle, or on the inside when
+    /// there's no room; a little lower, and below the top band.
+    static func beside(_ p: CGPoint, in size: CGSize) -> CGPoint {
+        let out: CGFloat = p.x < size.width / 2 ? -1 : 1
+        var x = p.x + out * flashOffset
+        if x < flashHalf || x > size.width - flashHalf { x = p.x - out * flashOffset }
+        return CGPoint(x: x, y: min(max(p.y + flashDrop, HUDLayout.topBand + 16), size.height * flashBottom))
+    }
+
+    /// The words over the corners, while a touch is yours and still worth a hint.
+    private func hints(_ s: GameState, _ choice: ActionPad.Choice?) -> [CornerHint] {
+        guard let w = ownership.next, s.phase == .rally, uses(w.kind) < Hint.enough else { return [] }
+        let c = choice.flatMap { $0.contact == w.id && $0.kind == w.kind ? $0 : nil }
+        return [PadThumb.power, .soft].compactMap { thumb in
+            guard var text = Hint.word(w.kind, thumb) else { return nil }
+            if w.kind == .set, thumb == .soft, !AimPad.canDump(s, contact: w.id) { return nil }
+            if thumb == .soft, c?.aim?.shot == .tool { text = Hint.tool }
+            let right = (thumb == .power) != swapped()
+            let rect = Self.hintRect(layout.hintRect(right: right), clearOf: thumbs)
+            return CornerHint(thumb: thumb, text: text, right: right, rect: rect, active: c?.thumb == thumb)
+        }
+    }
+
+    /// `home`, or right above the thumb's ring that's over it.
+    static func hintRect(_ home: CGRect, clearOf rings: [ThumbRing]) -> CGRect {
+        var rect = home
+        for r in rings {
+            let reach = ThumbOverlay.ringRadius + hintGap
+            let x = min(max(r.center.x, home.minX), home.maxX), y = min(max(r.center.y, home.minY), home.maxY)
+            if hypot(r.center.x - x, r.center.y - y) < reach { rect.origin.y = min(rect.minY, r.center.y - reach - home.height) }
+        }
+        return rect
+    }
+
+    /// Between a hint and its thumb's ring.
+    private static let hintGap: CGFloat = 4
+
+    /// The GOOD-or-better uses of a touch so far.
+    private func uses(_ kind: TouchKind) -> Int {
+        if let n = goodUses[kind] { return n }
+        let n = defaults.map { FeelSettings.goodUses(kind, in: $0) } ?? 0
+        goodUses[kind] = n
+        return n
+    }
+
+    private func countGoodUse(_ kind: TouchKind) {
+        guard Hint.word(kind, .power) != nil, uses(kind) < Hint.enough else { return }
+        goodUses[kind] = uses(kind) + 1
+        if let defaults { FeelSettings.countGoodUse(kind, in: defaults) }
+    }
+
+    /// How long a lifted thumb's ring takes to go.
+    static let thumbFade = 0.25
+
+    /// The rings under the thumbs on the glass, and of those just lifted.
+    private func thumbRings(_ f: Frame) -> [ThumbRing] {
+        [PadThumb.power, .soft].compactMap { thumb in
+            if let stick = f.sticks[thumb] {
+                return ThumbRing(thumb: thumb, center: stick.center, direction: stick.push.direction, opacity: 1)
+            }
+            guard var old = thumbs.first(where: { $0.thumb == thumb }) else { return nil }
+            let lifted = old.liftedAt ?? f.time
+            old.liftedAt = lifted
+            old.opacity = 1 - (f.time - lifted) / Self.thumbFade
+            // A new match starts its clock over.
+            return old.opacity > 0 && old.opacity <= 1 ? old : nil
+        }
+    }
+
     /// The ring for window `w` at match time `time`: it closes over the last `ringLead` seconds
     /// to the moment to act (a serve's, from `start`, the toss, to `contact`, when the toss
     /// reaches the contact point), and is green within the perfect window either side of it.
@@ -409,7 +547,8 @@ final class HUDModel {
             let c = SceneMapping.tossContact(m.pos, team: server.team, game: s.settings.gameType)
             return view.point(c)
         }
-        if let b = s.ball, w.contactTime <= b.endTime + 1e-6 || w.kind == .block {
+        // A contact's tick is the first one at or past the flight's end.
+        if let b = s.ball, w.contactTime <= b.endTime + Tuning.dt || w.kind == .block {
             return view.point(b.position(at: min(w.contactTime, b.endTime)))
         }
         guard let id = w.athlete, let m = s.motion[id] else { return nil }
@@ -435,7 +574,6 @@ final class HUDModel {
                 out.append((id, called, false))
             }
         }
-        if let dump = live.first(where: { $0.0 == setter }) { out.append((setter, dump.1, true)) }
         return out
     }
 

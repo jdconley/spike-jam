@@ -8,8 +8,7 @@ enum HUDStyle {
     static let perfect = Color(red: 0.2, green: 0.95, blue: 0.35)
     static let fire = Color(red: 1, green: 0.55, blue: 0.1)
     static let gold = Color(red: 1, green: 0.85, blue: 0.3)
-    /// The timing ring and the aim reticle: a thin stroke, a faint disc, a little brighter when
-    /// perfect.
+    /// The timing ring: a thin stroke, a faint disc, a little brighter when perfect.
     static let ringStroke = 0.35
     static let ringDisc = 0.2
     static let ringPerfect = 0.6
@@ -17,9 +16,9 @@ enum HUDStyle {
     static func font(_ size: CGFloat) -> Font { .system(size: size, weight: .black) }
 }
 
-/// The match HUD over the court: the drawn signals (arrow, ring, reticle, labels, flashes), the
-/// top band (menu, prompt, score) and banners. The huddle is its own overlay (`HuddleOverlay`).
-/// Nothing sits along the bottom of the screen.
+/// The match HUD over the court: the drawn signals (arrow, ring, labels, flashes), the top band
+/// (menu, prompt, score) and banners. The huddle is its own overlay (`HuddleOverlay`), and so are the
+/// thumbs' rings and the corner hints (`ThumbOverlay`), all that sits along the bottom.
 struct HUDView: View {
     let model: HUDModel
     let layout: HUDLayout
@@ -46,7 +45,7 @@ struct HUDView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 6)
                     .background(HUDStyle.ink, in: Capsule())
-                    .frame(maxWidth: layout.promptRect.width)
+                    .frame(width: layout.promptRect.width, alignment: .leading)
                     .position(x: layout.promptRect.midX, y: layout.promptRect.midY)
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("prompt")
@@ -157,35 +156,22 @@ private struct HUDCanvas: View {
                 ctx.fill(arrow, with: .color(.white))
                 ctx.stroke(arrow, with: .color(.black.opacity(0.6)), lineWidth: 1.5)
             }
-            for label in model.setLabels {
-                pill(ctx, label.text, at: label.at, size: 17, fg: label.live ? .black : .white.opacity(0.7),
-                     bg: label.live ? .white : Color.gray.opacity(0.55), padX: 14, padY: 7)
-            }
-            if let r = model.reticle {
-                // Translucent, like the ring: the motion and the line say enough.
-                if let from = r.from {
-                    var line = Path()
-                    line.move(to: from)
-                    line.addLine(to: r.at)
-                    ctx.stroke(line, with: .color(.white.opacity(HUDStyle.ringStroke)), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+            for label in model.setLabels.sorted(by: { $0.lit == .no && $1.lit != .no }) {
+                // The one it's going to is bright, more when you pushed; the rest stay faint.
+                let (fg, bg): (Color, Color) = switch label.lit {
+                case .pushed: (.black, .white)
+                case .auto: (.black, .white.opacity(0.7))
+                case .no: (.white.opacity(label.live ? 0.8 : 0.45), .black.opacity(label.live ? 0.35 : 0.2))
                 }
-                let ring = CGRect(x: r.at.x - 16, y: r.at.y - 16, width: 32, height: 32)
-                ctx.fill(Path(ellipseIn: ring), with: .color(.white.opacity(HUDStyle.ringDisc * 0.5)))
-                ctx.stroke(Path(ellipseIn: ring), with: .color(.white.opacity(HUDStyle.ringStroke)), lineWidth: 2)
-                var cross = Path()
-                cross.move(to: CGPoint(x: r.at.x - 24, y: r.at.y))
-                cross.addLine(to: CGPoint(x: r.at.x + 24, y: r.at.y))
-                cross.move(to: CGPoint(x: r.at.x, y: r.at.y - 24))
-                cross.addLine(to: CGPoint(x: r.at.x, y: r.at.y + 24))
-                ctx.stroke(cross, with: .color(.white.opacity(r.onCourt ? HUDStyle.ringStroke : HUDStyle.ringStroke * 0.5)), lineWidth: 1.5)
+                pill(ctx, label.text, at: label.at, size: label.lit == .no ? 13 : 15, fg: fg, bg: bg, padX: 8, padY: 3)
             }
             if let ring = model.ring, ring.opacity > 0 {
                 // Translucent (JD: "the motion is enough to understand what is happening"): a thin
                 // stroke and a faint disc, brightening a little in the perfect window, never the
                 // boldest thing on screen.
-                let inner: CGFloat = 30
+                let inner: CGFloat = 24
                 // Past the moment it shrinks through the target as it fades: too late.
-                let size = max(inner + 120 * ring.progress, 2)
+                let size = max(inner + 86 * ring.progress, 2)
                 let outer = CGRect(x: ring.center.x - size / 2, y: ring.center.y - size / 2, width: size, height: size)
                 let core = CGRect(x: ring.center.x - inner / 2, y: ring.center.y - inner / 2, width: inner, height: inner)
                 var faded = ctx
@@ -197,11 +183,12 @@ private struct HUDCanvas: View {
                              lineWidth: ring.perfect ? 3 : 2.5)
             }
             for flash in model.flashes {
-                let text = ctx.resolve(Text(flash.text).font(.system(size: 22, weight: .black).italic())
+                let text = ctx.resolve(Text(flash.text).font(.system(size: 18, weight: .black).italic())
                     .foregroundStyle(flash.perfect ? HUDStyle.perfect : .white))
                 var shadow = ctx
+                shadow.opacity = flash.opacity
                 shadow.addFilter(.shadow(color: .black, radius: 2))
-                shadow.draw(text, at: CGPoint(x: flash.at.x, y: flash.at.y - 52))
+                shadow.draw(text, at: flash.at)
             }
         }
     }

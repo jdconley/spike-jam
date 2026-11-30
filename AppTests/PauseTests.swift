@@ -46,6 +46,53 @@ import Testing
         #expect(abs((client.snapshotTick ?? 0) - rig.server.state.tick) <= 6)
     }
 
+    /// A thumb lifted on the guest's phone while the host is paused, close to the contact, doesn't
+    /// spend the window, and none comes down until the host is back.
+    @Test func thumbsLetGoWhileTheHostIsPaused() async throws {
+        var settings = MatchSettings()
+        settings.seed = 8
+        let rig = try await NetRig(settings: settings, guestTeam: .away)
+        defer { rig.close() }
+        #expect(await rig.lobby())
+        let hostLoop = try #require(rig.start())
+        await rig.run(seconds: 2)
+        let client = try #require(rig.guestClient)
+        let match = MatchHost(mode: .network(NetMatch(guest: rig.guest)))
+        let pad = try #require(match.pad), sticks = try #require(match.sticks), human = try #require(match.human)
+        let sink = Sink()
+        pad.send = { sink.send($0, $1) }
+        sticks.size = phoneLayouts[1].size
+        // A hit of theirs, 100 ms off.
+        var s = client.predicted
+        let hitter = s.lineups[1].occupant(.z4, isServing: s.isServing(.away)), c = ContactID(raw: 900)
+        s.phase = .rally
+        s.pending = PendingContact(kind: .attack, team: .away, athlete: hitter, tick: s.tick + 6, id: c, owner: human)
+        match.ownership.observe([.window(c, .attack, owner: human, contactTick: s.tick + 6)], in: s)
+        pad.update(s, now: 50)
+        let p = CGPoint(x: 800, y: 300)
+        sticks.began(p, t: 49.8, touch: 1)
+        match.freeze()
+        #expect(!pad.isFrozen && pad.choice?.thumb == .power)
+
+        hostLoop.pause()
+        rig.hostPaused = true
+        #expect(await rig.run(until: 0.5) { rig.guest.hostPaused })
+        match.freeze()
+        #expect(pad.isFrozen)
+        sticks.ended(p, t: 50.05, touch: 1)
+        sticks.began(p, t: 50.06, touch: 2)
+        sticks.ended(p, t: 50.07, touch: 2)
+        #expect(sink.sent.isEmpty && sticks.sticks.isEmpty)
+
+        rig.hostPaused = false
+        hostLoop.resume(at: rig.now)
+        #expect(await rig.run(until: 0.5) { !rig.guest.hostPaused })
+        match.freeze()
+        sticks.began(p, t: 50.08, touch: 3)
+        sticks.ended(p, t: 50.1, touch: 3)
+        #expect(sink.sent.count == 1)
+    }
+
     /// A long pause: the guest connects again in case the host's sockets went while it was
     /// away, and rejoins the same slot when the host is back.
     @Test func longHostPauseRejoins() async throws {

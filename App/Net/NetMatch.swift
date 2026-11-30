@@ -13,7 +13,7 @@ struct NetMatch: Equatable {
     let human: HumanID
     let side: TeamSide
     let settings: MatchSettings
-    /// The robot finger plays this phone's touches (`-robot`, for two-simulator checks).
+    /// Robot thumbs play this phone's touches (`-robot`, for two-simulator checks).
     var robot = false
 
     @MainActor
@@ -87,6 +87,13 @@ struct NetMatch: Equatable {
             let mates = s.room?.players.filter { !$0.isYou && $0.team == side } ?? []
             return mates.count == 1 ? mates[0].nickname : nil
         }
+    }
+
+    /// A guest whose host paused: the match stands still.
+    @MainActor
+    var hostPaused: Bool {
+        if case .guest(let s) = role { return s.hostPaused }
+        return false
     }
 
     /// What to tell the player over the court, if anything.
