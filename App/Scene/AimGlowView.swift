@@ -81,7 +81,7 @@ final class AimGlowView {
                 hide(tipLabel)
             }
             if let s = c.spot {
-                // Eased toward the finger, so it glides rather than jumps.
+                // Eased toward the aim, so it glides rather than jumps.
                 let want = SIMD3<Float>(s.x, Self.spotY, s.z)
                 let p = spotAt.map { $0 + (want - $0) * 0.5 } ?? want
                 spotAt = p

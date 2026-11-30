@@ -1,7 +1,6 @@
 import SpikeCore
 
-/// What the local player is aiming right now: the serve (drag onto their court) or an attack
-/// (touch their court where you want it). The camera keeps the other team's court in view for
+/// What the local player is aiming right now: the serve or an attack. The camera keeps the other team's court in view for
 /// both (spec §4.4).
 enum AimWindow: Equatable, Sendable {
     case serve
@@ -44,7 +43,7 @@ struct OwnedWindow: Equatable, Sendable {
     var contactTime: Double { Double(contactTick) * Tuning.dt }
     var openedTime: Double { Double(openedTick) * Tuning.dt }
 
-    /// When the finger should act for the touch to be on time: the contact itself, except a block,
+    /// When the thumb should act for the touch to be on time: the contact itself, except a block,
     /// whose jump peaks half a jump after the tap.
     var actTime: Double {
         kind == .block ? contactTime - Double(Tuning.blockJumpTicks / 2) * Tuning.dt : contactTime
@@ -129,7 +128,7 @@ final class HumanOwnership: LocalOwnership {
         return nil
     }
 
-    /// The open window the finger acts on next: the earliest to act on.
+    /// The open window the thumb acts on next: the earliest to act on.
     var next: OwnedWindow? {
         open.values.min { ($0.actTime, $0.id) < ($1.actTime, $1.id) }
     }

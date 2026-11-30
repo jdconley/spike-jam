@@ -9,7 +9,7 @@ import Testing
 @MainActor
 @Suite struct AimGlowTests {
     private func glow(_ rig: WindowRig, _ g: inout AimGlow, time: Double = 10) -> GlowState {
-        g.frame(live: rig.s, ownership: rig.ownership, aim: rig.translator.aim, setAim: rig.translator.setAim, time: time)
+        g.frame(live: rig.s, ownership: rig.ownership, choice: rig.pad.choice, time: time)
     }
 
     /// An attack lights their court with the tip strip; a serve lights it without; the other
@@ -19,7 +19,7 @@ import Testing
         let attack = WindowRig()
         attack.open(.attack, 3, athlete: attack.home(.z4))
         let a = glow(attack, &g)
-        #expect(a.court == GlowState.Court(side: .away, kind: .attack, level: 1, spot: nil))
+        #expect(a.court == GlowState.Court(side: .away, kind: .attack, level: 1, spot: attack.pad.choice?.aim?.spot))
         #expect(a.court?.tip == true && a.lanes.isEmpty)
 
         let serve = WindowRig()
@@ -49,42 +49,37 @@ import Testing
         let bots = WindowRig()
         bots.open(.attack, 6, athlete: bots.home(.z4))
         var b = AimGlow()
-        #expect(b.frame(live: bots.s, ownership: .nobody, aim: nil, setAim: nil, time: 10).isEmpty)
+        #expect(b.frame(live: bots.s, ownership: .nobody, choice: nil, time: 10).isEmpty)
     }
 
-    /// A float stays lit after its quick tap tosses it, until the second tap strikes it.
-    @Test func floatServeStaysLit() {
+    /// A serve stays lit from the toss to the strike, through an early release.
+    @Test func serveStaysLit() {
         var g = AimGlow()
         let rig = WindowRig()
         let c = ContactID(raw: 2)
         rig.open(.serve, 2, athlete: rig.s.lineups[0].server(), inTicks: 300)
-        let p = rig.onTheirCourt(d: 6)
-        rig.translator.began(p, t: 30, touch: 1)
-        rig.translator.ended(p, t: 30.1, touch: 1)
+        let t = rig.clock(rig.s.time)
+        rig.pad.down(.soft, at: t)
+        rig.pad.up(.soft, at: t + 0.1)
         rig.ownership.observe([.window(c, .serve, owner: soloHuman, contactTick: rig.s.tick + 60)], in: rig.s)
         let lit = glow(rig, &g)
-        #expect(lit.court?.kind == .serve && lit.court?.level == 1 && lit.court?.spot == nil)
+        #expect(lit.court?.kind == .serve && lit.court?.level == 1 && lit.court?.spot != nil)
     }
 
-    /// Dragging: a soft spot under the finger on their court; off their court, no spot and the
-    /// glow dims (no aim: the AI picks).
-    @Test func spotFollowsAndDimsOffCourt() {
+    /// The soft spot is the pad's aim, pushed or the AI's; a tool has none on the floor.
+    @Test func spotIsTheAim() {
         var g = AimGlow()
         let rig = WindowRig()
-        rig.open(.attack, 3, athlete: rig.home(.z4))
-        rig.translator.began(rig.onTheirCourt(d: 6, l: 2), t: 5, touch: 1)
-        let on = glow(rig, &g)
-        let spot = LocalFrame.toWorld(LocalSpot(d: 6, l: 2), team: .away)
-        #expect(on.court?.level == 1)
-        #expect(on.court?.spot.map { ($0 - spot).length < 0.05 } == true)
-
-        // Onto your own court.
-        let own = rig.view.point(LocalFrame.toWorld(LocalSpot(d: 5, l: 0), team: .home), height: 0)!
-        rig.translator.moved(own, t: 5.1, touch: 1)
-        let off = glow(rig, &g)
-        #expect(off.court?.spot == nil)
-        #expect(off.court?.level == AimGlow.offCourtDim)
-        #expect(AimGlow.courtAlpha(level: AimGlow.offCourtDim, time: 0) < AimGlow.courtAlpha(level: 1, time: 0))
+        let w = rig.open(.attack, 3, athlete: rig.home(.z4))
+        let t = rig.clock(w.contactTime)
+        #expect(glow(rig, &g).court?.spot == AutoAim.aim(w.id, .attack, .power, rig.s)?.spot)
+        rig.pad.down(.power, at: t - 0.4)
+        rig.pad.push(.power, .upRight, at: t - 0.35)
+        #expect(glow(rig, &g).court?.spot == AimPad.aim(.attack, .power, .upRight, side: .home, rig.s)?.spot)
+        rig.pad.down(.soft, at: t - 0.3)
+        rig.pad.push(.soft, .down, at: t - 0.25)
+        let tool = glow(rig, &g)
+        #expect(tool.court != nil && tool.court?.spot == nil)
     }
 
     /// Faint: the court glow pulses within 15–25%, lanes stay at or under about 20%, and nothing
@@ -99,61 +94,36 @@ import Testing
         #expect(AimGlow.discOpacity * AimGlow.lit * AimGlow.flashBoost < Float(HUDStyle.ringStroke))
     }
 
-    /// The tip strip is the tip zone: letting go just inside it sends a tip, and just past it a swing.
-    @Test func tipStripIsTheTipZone() {
-        #expect(AimGlow.tipDepth == Tuning.tipZone)
-        for (d, tip) in [(Tuning.tipZone - 0.05, true), (Tuning.tipZone + 0.05, false), (0.6, true), (7, false)] {
-            for side in [TeamSide.away, .home] {
-                let aim = LocalFrame.toWorld(LocalSpot(d: d, l: 1.5), team: side)
-                #expect(AimGlow.isTip(aim, defending: side) == tip, "d \(d) on \(side)")
-            }
-            let rig = WindowRig()
-            rig.open(.attack, 4, athlete: rig.home(.z4))
-            let p = rig.onTheirCourt(d: d, l: 1.5)
-            rig.translator.began(p, t: 8, touch: 1)
-            rig.translator.ended(p, t: 8.4, touch: 1)
-            guard case .release(_, _, let shot) = rig.sink.actions.last else {
-                Issue.record("no release")
-                return
-            }
-            #expect(shot == (tip ? .tip : .power), "d \(d)")
-        }
+    /// Tips land in the tip strip.
+    @Test func tipsLandInTheTipStrip() {
+        let rig = WindowRig()
+        rig.open(.attack, 4, athlete: rig.home(.z4))
+        let tips = AimPad.zones(.attack, .soft, side: .home, rig.s).map(\.1).filter { $0.shot == .tip }
+        #expect(!tips.isEmpty)
+        for tip in tips { #expect(LocalFrame.toLocal(tip.spot, team: .away).d < AimGlow.tipDepth + 0.2 + 1e-4) }
     }
 
-    /// The set: a lane to each live hitter, and while swiping the lane lit is the hitter
-    /// `SetCompass.pick` then sets, for every hitter.
-    @Test func compassHighlightIsThePick() {
+    /// The set: a lane to each live hitter, and the lane lit is the hitter then set, pushed or not;
+    /// a dump lights the setter's own.
+    @Test func litLaneIsTheHitterSent() {
         let probe = WindowRig()
         let setter = probe.s.lineups[0].settingSetter(isServing: probe.s.isServing(.home))
         let hitters = liveCalls(probe.s, team: .home, passQuality: probe.s.notes.passQuality).map(\.0)
         #expect(hitters.count >= 2)
-        for target in hitters where target != setter {
+        for d in [nil] + PadDirection.allCases.map(Optional.some) {
             var g = AimGlow()
             let rig = WindowRig()
-            rig.open(.set, 7, athlete: setter)
+            let w = rig.open(.set, 7, athlete: setter)
             let rest = glow(rig, &g)
             #expect(Set(rest.lanes.map(\.hitter)) == Set(hitters))
-            #expect(rest.lanes.allSatisfy { !$0.lit && $0.level == 1 })
             #expect(rest.lanes.allSatisfy { $0.from == rig.s.motion[setter]!.pos && $0.to == rig.s.motion[$0.hitter]!.pos })
-
-            let from = rig.view.point(rig.s.motion[setter]!.pos, height: 0)!
-            let to = rig.view.point(rig.s.motion[target]!.pos, height: 0)!
-            let d = hypot(to.x - from.x, to.y - from.y)
-            func along(_ by: CGFloat) -> CGPoint { CGPoint(x: from.x + (to.x - from.x) / d * by, y: from.y + (to.y - from.y) / d * by) }
-            rig.translator.began(from, t: 12, touch: 1)
-            // Down but not moved: nothing lit yet.
-            #expect(rig.translator.setAim == TouchTranslator.SetAim(contact: ContactID(raw: 7), hitter: nil))
-            rig.translator.moved(along(12), t: 12.02, touch: 1)
-            let pointed = rig.translator.setAim?.hitter
-            #expect(pointed == rig.translator.compassPick(rig.ownership.window(ContactID(raw: 7))!, from: from, to: along(12)))
-            let swiping = glow(rig, &g)
-            #expect(swiping.lanes.filter(\.lit).map(\.hitter) == [pointed].compactMap { $0 })
-            #expect(swiping.lanes.first { $0.lit }?.level == AimGlow.lit)
-            #expect(rig.sink.sent.isEmpty)
-            // Keep going the same way: the set goes to the lane that was lit.
-            rig.translator.moved(along(40), t: 12.04, touch: 1)
-            #expect(rig.sink.actions == [.setTo(contact: ContactID(raw: 7), hitter: pointed!)])
-            #expect(pointed == target)
+            let t = rig.clock(w.contactTime)
+            rig.pad.down(.power, at: t - 0.4)
+            if let d { rig.pad.push(.power, d, at: t - 0.3) }
+            let lit = glow(rig, &g).lanes.filter(\.lit)
+            #expect(lit.count == 1 && lit[0].level == AimGlow.lit)
+            rig.pad.up(.power, at: t)
+            #expect(rig.sink.actions == [.setTo(contact: w.id, hitter: lit[0].hitter)])
         }
     }
 
@@ -164,7 +134,7 @@ import Testing
         let setter = rig.s.lineups[0].settingSetter(isServing: rig.s.isServing(.home))
         rig.open(.set, 7, athlete: setter)
         let lanes = glow(rig, &g, time: 10).lanes
-        let chosen = lanes.first { $0.hitter != setter }!.hitter
+        let chosen = lanes.first { $0.lit }!.hitter
         // SpikeCore played the set: the attack comes next, for the chosen hitter.
         rig.s.pending = PendingContact(kind: .attack, team: .home, athlete: chosen, tick: rig.s.tick + 50, id: ContactID(raw: 8), owner: nil)
         rig.ownership.observe([], in: rig.s)

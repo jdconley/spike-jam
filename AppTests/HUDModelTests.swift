@@ -51,10 +51,11 @@ import Testing
         let contact = press + Tuning.tossSeconds
         rig.ownership.observe([.window(c, .serve, owner: soloHuman, contactTick: Int((contact * 60).rounded(.up)))], in: rig.s)
         let ball = rig.view.point(SceneMapping.tossContact(rig.s.motion[server]!.pos, team: .home, game: rig.s.settings.gameType))!
-        // Dragging an aim: the reticle is on their court, the ring stays on the ball.
+        // Aiming: the reticle is on their court, the ring stays on the ball.
         let spot = LocalFrame.toWorld(LocalSpot(d: 6, l: 1), team: .away)
-        let aim = TouchTranslator.Aim(contact: c, kind: .serve, point: rig.view.point(spot, height: 0)!, floor: spot)
-        hud.update(.init(live: rig.s, time: press + 0.3, view: rig.view, aim: aim))
+        let choice = ActionPad.Choice(contact: c, kind: .serve, thumb: .power, aim: PadAim(spot: spot, shot: .power), hitter: nil,
+                                      dump: false, pushed: true)
+        hud.update(.init(live: rig.s, time: press + 0.3, view: rig.view, choice: choice))
         guard let ring = hud.ring, let reticle = hud.reticle else {
             Issue.record("no ring or reticle")
             return
@@ -126,10 +127,20 @@ import Testing
         let w = rig.open(.attack, 3, athlete: rig.home(.z4))
         hud.update(.init(live: rig.s, view: rig.view))
         #expect(hud.prompt == "AIM!")
-        let aim = TouchTranslator.Aim(contact: w.id, kind: .attack, point: rig.onTheirCourt(), floor: Vec2(x: -4, z: 0))
-        hud.update(.init(live: rig.s, view: rig.view, aim: aim))
+        let w0 = rig.clock(w.contactTime - 0.5)
+        rig.pad.down(.power, at: w0)
+        hud.update(.init(live: rig.s, view: rig.view, choice: rig.pad.choice))
         #expect(hud.prompt == "AIM!")
         #expect(hud.reticle != nil)
+        // The ring doesn't follow the aim, and a tool has no spot on the floor.
+        let ring = hud.ring
+        rig.pad.push(.power, .upLeft, at: w0)
+        hud.update(.init(live: rig.s, view: rig.view, choice: rig.pad.choice))
+        #expect(hud.ring == ring)
+        rig.pad.down(.soft, at: w0)
+        rig.pad.push(.soft, .down, at: w0)
+        hud.update(.init(live: rig.s, view: rig.view, choice: rig.pad.choice))
+        #expect(hud.reticle == nil)
         rig.closeAll()
         rig.open(.set, 4, athlete: rig.s.lineups[0].settingSetter(isServing: rig.s.isServing(.home)))
         hud.update(.init(live: rig.s, view: rig.view))

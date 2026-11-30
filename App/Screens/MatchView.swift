@@ -1,3 +1,4 @@
+import OSLog
 import QuartzCore
 import RealityKit
 import SpikeCore
@@ -9,7 +10,7 @@ enum MatchMode: Equatable {
     case solo(MatchSettings)
     /// Bots against bots, one match after another: `-demo autoplay`.
     case autoplay
-    /// A solo match whose touches a robot finger plays through the real touch path:
+    /// A solo match whose touches robot thumbs play through the real touch path:
     /// `-demo assist`, for screenshots and checks without a person.
     case assist(MatchSettings)
     /// A match on the same Wi-Fi, hosted here or joined (plan 6).
@@ -37,7 +38,7 @@ enum MatchMode: Equatable {
         return nil
     }
 
-    /// The robot finger plays the local human's touches.
+    /// The robot thumbs play the local human's touches.
     var robotPlays: Bool {
         switch self {
         case .assist: true
@@ -77,7 +78,7 @@ struct MatchView: View {
         .onDisappear { host.stop() }
         // A solo match pauses in the background and picks up without a burst of steps.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { host.loop?.resume() } else { host.loop?.pause() }
+            if phase == .active { host.resume() } else { host.pause() }
         }
     }
 
@@ -223,8 +224,9 @@ final class MatchHost {
     let ownership: HumanOwnership
     let director: CameraDirector
     let hud: HUDModel
-    /// Fingers on the court to SpikeCore actions; nil when nobody plays.
-    let translator: TouchTranslator?
+    /// Two thumbs to SpikeCore actions, and the fingers that are the thumbs; nil when nobody plays.
+    let pad: ActionPad?
+    let sticks: ThumbSticks?
     let presentation = Presentation()
     private(set) var scene: CourtScene?
     /// The referees and line judges (presentation only), and the sneakers on the floor.
@@ -240,7 +242,7 @@ final class MatchHost {
     private var skipped: Int?
     private(set) var loop: GameLoop?
     private(set) var controller: ControllerInput?
-    private(set) var demo: DemoFinger?
+    private(set) var demo: DemoThumbs?
     var onMatchOver: ((TeamSide) -> Void)?
     /// A new match started without this view asking (the host played again, on a guest's phone).
     var onNewMatch: (() -> Void)?
@@ -259,7 +261,6 @@ final class MatchHost {
     private var settings: MatchSettings
     private var overSince: Double?
     private var reportedOver = false
-    private var lastFrame: Double?
     private var guestMatch = 0
 
     init(mode: MatchMode, makeClient: @escaping ClientFactory = MatchHost.localClient) {
@@ -278,11 +279,18 @@ final class MatchHost {
         director = CameraDirector(ownership: ownership)
         hud = HUDModel(human: human, ownership: ownership)
         if let human {
-            translator = TouchTranslator(human: human, ownership: ownership) { _, _ in }
+            let pad = ActionPad(human: human, ownership: ownership) { _, _ in }
+            self.pad = pad
+            sticks = ThumbSticks(pad: pad)
         } else {
-            translator = nil
+            pad = nil
+            sticks = nil
         }
-        translator?.send = { [weak self] action, time in self?.send(action, at: time) }
+        pad?.send = { [weak self] action, time in
+            self?.demo?.sent(action)
+            self?.send(action, at: time)
+        }
+        pad?.onDirection = { [weak self] in self?.haptics?.play([Haptics.tick]) }
         hud.send = { [weak self] action in self?.send(action, at: CACurrentMediaTime()) }
         if let n = mode.network { hud.nickname = { [n] in n.nickname(for: $0) } }
     }
@@ -313,22 +321,23 @@ final class MatchHost {
         let client = makeClient(settings, humans)
         let loop = GameLoop(client: client)
         loop.onFrame = { [weak self] client, events in self?.frame(client, events) }
-        loop.touches = translator
+        loop.touches = sticks
         arView.onTouch = { [weak loop, weak self] phase, p, t, key in
-            // During an argument with the referee, a tap anywhere skips it.
-            if self?.skipArgument(phase) == true { return }
-            loop?.touch(phase, p, t: t, key: key)
+            // During an argument with the referee, a tap anywhere skips it, and a thumb still down
+            // from the rally lets go.
+            let skips = self?.skipArgument(phase) == true
+            loop?.touch(skips ? .cancelled : phase, p, t: t, key: key)
         }
         self.scene = scene
         self.loop = loop
         director.reset(to: client.current)
         scene.apply(director.current)
-        if let translator {
+        if let pad, let sticks {
             haptics = Haptics()
-            let controller = ControllerInput(translator: translator, hud: hud)
+            let controller = ControllerInput(pad: pad, hud: hud)
             controller.start()
             self.controller = controller
-            if mode.robotPlays { demo = DemoFinger(translator: translator, ownership: ownership) }
+            if mode.robotPlays { demo = DemoThumbs(sticks: sticks, ownership: ownership) }
         }
         sounds.start()
         loop.start()
@@ -338,6 +347,19 @@ final class MatchHost {
         loop?.stop()
         controller?.stop()
         sounds.stop()
+    }
+
+    /// The app left the screen: the match freezes (solo) and the thumbs let go.
+    func pause() {
+        loop?.pause()
+        sticks?.cancelAll()
+        controller?.cancelAll()
+    }
+
+    func resume() {
+        loop?.resume()
+        // A thumb can come down before the next frame: the paused time isn't match time.
+        if let client = loop?.client { pad?.update(client.current, now: CACurrentMediaTime() - client.alpha * Tuning.dt) }
     }
 
     /// Whether this phone can start the next match: not a guest's (the host does).
@@ -362,6 +384,7 @@ final class MatchHost {
         officials.reset()
         squeaks.reset()
         ownership.reset()
+        pad?.reset()
         glow.reset()
         glowView.reset()
         director.reset(to: client.current)
@@ -376,11 +399,12 @@ final class MatchHost {
         officials.reset()
         squeaks.reset()
         ownership.reset()
+        pad?.reset()
         glow.reset()
         glowView.reset()
         director.reset(to: client.current)
         loop?.replace(client: client)
-        if let translator, mode.robotPlays { demo = DemoFinger(translator: translator, ownership: ownership) }
+        if let sticks, mode.robotPlays { demo = DemoThumbs(sticks: sticks, ownership: ownership) }
     }
 
     private func relayout() {
@@ -391,16 +415,17 @@ final class MatchHost {
                                                                     bottom: insets.bottom, trailing: insets.right))
         if hud.layout != layout { hud.layout = layout }
         director.aimBands = layout.aimBands
+        sticks?.size = viewSize
         excludeRects()
     }
 
-    /// The menu button and READY never take timing taps. (The huddle's overlay takes its own
+    /// The menu button and READY are never thumbs. (The huddle's overlay takes its own
     /// taps, above the court.)
     private func excludeRects() {
         let layout = hud.layout
         let ready = hud.huddle == nil ? nil : layout.readyRect
         let rects = [layout.menuRect, ready].compactMap { $0 }.map { $0.insetBy(dx: -4, dy: -4) }
-        if translator?.excludedRects != rects { translator?.excludedRects = rects }
+        sticks?.excludedRects = rects
     }
 
     /// Skips the argument on now, if there is one: true when the touch went to that.
@@ -426,8 +451,9 @@ final class MatchHost {
             }
         }
         let live = client.current
+        let clock = CACurrentMediaTime()
         ownership.observe(events, in: live)
-        translator?.update(live)
+        pad?.update(live, now: clock - client.alpha * Tuning.dt)
 
         let f = presentation.frame(prev: client.previous, cur: live, alpha: client.alpha, events: events)
         let (scenePlay, argumentCues) = arguing.frame(f.cur, at: f.time)
@@ -441,28 +467,24 @@ final class MatchHost {
         if let pinned = Self.pinnedCamera { shot = pinned }
         scene.apply(shot)
         let view = ScreenProjector(shot: shot, size: viewSize)
-        translator?.projector = view
 
         // The live match time: the clock touches are stamped and judged on.
         let now = live.time + client.alpha * Tuning.dt
-        let clock = CACurrentMediaTime()
-        let wallDt = min(max(clock - (lastFrame ?? clock), 0), 0.1)
-        lastFrame = clock
-        controller?.frame(dt: wallDt, view: view, ownership: ownership, state: live)
-        demo?.frame(live, time: now, clock: clock, view: view)
+        controller?.frame()
+        demo?.frame(live, time: now, clock: clock)
+        logDemo(events)
 
-        var frame = HUDModel.Frame(live: live, events: events, time: now, view: view, aim: translator?.aim)
+        var frame = HUDModel.Frame(live: live, events: events, time: now, view: view, choice: pad?.choice)
         frame.drawnPrev = f.prev
         frame.drawn = f.cur
         frame.alpha = f.alpha
         frame.shownEvents = f.events.map(\.event)
         hud.update(frame)
-        let lit = translator.map { glow.frame(live: live, drawn: f.cur, ownership: ownership, aim: $0.aim, setAim: $0.setAim, time: now) }
+        let lit = pad.map { glow.frame(live: live, drawn: f.cur, ownership: ownership, choice: $0.choice, time: now) }
         glowView.update(lit ?? GlowState(), time: now, camera: shot.position)
         let canSkip = human != nil && scenePlay.map { skipped != $0.dispute.startTick } == true
         argument.update(scenePlay, drawn: f.cur, view: view, canSkip: canSkip)
         excludeRects()
-        translator?.labelTargets = hud.setLabels.map { ($0.id, CGRect(x: $0.at.x - 50, y: $0.at.y - 26, width: 100, height: 52)) }
 
         haptics?.play(Haptics.pulses(for: f.events, ownership: ownership, in: f.cur))
         var cues = Sounds.cues(for: f.events, ownership: ownership)
@@ -497,6 +519,18 @@ final class MatchHost {
                 replace()
             }
         }
+    }
+}
+
+extension MatchHost {
+    private static let log = Logger(subsystem: "com.conleychaos.spikejam", category: "assist")
+
+    /// After each rally, what the robot thumbs have done so far.
+    private func logDemo(_ events: [GameEvent]) {
+        guard let demo, case .point(let winner, let reason)? = events.first(where: { if case .point = $0 { true } else { false } })
+        else { return }
+        let done = demo.counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+        Self.log.notice("\(winner == .home ? "home" : "away", privacy: .public) \(reason.rawValue, privacy: .public): \(done, privacy: .public)")
     }
 }
 

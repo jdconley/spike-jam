@@ -9,7 +9,6 @@ enum Prompt {
     static let serve = "TAP TO TOSS"
     static let serveToss = "AIM!"
     static let attack = "AIM!"
-    static let attackAim = "AIM!"
     static let pass = "TAP WHEN THE RING CLOSES"
     static let set = "SET!"
     static let block = "TAP TO BLOCK"
@@ -51,8 +50,6 @@ final class HUDModel {
         var at: CGPoint
         /// The hitter (or server), where the aim line starts.
         var from: CGPoint?
-        /// The finger is on their court.
-        var onCourt: Bool
     }
 
     struct SetLabel: Equatable, Identifiable {
@@ -229,17 +226,18 @@ final class HUDModel {
         /// The live match time: the clock touches are judged on.
         var time: Double
         var view: ScreenProjector?
-        var aim: TouchTranslator.Aim?
+        /// What the thumbs are choosing.
+        var choice: ActionPad.Choice?
 
         init(live: GameState, events: [GameEvent] = [], time: Double? = nil, view: ScreenProjector? = nil,
-             aim: TouchTranslator.Aim? = nil) {
+             choice: ActionPad.Choice? = nil) {
             self.live = live
             self.events = events
             drawnPrev = live
             drawn = live
             self.time = time ?? live.time
             self.view = view
-            self.aim = aim
+            self.choice = choice
         }
     }
 
@@ -290,7 +288,7 @@ final class HUDModel {
             case .serve:
                 prompt = toss == nil ? Prompt.serve : Prompt.serveToss
             case .attack:
-                prompt = f.aim?.contact == w.id ? Prompt.attackAim : Prompt.attack
+                prompt = Prompt.attack
             case .receive, .dig:
                 prompt = Prompt.pass
             case .set:
@@ -305,9 +303,7 @@ final class HUDModel {
                     ring = Self.ring(for: w, at: center, time: f.time, start: toss.start.time, contact: toss.contactTime)
                 }
             } else {
-                // While aiming an attack, the ring sits on the aim: that's where your eyes are.
-                let aimed = f.aim.flatMap { $0.contact == w.id ? ($0.floor.flatMap { f.view?.point($0, height: 0) } ?? $0.point) : nil }
-                if let center = aimed ?? ringCenter(w, s, f.view) {
+                if let center = ringCenter(w, s, f.view) {
                     ring = Self.ring(for: w, at: center, time: f.time)
                 }
             }
@@ -322,11 +318,12 @@ final class HUDModel {
         set(\.ring, ring)
         set(\.landing, landing)
 
-        // The reticle and the line from the hitter.
+        // While a thumb is down, the reticle on its aim and the line from the hitter. A tool aims at
+        // the block, not the floor.
         var reticle: Reticle?
-        if let aim = f.aim, let w = ownership.window(aim.contact) {
-            let at = aim.floor.flatMap { f.view?.point($0, height: 0) } ?? aim.point
-            reticle = Reticle(at: at, from: w.athlete.flatMap { head($0, lift: -0.2) }, onCourt: aim.floor != nil)
+        if let c = f.choice, c.thumb != nil, let aim = c.aim, aim.shot != .tool, let w = ownership.window(c.contact),
+           let at = f.view?.point(aim.spot, height: 0) {
+            reticle = Reticle(at: at, from: w.athlete.flatMap { head($0, lift: -0.2) })
         }
         set(\.reticle, reticle)
 

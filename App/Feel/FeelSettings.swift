@@ -36,6 +36,8 @@ enum FeelSettings {
     static let hapticsKey = "feel.haptics"
     /// The master volume, 0...1.
     static let volumeKey = "sound.volume"
+    /// The left half of the screen is the power thumb.
+    static let swapThumbsKey = "controls.swapThumbs"
 
     static func isOn(_ group: SoundGroup, in defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: group.key) as? Bool ?? true
@@ -47,6 +49,10 @@ enum FeelSettings {
 
     static func hapticsOn(in defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: hapticsKey) as? Bool ?? true
+    }
+
+    static func swapThumbs(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: swapThumbsKey)
     }
 
     static func volume(in defaults: UserDefaults = .standard) -> Float {
