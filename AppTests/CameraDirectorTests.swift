@@ -50,7 +50,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
     }
 
     /// Review Focus 5: on an SE and a 17 Pro, the HUD's fixed pieces (the menu button, prompt,
-    /// and score) never cover, and it stays above the thumbs' room, the court you aim on during an owned serve or attack.
+    /// and score) never cover, and it stays above the corner hints, the court you aim on during an owned serve or attack.
     @Test func hudClearsTheCourtYouAimOn() {
         for layout in phoneLayouts {
             let director = CameraDirector()
@@ -69,7 +69,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
                 checked += 1
                 // Their court lies between the bands, so no fixed rect (all in the bands) touches it.
                 for c in corners {
-                    #expect(c.y > HUDLayout.topBand && c.y < layout.courtBottom, "\(window) \(layout.size): \(c)")
+                    #expect(c.y > HUDLayout.topBand && c.y < layout.hintTop, "\(window) \(layout.size): \(c)")
                     #expect(c.x >= 0 && c.x <= layout.size.width)
                 }
                 let top = corners.map(\.y).min()!, bottom = corners.map(\.y).max()!
@@ -161,7 +161,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
                         let shot = pick.shot
                         // Behind your own back line, looking across the net toward their side.
                         #expect(shot.position.x * local.dir < -Court.halfLength)
-                        #expect(shot.target.x * local.dir > 0)
+                        #expect(shot.basis.forward.x * local.dir > 0.5)
                         // The server and the ball coming at you are on screen.
                         let server = s.lineups[serving.rawValue].server()
                         let pos = s.motion[server]!.pos
@@ -276,6 +276,254 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
         // Below the view, the bottom margin keeps room for the thumbs.
         let low = narrow.fitting([[0, -5, 0]], aspect: 2, bottom: 0.78)
         #expect(abs(low.project([0, -5, 0], aspect: 2)!.y + 0.78) < 1e-3)
+    }
+}
+
+/// The shots a person plays from: one family, all looking the same way from behind their team.
+private func isBehind(_ kind: CameraDirector.Kind) -> Bool {
+    kind == .serve || kind == .receive || kind == .behind
+}
+
+/// The turn from one shot's view to another's, in degrees.
+private func turn(_ a: CameraShot, _ b: CameraShot) -> Float {
+    acosf(min(max(simd_dot(a.basis.forward, b.basis.forward), -1), 1)) * 180 / .pi
+}
+
+/// How far, in degrees, the screen's picture of `local`'s own directions at `spot` is from what a
+/// thumb means: "toward the net and beyond" from straight up, "my right" from straight right. A
+/// mirrored or upside-down axis reads past 90°.
+private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) -> (depth: Double, lateral: Double)? {
+    func screen(_ s: LocalSpot) -> CGPoint? { view.point(LocalFrame.toWorld(s, team: local), height: 0) }
+    guard let o = screen(spot), let up = screen(LocalSpot(d: spot.d - 1, l: spot.l)),
+          let right = screen(LocalSpot(d: spot.d, l: spot.l + 1)) else { return nil }
+    let depth = atan2(abs(Double(up.x - o.x)), Double(o.y - up.y))
+    let lateral = atan2(abs(Double(right.y - o.y)), Double(right.x - o.x))
+    return (depth * 180 / .pi, lateral * 180 / .pi)
+}
+
+/// The camera behind your team (thumb controls design, §2).
+@MainActor
+@Suite struct BehindCameraTests {
+    /// The argument and the huddle aren't rally shots, and have tests of their own.
+    private func isPlayed(_ s: GameState) -> Bool {
+        switch s.phase {
+        case .huddle, .dispute: false
+        default: true
+        }
+    }
+
+    /// Every match state a person plays, on both phones from either side: plays `visit` with the
+    /// state, its pick, and the view it makes.
+    private func everyPick(seeds: [UInt64] = [7, 13], seconds: Double = 100,
+                           _ visit: (HUDLayout, TeamSide, GameState, CameraDirector.Kind, CameraShot, ScreenProjector, HumanOwnership) -> Void) {
+        for layout in phoneLayouts {
+            for local in TeamSide.allCases {
+                for seed in seeds {
+                    let director = CameraDirector()
+                    director.aspect = Float(layout.size.width / layout.size.height)
+                    director.aimBands = layout.aimBands
+                    playSolo(local: local, seed: seed, seconds: seconds) { s, events, ownership in
+                        director.ownership = ownership
+                        guard isPlayed(s) else { return }
+                        let (kind, shot) = director.pick(s, events)
+                        visit(layout, local, s, kind, shot, ScreenProjector(shot: shot, size: layout.size), ownership)
+                    }
+                }
+            }
+        }
+    }
+
+    /// With a person playing there is no side view: every state is served, received or played
+    /// from behind their team, but for the finish.
+    @Test func everyStateIsBehindYourTeam() {
+        var kinds: [TeamSide: Set<String>] = [:]
+        everyPick { _, local, s, kind, shot, _, _ in
+            kinds[local, default: []].insert("\(kind)")
+            guard isBehind(kind) else { return }
+            #expect(shot.position.x * local.dir < -Court.halfLength, "\(local) \(s.phase): \(shot.position)")
+            if case .preServe = s.phase { #expect(kind == (s.score.serving == local ? .serve : .receive)) }
+        }
+        for local in TeamSide.allCases {
+            #expect(kinds[local] == ["serve", "receive", "behind", "killFinish"], "\(local): \(kinds[local] ?? [])")
+        }
+    }
+
+    /// "Up" is toward the net and beyond and "right" is your right, over your half and theirs, out
+    /// to the lines.
+    @Test func upIsOverTheNet() {
+        var checked = 0
+        everyPick { layout, local, s, kind, _, view, _ in
+            guard isBehind(kind) else { return }
+            for d in [Float(6), 1, -1, -4.5, -8] {
+                for l in [Float(-4.5), 0, 4.5] {
+                    guard let t = tilt(view, at: LocalSpot(d: d, l: l), local: local) else {
+                        Issue.record("\(local) \(kind): d \(d) l \(l) is behind the camera")
+                        return
+                    }
+                    checked += 1
+                    if t.depth > 20 || t.lateral > 20 {
+                        Issue.record("\(layout.size) \(local) \(kind) at d \(d) l \(l): \(t)")
+                        return
+                    }
+                }
+            }
+        }
+        #expect(checked > 1000)
+    }
+
+    /// The whole opponent court, between the top band and the corner hints, and your six from
+    /// their feet to the tops of their heads.
+    @Test func theirCourtAndYourSixAreInView() {
+        var smallest = 1000.0
+        everyPick { layout, local, s, kind, _, view, _ in
+            guard isBehind(kind) else { return }
+            for c in CameraDirector.courtCorners(local.other) {
+                guard let q = view.point(c), q.x >= 0, q.x <= layout.size.width,
+                      q.y > HUDLayout.topBand, q.y < layout.hintTop else {
+                    Issue.record("\(layout.size) \(local) \(kind): corner \(c) at \(String(describing: view.point(c)))")
+                    return
+                }
+            }
+            for (_, id) in s.lineups[local.rawValue].onCourt(isServing: s.isServing(local)) {
+                guard let m = s.motion[id] else { continue }
+                let feet = m.height(atTick: s.tick)
+                guard let a = view.point(m.pos, height: feet),
+                      let b = view.point(m.pos, height: feet + s.rosters[local.rawValue][id].heightM),
+                      [a, b].allSatisfy({ $0.x > 0 && $0.x < layout.size.width && $0.y > 0 && $0.y < layout.size.height }) else {
+                    Issue.record("\(layout.size) \(local) \(kind) \(s.phase): \(id) at \(m.pos)")
+                    return
+                }
+                smallest = min(smallest, a.y - b.y)
+            }
+        }
+        // Big enough to read, even the furthest of them on an SE.
+        #expect(smallest > 36, "\(smallest)")
+    }
+
+    /// Between any two shots you play from, the view hardly turns, so a direction never changes
+    /// meaning; and the camera that's drawn glides, and never turns through a swing.
+    @Test func theViewNeverTurns() {
+        for local in TeamSide.allCases {
+            for layout in phoneLayouts {
+                let director = CameraDirector()
+                director.aspect = Float(layout.size.width / layout.size.height)
+                director.aimBands = layout.aimBands
+                var lastPick: CameraShot?, lastDrawn: CameraShot?
+                var lastKind = CameraDirector.Kind.wide
+                var worst: Float = 0, worstDrawn: Float = 0, compared = 0
+                playSolo(local: local, seed: 9, seconds: 150) { s, events, ownership in
+                    director.ownership = ownership
+                    let (kind, shot) = director.pick(s, events)
+                    if isBehind(kind) {
+                        if let lastPick {
+                            worst = max(worst, turn(lastPick, shot))
+                            compared += 1
+                        }
+                        lastPick = shot
+                    }
+                    // The shake jolts the camera and means nothing: compare what it eases.
+                    _ = director.frame(for: s, events: events, dt: Tuning.dt)
+                    if isBehind(director.kind), isBehind(lastKind), let lastDrawn {
+                        worstDrawn = max(worstDrawn, turn(lastDrawn, director.current))
+                        #expect(simd_distance(lastDrawn.position, director.current.position) < 0.6)
+                    }
+                    lastDrawn = director.current
+                    lastKind = director.kind
+                }
+                #expect(compared > 1000 && worst < 15 && worstDrawn < 1, "\(local) \(layout.size): \(worst) \(worstDrawn)")
+            }
+        }
+    }
+
+    /// Going to and from the finish, the camera either glides through a small turn or cuts. It
+    /// never whips round, and it's behind you from the first frame of the next serve.
+    @Test func theFinishCutsOrGlides() {
+        var finishes = 0, cuts = 0
+        for local in TeamSide.allCases {
+            let director = CameraDirector()
+            var last: CameraShot?, lastKind = CameraDirector.Kind.wide
+            playSolo(local: local, seed: 9, seconds: 150) { s, events, ownership in
+                director.ownership = ownership
+                let want = director.pick(s, events).shot
+                _ = director.frame(for: s, events: events, dt: Tuning.dt)
+                if let last {
+                    let t = turn(last, director.current)
+                    let entered = director.kind != lastKind
+                    if entered && director.kind == .killFinish {
+                        finishes += 1
+                        if director.current == want { cuts += 1 }
+                    }
+                    if entered && isBehind(director.kind) && !isBehind(lastKind) { #expect(director.current == want) }
+                    if director.current != want { #expect(t < 8, "\(local): \(lastKind) to \(director.kind) turned \(t)") }
+                }
+                last = director.current
+                lastKind = director.kind
+            }
+        }
+        #expect(finishes > cuts && cuts > 0, "\(finishes) \(cuts)")
+    }
+
+    /// The ball stays on screen as it's drawn (eased), through every pass and set: at the top of a
+    /// "four" on the slowest tempo too.
+    @Test func theBallIsVisible() {
+        for layout in phoneLayouts {
+            for local in TeamSide.allCases {
+                for tempo in Tempo.allCases {
+                    var settings = MatchSettings()
+                    settings.seed = 5
+                    settings.tempo = tempo
+                    var sim = SimHuman(id: soloHuman, team: local, skill: 0.8, seed: 5)
+                    var s = GameState(settings: settings, humans: [sim.slot])
+                    let ownership = HumanOwnership(human: soloHuman, side: local)
+                    let director = CameraDirector(ownership: ownership)
+                    director.aspect = Float(layout.size.width / layout.size.height)
+                    director.aimBands = layout.aimBands
+                    director.reset(to: s)
+                    var checked = 0, missed = 0, high: Float = 0
+                    for _ in 0..<(100 * Tuning.stepsPerSecond) {
+                        let events = step(&s, inputs: sim.inputs(for: s))
+                        ownership.observe(events, in: s)
+                        let shot = director.frame(for: s, events: events, dt: Tuning.dt)
+                        guard s.phase == .rally, isBehind(director.kind), let f = s.ball, let kind = s.pending?.kind,
+                              [.set, .attack, .receive].contains(kind) else { continue }
+                        let p = f.position(at: s.time)
+                        guard abs(p.z) < Court.halfWidth + 2 else { continue }
+                        high = max(high, p.y)
+                        checked += 1
+                        let q = ScreenProjector(shot: shot, size: layout.size).point(p)
+                        if q == nil || q!.x < 0 || q!.x > layout.size.width || q!.y < 4 || q!.y > layout.size.height { missed += 1 }
+                    }
+                    #expect(checked > 200 && missed == 0, "\(layout.size) \(local) \(tempo): \(missed) of \(checked), up to \(high) m")
+                }
+            }
+        }
+    }
+
+    /// The shot eases toward the play's side without turning, and the same way for either team.
+    @Test func focusSlidesWithoutTurning() {
+        let s = GameState(settings: MatchSettings(), humans: [HumanSlot(id: soloHuman, team: .home)])
+        for local in TeamSide.allCases {
+            let director = CameraDirector(ownership: HumanOwnership(human: soloHuman, side: local))
+            let mid = director.behindShot(s, local: local, focus: nil)
+            let right = director.behindShot(s, local: local, focus: [0, 3, local.dir * 4])
+            #expect((right.position.z - mid.position.z) * local.dir > 0.1)
+            #expect(turn(mid, right) < 0.5)
+        }
+    }
+
+    /// With nobody playing, the side view and the swoop stay.
+    @Test func autoplayKeepsTheSideView() {
+        let director = CameraDirector()
+        var kinds: Set<String> = []
+        var settings = MatchSettings()
+        settings.seed = 11
+        var s = GameState(settings: settings)
+        for _ in 0..<(150 * Tuning.stepsPerSecond) {
+            let events = step(&s, inputs: [])
+            kinds.insert("\(director.pick(s, events).kind)")
+        }
+        #expect(kinds.isSuperset(of: ["wide", "swoop", "serve"]))
+        #expect(kinds.isDisjoint(with: ["behind", "receive"]))
     }
 }
 
