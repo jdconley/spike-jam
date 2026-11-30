@@ -196,6 +196,36 @@ import Testing
         #expect(sticks.sticks.isEmpty && rig.sink.sent.isEmpty)
     }
 
+    /// Two thumbs' touches come as a set: they count in the order they happened, and at the very same
+    /// time left before right.
+    @Test func touchesInOrder() {
+        func finger(_ x: Double, _ t: Double, _ key: Int, y: Double = 300) -> CourtARView.Finger {
+            .init(at: CGPoint(x: x, y: y), t: t, key: key)
+        }
+        let want = [finger(800, 1, 9), finger(60, 2, 5), finger(800, 2, 1), finger(800, 2, 3), finger(10, 3, 2)]
+        for _ in 0..<20 { #expect(CourtARView.ordered(want.shuffled()) == want) }
+    }
+
+    /// Frozen, no thumb comes down, and one that was down lets go without spending its window.
+    @Test func frozenTakesNoThumbs() {
+        let (rig, w, t) = attack()
+        let sticks = sticks(rig), p = CGPoint(x: 800, y: 300)
+        sticks.began(p, t: t - 0.4, touch: 1)
+        rig.pad.isFrozen = true
+        sticks.cancelAll()
+        sticks.ended(p, t: t - 0.1, touch: 1)
+        sticks.began(p, t: t - 0.09, touch: 2)
+        rig.pad.down(.soft, at: t - 0.09)
+        rig.pad.up(.soft, at: t - 0.08)
+        #expect(sticks.sticks.isEmpty && rig.pad.choice?.thumb == nil)
+        rig.pad.isFrozen = false
+        sticks.ended(p, t: t - 0.07, touch: 2)
+        #expect(rig.sink.sent.isEmpty)
+        sticks.began(p, t: t - 0.06, touch: 3)
+        sticks.ended(p, t: t, touch: 3)
+        #expect(rig.contacts() == [w.id])
+    }
+
     /// The whole path without a person: robot thumbs on the glass, the pad turns them into actions,
     /// the client loop stamps them, and SpikeCore judges real touches of every kind.
     @Test func robotThumbsPlayEverything() {

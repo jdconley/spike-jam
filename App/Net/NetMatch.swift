@@ -89,6 +89,13 @@ struct NetMatch: Equatable {
         }
     }
 
+    /// A guest whose host paused: the match stands still.
+    @MainActor
+    var hostPaused: Bool {
+        if case .guest(let s) = role { return s.hostPaused }
+        return false
+    }
+
     /// What to tell the player over the court, if anything.
     @MainActor
     func status(now: Double) -> NetStatus.State {

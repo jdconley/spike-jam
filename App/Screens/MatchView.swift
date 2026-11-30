@@ -340,6 +340,7 @@ final class MatchHost {
         if let pad, let sticks {
             haptics = Haptics()
             let controller = ControllerInput(pad: pad, hud: hud)
+            controller.isPaused = { [weak loop] in loop?.isPaused == true }
             controller.start()
             self.controller = controller
             if mode.robotPlays { demo = DemoThumbs(sticks: sticks, ownership: ownership) }
@@ -357,14 +358,27 @@ final class MatchHost {
     /// The app left the screen: the match freezes (solo) and the thumbs let go.
     func pause() {
         loop?.pause()
-        sticks?.cancelAll()
-        controller?.cancelAll()
+        freeze()
     }
 
     func resume() {
+        // What the controller did meanwhile, before its presses count again.
+        controller?.sync()
         loop?.resume()
+        freeze()
         // A thumb can come down before the next frame: the paused time isn't match time.
         if let client = loop?.client { pad?.update(client.current, now: CACurrentMediaTime() - client.alpha * Tuning.dt) }
+    }
+
+    /// While the match stands still, here or because the host paused it, the thumbs let go and don't
+    /// come down.
+    func freeze() {
+        let frozen = loop?.isPaused == true || mode.network?.hostPaused == true
+        guard let pad, frozen != pad.isFrozen else { return }
+        pad.isFrozen = frozen
+        guard frozen else { return }
+        sticks?.cancelAll()
+        controller?.letGo()
     }
 
     /// Whether this phone can start the next match: not a guest's (the host does).
@@ -448,6 +462,7 @@ final class MatchHost {
         guard let scene else { return }
         if let n = mode.network {
             net.set(n.status(now: CACurrentMediaTime()))
+            freeze()
             // The host played again: a guest's loop has the new match.
             if let g = client as? GuestClientLoop, g.matchNumber != guestMatch {
                 let first = guestMatch == 0
@@ -547,10 +562,22 @@ final class CourtARView: ARView {
 
     enum TouchPhase { case began, moved, ended, cancelled }
 
+    /// A finger's news.
+    struct Finger: Equatable {
+        var at: CGPoint
+        var t: Double
+        var key: Int
+    }
+
+    /// The order two thumbs' touches count in: as they happened, and at the very same time left
+    /// before right. (They come as a set, in no order.)
+    static func ordered(_ fingers: [Finger]) -> [Finger] {
+        fingers.sorted { ($0.t, $0.at.x, $0.at.y, $0.key) < ($1.t, $1.at.x, $1.at.y, $1.key) }
+    }
+
     private func forward(_ touches: Set<UITouch>, _ phase: TouchPhase) {
-        for t in touches {
-            onTouch?(phase, t.location(in: self), t.timestamp, ObjectIdentifier(t).hashValue)
-        }
+        let fingers = touches.map { Finger(at: $0.location(in: self), t: $0.timestamp, key: ObjectIdentifier($0).hashValue) }
+        for f in Self.ordered(fingers) { onTouch?(phase, f.at, f.t, f.key) }
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, .began) }

@@ -729,6 +729,56 @@ import Testing
         }
         let spot = LocalFrame.toLocal(aim, team: .home)
         #expect(spot.d > 6 && abs(spot.l) < 1)
+
+        // Left is their left: from behind the away side, home's right.
+        let left = PlayRig(.opening(.attack, side: .away))
+        left.play(.power, .upLeft, at: left.clock(left.w.contactTime), hold: 0.3)
+        guard case .release(_, let wide?, _) = left.sink.actions.last else {
+            Issue.record("\(left.sink.actions)")
+            return
+        }
+        #expect(LocalFrame.toLocal(wide, team: .away).l < -2)
+        #expect(LocalFrame.toLocal(wide, team: .home).l > 2)
+
+        // And a read to the left is their hitter at home's right.
+        for (d, sign) in [(PadDirection.left, Float(1)), (.right, -1)] {
+            let read = PlayRig(.theirs(.receive, side: .away))
+            read.down(.power, at: read.now + 0.01)
+            read.push(.power, d, at: read.now)
+            read.go(for: 0.07)
+            guard case .read(let hitter)? = read.sink.actions.first, let call = liveCalls(read.s, team: .home, passQuality: 1)
+                .first(where: { $0.0 == hitter })?.1 else {
+                Issue.record("\(read.sink.actions)")
+                continue
+            }
+            // Where their set goes, as home sees it: their right is the away side's left.
+            #expect(PlayBook.approachStart(call).l * sign > 0, "\(d) \(call)")
+        }
+    }
+
+    /// A corrected prediction gives a contact's number to another kind of touch: it's a new window,
+    /// to play again.
+    @Test func correctedPredictionIsANewWindow() {
+        let rig = WindowRig()
+        let set = rig.open(.set, 6, athlete: rig.home(.z4))
+        rig.pad.down(.power, at: rig.clock(set.contactTime - 0.1))
+        rig.pad.up(.power, at: rig.clock(set.contactTime))
+        #expect(rig.sink.sent.count == 1)
+        // The same number, the same kind, moved: still played.
+        let same = rig.open(.set, 6, athlete: rig.home(.z4), inTicks: 50)
+        rig.pad.down(.power, at: rig.clock(same.contactTime - 0.1))
+        rig.pad.up(.power, at: rig.clock(same.contactTime))
+        #expect(rig.sink.sent.count == 1)
+        let hit = rig.open(.attack, 6, athlete: rig.home(.z4))
+        #expect(hit.kind == .attack && rig.pad.choice?.kind == .attack && rig.pad.choice?.aim != nil)
+        rig.pad.down(.soft, at: rig.clock(hit.contactTime - 0.1))
+        rig.pad.up(.soft, at: rig.clock(hit.contactTime))
+        #expect(rig.sink.sent.count == 2)
+        guard case .release(hit.id, _, let shot)? = rig.sink.actions.last else {
+            Issue.record("\(rig.sink.actions)")
+            return
+        }
+        #expect(shot == .tip)
     }
 
     /// No window, no rally, or the window's contact not pending: nothing breaks and the AI picks.

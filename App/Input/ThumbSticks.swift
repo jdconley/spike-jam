@@ -39,7 +39,7 @@ final class ThumbSticks {
     }
 
     func began(_ p: CGPoint, t: Double, touch key: Int) {
-        guard size.width > 0, !excludedRects.contains(where: { $0.contains(p) }) else { return }
+        guard size.width > 0, !pad.isFrozen, !excludedRects.contains(where: { $0.contains(p) }) else { return }
         let thumb = thumb(at: p)
         guard sticks[thumb] == nil else { return }
         sticks[thumb] = Stick(key: key, center: p, at: p, push: PadPush(deadZone: Self.deadZone))
