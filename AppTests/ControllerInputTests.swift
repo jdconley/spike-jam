@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import SpikeCore
+import SwiftUI
 import Testing
 import UIKit
 @testable import SpikeJam
@@ -325,12 +326,27 @@ import UIKit
         }
     }
 
-    /// The app asks the system to leave the screen's edges to it.
-    @Test func edgesAreTheGames() throws {
+    /// The screen's edges are the game's first. In a match the home indicator stays (an auto-hidden one
+    /// wins over the deferral, and a push up from a bottom corner would leave); the menus hide it.
+    @Test(arguments: [true, false])
+    func edgesAreTheGames(match: Bool) async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        var v = try #require(scene.windows.first?.rootViewController)
-        while let child = v.childForScreenEdgesDeferringSystemGestures { v = child }
-        #expect(v.preferredScreenEdgesDeferringSystemGestures == .all)
+        let window = UIWindow(windowScene: scene)
+        let launch = LaunchOptions(arguments: match ? ["app", "-demo", "solo"] : ["app"])
+        window.rootViewController = UIHostingController(rootView: RootView(launch: launch))
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await Task.sleep(for: .seconds(1))
+        let root = try #require(window.rootViewController)
+        var edges = root
+        while let child = edges.childForScreenEdgesDeferringSystemGestures { edges = child }
+        #expect(edges.preferredScreenEdgesDeferringSystemGestures == .all)
+        var indicator = root
+        while let child = indicator.childForHomeIndicatorAutoHidden { indicator = child }
+        #expect(indicator.prefersHomeIndicatorAutoHidden == !match)
     }
 
     /// In the huddle the pad is the ring's: A opens it, the triggers and X do nothing, the stick
