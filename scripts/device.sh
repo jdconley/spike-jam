@@ -5,6 +5,7 @@
 #   scripts/device.sh <UDID or name>     that device
 #   scripts/device.sh --demo assist      pass launch arguments after the device (or alone):
 #                                        -demo autoplay | solo | assist
+#   scripts/device.sh --demo solo --sound   with the sound on (a demo is silent otherwise)
 #   scripts/device.sh --dry-run          print the commands, run nothing
 #
 # The phone must be unlocked, paired with this Mac and in Developer Mode. Signing is automatic
@@ -19,7 +20,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --demo) shift; LAUNCH_ARGS+=(-demo "${1:?--demo takes autoplay, solo or assist}") ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    --sound) LAUNCH_ARGS+=(-sound) ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) DEVICE="$1" ;;
   esac
   shift

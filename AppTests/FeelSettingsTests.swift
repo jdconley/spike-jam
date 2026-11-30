@@ -1,4 +1,5 @@
 import Foundation
+import SpikeCore
 import Testing
 @testable import SpikeJam
 
@@ -35,5 +36,44 @@ import Testing
         #expect(abs(FeelSettings.volume(in: d) - 0.4) < 1e-6)
         #expect(Set(SoundGroup.allCases.map(\.key)) == ["sound.ball", "sound.whistle", "sound.squeaks", "sound.crowd",
                                                          "sound.netFloor", "sound.argument"])
+    }
+
+    /// The thumbs aren't swapped until you say so, and how often you've done a touch well is kept for
+    /// each touch.
+    @Test func controls() {
+        let name = "FeelSettingsTests.\(UUID())"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        #expect(!FeelSettings.swapThumbs(in: d))
+        d.set(true, forKey: "controls.swapThumbs")
+        #expect(FeelSettings.swapThumbs(in: d))
+        #expect(FeelSettings.goodUses(.serve, in: d) == 0)
+        FeelSettings.countGoodUse(.serve, in: d)
+        FeelSettings.countGoodUse(.serve, in: d)
+        #expect(FeelSettings.goodUses(.serve, in: d) == 2 && FeelSettings.goodUses(.set, in: d) == 0)
+    }
+
+    /// Tests, simulators and demo or art launches are silent unless `-sound` asks; a phone isn't, and
+    /// the saved volume stays what it was.
+    @Test func mutedRuns() {
+        func volume(_ arguments: [String], simulator: Bool = false, testing: Bool = false) -> Float {
+            FeelSettings.effectiveVolume(saved: 0.4, arguments: ["SpikeJam"] + arguments, simulator: simulator, testing: testing)
+        }
+        #expect(volume([]) == 0.4)
+        #expect(volume(["-settings"]) == 0.4)
+        #expect(volume(["-together", "host", "-auto"]) == 0.4)
+        #expect(volume(["-demo", "assist"]) == 0)
+        #expect(volume(["-cam", "0,1,2,3,4,5,6"]) == 0)
+        #expect(volume([], simulator: true) == 0)
+        #expect(volume([], testing: true) == 0)
+        #expect(volume(["-sound"]) == 0.4)
+        #expect(volume(["-demo", "solo", "-sound"], simulator: true, testing: true) == 0.4)
+        // Here, now: a test run.
+        let name = "FeelSettingsTests.\(UUID())"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        d.set(0.4, forKey: FeelSettings.volumeKey)
+        #expect(FeelSettings.effectiveVolume(in: d) == 0)
+        #expect(abs(FeelSettings.volume(in: d) - 0.4) < 1e-6 && d.double(forKey: FeelSettings.volumeKey) == 0.4)
     }
 }

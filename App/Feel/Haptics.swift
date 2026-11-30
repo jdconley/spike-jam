@@ -81,7 +81,7 @@ final class Haptics {
                     judged[athlete] = grade
                 }
             case .served(let id) where ownership.owns(id, in: s):
-                // A float isn't timed: a good contact, as hard as it flies.
+                // As hard as it flies, graded by its timing.
                 let power = TouchPower.of(.serve, incoming: e.incoming, outgoing: e.outgoing)
                 out.append(pulse(kind: .serve, power: power, grade: judged.removeValue(forKey: id).map(TouchGrade.init) ?? .good))
             case .touched(let kind, let id, let quality) where ownership.owns(id, in: s):

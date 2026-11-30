@@ -1,4 +1,5 @@
 import Foundation
+import SpikeCore
 
 /// The sounds, grouped as the settings sheet turns them on and off.
 enum SoundGroup: String, CaseIterable, Sendable {
@@ -30,8 +31,8 @@ enum SoundGroup: String, CaseIterable, Sendable {
     }
 }
 
-/// The player's sound and haptics preferences: local to this phone, read live, so a change takes
-/// effect at once, mid-match included.
+/// The player's sound, haptics and controls preferences: local to this phone, read live, so a change
+/// takes effect at once, mid-match included.
 enum FeelSettings {
     static let hapticsKey = "feel.haptics"
     /// The master volume, 0...1.
@@ -55,8 +56,44 @@ enum FeelSettings {
         defaults.bool(forKey: swapThumbsKey)
     }
 
+    /// How often this phone's player has made a touch well with the thumbs (its corner hints stop
+    /// after a few).
+    static func goodUses(_ kind: TouchKind, in defaults: UserDefaults = .standard) -> Int {
+        defaults.integer(forKey: goodUsesKey(kind))
+    }
+
+    static func countGoodUse(_ kind: TouchKind, in defaults: UserDefaults = .standard) {
+        defaults.set(goodUses(kind, in: defaults) + 1, forKey: goodUsesKey(kind))
+    }
+
+    private static func goodUsesKey(_ kind: TouchKind) -> String { "hints.\(kind.rawValue)" }
+
     static func volume(in defaults: UserDefaults = .standard) -> Float {
         let v = defaults.object(forKey: volumeKey) as? Double ?? 1
         return v.isFinite ? Float(min(max(v, 0), 1)) : 1
     }
+
+    /// The volume to play at: the saved one, but nothing in a test, a simulator or a demo or art
+    /// launch (`-demo`, `-cam`) without `-sound`.
+    static func effectiveVolume(saved: Float, arguments: [String], simulator: Bool, testing: Bool) -> Float {
+        let quiet = simulator || testing || arguments.contains("-demo") || arguments.contains("-cam")
+        return quiet && !arguments.contains("-sound") ? 0 : saved
+    }
+
+    /// The volume to play at in this run.
+    static func effectiveVolume(in defaults: UserDefaults = .standard) -> Float {
+        effectiveVolume(saved: volume(in: defaults), arguments: ProcessInfo.processInfo.arguments, simulator: isSimulator,
+                        testing: isTesting)
+    }
+
+    private static var isSimulator: Bool {
+        #if targetEnvironment(simulator)
+            true
+        #else
+            false
+        #endif
+    }
+
+    /// Hosting tests: XCTest is loaded into the app.
+    private static let isTesting = NSClassFromString("XCTestCase") != nil
 }

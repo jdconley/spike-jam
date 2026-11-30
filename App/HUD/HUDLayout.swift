@@ -16,6 +16,7 @@ struct HUDLayout: Equatable {
     static let thumbRoom: CGFloat = 46
     /// The corner hints' height, right above the thumbs' room.
     static let hintBand: CGFloat = 22
+    static let hintWidth: CGFloat = 110
     static let edge: CGFloat = 8
     /// The top band's height: the menu button, the prompt and the score.
     static let topBand: CGFloat = 44
@@ -41,7 +42,14 @@ struct HUDLayout: Equatable {
         CGRect(x: size.width - trailing - Self.scoreWidth, y: 6, width: Self.scoreWidth, height: Self.topBand - 12)
     }
 
-    /// The prompt, between the menu button and the score.
+    /// A thumb's hint: a word right above its bottom corner.
+    func hintRect(right: Bool) -> CGRect {
+        let x = right ? size.width - trailing - Self.hintWidth : leading
+        return CGRect(x: x, y: hintTop, width: Self.hintWidth, height: Self.hintBand)
+    }
+
+    /// The prompt's place, between the menu button and the score. It starts at the menu button, off
+    /// the middle, where their back row's heads are.
     var promptRect: CGRect {
         let x0 = menuRect.maxX + 10, x1 = scoreRect.minX - 10
         return CGRect(x: x0, y: 6, width: max(x1 - x0, 0), height: Self.topBand - 12)

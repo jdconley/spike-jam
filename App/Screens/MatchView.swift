@@ -89,6 +89,8 @@ struct MatchView: View {
         let layout = hud.layout
         return ZStack(alignment: .topLeading) {
             MatchARView(host: host)
+            ThumbOverlay(model: hud, layout: layout)
+                .allowsHitTesting(false)
             HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, menu: leave)
             ArgumentOverlay(model: host.argument, size: layout.size)
             if let huddle = hud.huddle {
@@ -231,7 +233,7 @@ final class MatchHost {
     private(set) var scene: CourtScene?
     /// The referees and line judges (presentation only), and the sneakers on the floor.
     let officials = OfficialsView()
-    /// The floor glow that shows how to aim and set: this phone's own windows only.
+    /// The glow that shows what you're about to do: this phone's own windows only.
     let glowView = AimGlowView()
     private var glow = AimGlow()
     private var squeaks = Squeaks()
@@ -288,10 +290,13 @@ final class MatchHost {
         }
         pad?.send = { [weak self] action, time in
             self?.demo?.sent(action)
+            self?.glow.sent(action)
             self?.send(action, at: time)
         }
         pad?.onDirection = { [weak self] in self?.haptics?.play([Haptics.tick]) }
         hud.send = { [weak self] action in self?.send(action, at: CACurrentMediaTime()) }
+        // A robot's thumbs learn nothing for this phone's player.
+        if human != nil, !mode.robotPlays { hud.defaults = .standard }
         if let n = mode.network { hud.nickname = { [n] in n.nickname(for: $0) } }
     }
 
@@ -479,9 +484,10 @@ final class MatchHost {
         frame.drawn = f.cur
         frame.alpha = f.alpha
         frame.shownEvents = f.events.map(\.event)
+        frame.sticks = sticks?.sticks ?? [:]
         hud.update(frame)
         let lit = pad.map { glow.frame(live: live, drawn: f.cur, ownership: ownership, choice: $0.choice, time: now) }
-        glowView.update(lit ?? GlowState(), time: now, camera: shot.position)
+        glowView.update(lit ?? GlowState(), camera: shot.position)
         let canSkip = human != nil && scenePlay.map { skipped != $0.dispute.startTick } == true
         argument.update(scenePlay, drawn: f.cur, view: view, canSkip: canSkip)
         excludeRects()

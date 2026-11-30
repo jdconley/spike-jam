@@ -29,6 +29,9 @@ struct SpikeJamApp: App {
 /// For art screenshots, `-cam px,py,pz,tx,ty,tz,fov` pins the match camera at (px, py, pz) looking at
 /// (tx, ty, tz) with a vertical field of view of `fov` degrees, and `-seed <n>` starts `-demo autoplay`
 /// from match seed n.
+///
+/// A simulator, a test run and a `-demo` or `-cam` launch are silent unless `-sound` is given
+/// (`FeelSettings.effectiveVolume`).
 struct LaunchOptions: Equatable {
     enum Demo: String { case autoplay, solo, assist }
 

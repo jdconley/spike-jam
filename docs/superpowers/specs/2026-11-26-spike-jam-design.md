@@ -14,8 +14,8 @@ It is for teens and young adults who play volleyball, boys and girls. It is also
 It ships publicly on the App Store under Conley Chaos LLC, like Pounce, and kids under 13 are welcome. They are protected the way Pounce protects them (§5.6) (JD, 2026-11-26).
 
 What makes it special:
-- **You coach the team and play one player.** In the huddle you pick the plays and the player you'll be. The AI runs the team on your plan, and you make your player's fast, timed touches. You can switch to another player mid-rally whenever you want.
-- **It runs like real high-level volleyball, men's or women's.** The setter calls plays, hitters run combinations, blockers read, and the libero digs. Each touch is still one easy gesture.
+- **You coach the team and play one player.** In the huddle you pick the plays and the player you'll be. The AI runs the team on your plan, and you make your player's fast, timed touches. Your pick holds until the next huddle.
+- **It runs like real high-level volleyball, men's or women's.** The setter calls plays, hitters run combinations, blockers read, and the libero digs. Each touch is still one easy move: hold, push to aim, let go on the ring.
 - **It is always obvious what is happening.** The camera moves to show the play, and slow motion, prompts and markers say whose touch it is and what to do.
 
 ## 2. Goals, non-goals, anti-goals
@@ -95,18 +95,13 @@ What makes it special:
 - **Readability with real rotation:**
   - Players change spots all the time now, so each player shows a small role tag (OH, MB, OPP, S, L) above them, easy to read at phone size.
   - Set labels name the hitter's role and play, not a fixed spot.
-  - The set compass is drawn from where the hitters actually are when the set happens, so the swipe always points at the hitter.
-- **Control: pick your player in the huddle, switch any time (JD, 2026-11-26).**
+  - A push's direction follows the side each hitter's approach ends on, so it always points at the hitter ([thumb controls](2026-11-30-thumb-controls-slow-time-design.md)).
+- **Control: pick your player in the huddle (JD, 2026-11-26).**
   - In the huddle (§4.3) you see the current rotation and tap the player you'll play. The pick sticks from play to play until you change it.
   - **The pick follows the person, not the spot (Claude's call).** If you pick the outside hitter, you stay on that outside as the team rotates. When the libero subs in for your middle, you're moved to the libero for those rotations, and back to the middle when they return.
   - **What you do:** your player's fast timing touches. That's their serve, pass or dig, set, attack and block jump, with the gestures in §4.2. If you miss the timing or don't touch at all, your player shanks it or misses, just as a mistimed touch would.
   - **What the AI does:** everyone else's touches, and all movement, including your player's. It plays to your coaching: the play calls, the defensive read, and the team systems.
-  - **Switching mid-rally:**
-    - A strip of your six teammates' role tags along the bottom of the screen. Tap one to become that player right away **(Claude's call)**.
-    - A "ball" chip at the end of the strip jumps you to whoever touches the ball next on your side.
-    - Taps on the strip never count as timing taps.
-    - On a controller, the shoulder buttons cycle players and one button jumps to the ball.
-    - A switch lasts until the next huddle. The huddle then shows your pick again, so a switch never quietly changes your plan **(Claude's call)**.
+  - **No switching mid-rally** (JD, 2026-11-28: "huddle only", [radial huddle](2026-11-28-radial-huddle-design.md)).
   - **Follow the ball (Claude's call):** the huddle also offers a "ball" pick. With it, you play whoever is about to touch the ball, which means every touch on your side. It's the default for new players and the tutorial, so a beginner never waits through a rally doing nothing. Picking a player is how you play a position for real.
   - The white arrow is always over the player you control right now.
   - **With two humans on a side (Claude's call):**
@@ -114,23 +109,22 @@ What makes it special:
     - If one human picks "ball", they play every touch on the side that isn't the other human's player.
     - If both pick "ball", they alternate touches: each touch goes to the human who did *not* make the side's last touch.
     - Either human can make the defensive read, and the last read wins.
-  - **Who owns a touch:** each touch belongs to whoever controls that player when the ball's flight toward it starts, and the server decides. A switch after that applies from the next touch. The netcode's timing judgment depends on this.
+  - **Who owns a touch:** each touch belongs to whoever controls that player when the ball's flight toward it starts, and the server decides. The netcode's timing judgment depends on this.
   - **Streaks belong to players, not people:** on fire counts for the *player* who touched the ball, whoever was controlling them. So bots can catch fire too, and the spike already showed that's fun. The middle can catch fire on kills like any hitter.
 - **Match format (Claude's call):** one set to 15, rally scoring, win by 2. That's about 5–8 minutes. Best of 3 is an option for private rooms.
 - **Speed setting:** three tempos (Fast / Faster / Stupid Fast), carried over from the spike. Online rooms choose one for everyone.
 
-### 4.2 Touches: one gesture each
+### 4.2 Touches: one move
 
-The aim-by-location gestures for serves and spikes come from playtest 2, which replaced swipe-direction aiming after JD found it ambiguous.
+The controls are in [Thumb controls, a camera behind your team, and slow time](2026-11-30-thumb-controls-slow-time-design.md), §1, which replaced the gestures here. In short: hold a thumb anywhere in its half of the screen, push to aim, and let go as the timing ring closes. The right thumb is power and the left one soft, and "up" is always over the net. No touch in a rally needs a tap on a player or a spot. With no push the AI picks, decently.
 
-| Touch | Gesture | What decides the outcome |
+| Touch | Right thumb (power) | Left thumb (soft) |
 |---|---|---|
-| Serve | Tap to toss (the ball goes up at once, about a second to the contact point), drag onto their court to aim, let go as the timing ring closes on the ball. Float: a quick tap tosses it, then tap their court as the ring closes (playtest 5, JD) | Release (or second-tap) timing against the contact moment, and the aim spot, graded like every other touch. A float is softer but moves, so it's tougher to pass |
-| Pass / dig | Tap as the ring closes on the ball | Timing. Pass quality decides which sets are possible |
-| Set | Swipe toward a hitter (a compass around the setter matches where the hitters stand). Tapping a hitter label also works **(Claude's call)** | Which hitter. Timing affects set quality. A bad pass greys out the quick |
-| Spike | Touch their court where you want the ball, drag to adjust, let go to hit | Release timing and spot. Aiming near the net makes it a tip or roll shot |
-| Block | Tap while their set is in the air, and your blocker jumps right away | Jump timing, plus your defensive read (below) |
-| Defensive read | While the other team passes and sets, swipe or tap toward the hitter you expect | Shifts your block and back-row defense toward that hitter (below) |
+| Serve | Press tosses, push aims, let go on the ring: jump serve | The same: float serve |
+| Pass / dig | Tap on the ring, either thumb | Same |
+| Set | Push toward a hitter, let go on the ring | Dump: push to a spot, let go |
+| Hit | Kill to the lit zone | Tip, roll, or (pushing down) tool off the block |
+| Block | While they pass and set, push toward the hitter you expect; let go to jump | Same |
 
 Timing grades come from the spike: PERFECT ≤ 60 ms, GOOD ≤ 130 ms, EARLY/LATE ≤ 250 ms, and anything worse is a miss. A short grace window lets a slightly late input still play the touch. The builder tunes the numbers on device.
 
@@ -147,14 +141,14 @@ This is JD's direction, modeled on how the high-level game runs. The play catalo
   - Your last pick and the team's last calls stay as the defaults, so doing nothing is always fine. The huddle closes on its own after at least 10 seconds (playtest 5: 4 s went by too fast), or as soon as every human taps GO, and never pauses the game.
   - Calls are a few big taps, with no nested menus.
   - With two humans on a side, each picks their own player, either can change the calls, and the last change wins **(Claude's call)**.
-- **What a call does:** it sets each hitter's approach path and the tempo and location of the set they'll get. The AI runs the hitters to the call, and the set compass shows that play's options.
-- **Who sets:** if you're playing the setter, your swipe picks the hitter, and it can always go to a different hitter than the call, because every hitter running their route is a live option. If an AI setter is setting, it picks among your calls from the pass quality and where the blockers are, the way a good setter does.
+- **What a call does:** it sets each hitter's approach path and the tempo and location of the set they'll get. The AI runs the hitters to the call, and the labels over them and the lanes on the floor show that play's options.
+- **Who sets:** if you're playing the setter, your push picks the hitter, and it can always go to a different hitter than the call, because every hitter running their route is a live option. If an AI setter is setting, it picks among your calls from the pass quality and where the blockers are, the way a good setter does.
 - **Changing it mid-rally:**
-  - Switch to the setter (§4.1) to make the set yourself.
+  - Play the setter, or follow the ball (§4.1), to make the set yourself.
   - The HUD shows where the other team's blockers are standing, so you can set away from the block.
   - Pass quality limits the options, as in the real game. Fast tempos need a good pass.
 - **Defensive read:**
-  - When the ball crosses to the other side, you swipe or tap toward the hitter you think will get the set. Your front-row blockers lean or bunch that way, and the back row shifts.
+  - When the ball crosses to the other side, you push a thumb toward the hitter you think will get the set ([thumb controls](2026-11-30-thumb-controls-slow-time-design.md), §1). Your front-row blockers lean or bunch that way, and the back row shifts.
   - A right read raises your block and dig odds. A wrong read opens a gap the other hitter can kill.
   - The AI offense mixes its sets so reading pays off without being a sure thing.
   - The AI defense reads too, influenced by the pass quality and the calls the human has been making.
@@ -168,22 +162,22 @@ This is JD's direction, modeled on how the high-level game runs. The play catalo
   - These rules come from the spike, and the builder tunes them.
 - **Celebrations:** slow motion on the last moments of a kill, camera shake, a close-up of the hero, teammates mobbing, and big banners (KILL, ROOF, ACE...).
 - **Camera:**
-  - Behind the server for your own team's serve, with the server and the toss on screen. When the other team serves, behind your own back line looking at their server, so the serve comes at you, until your pass (playtest 5, JD). Swooping on attacks, and a wide sideline shot otherwise. Online, each phone sees its own side's view.
-  - The playtests showed the camera has to keep the other team's court visible during aimed touches, because you aim on it.
+  - In a match a person plays, behind their team for every touch, whoever has the ball, so directions never flip ([thumb controls](2026-11-30-thumb-controls-slow-time-design.md), §2, which also replaces the slow motion above with §3's). Online, each phone sees behind its own team. With nobody playing, the TV look: behind the server, swooping on attacks, and a wide sideline shot otherwise.
+  - The camera keeps the other team's court visible during aimed touches, because you aim at it.
 - **Readability (lessons from the playtests):**
   - A white arrow over the player you control right now.
-  - The switch strip of role tags along the bottom edge, with your current player lit.
   - Small role tags (OH, MB, OPP, S, L) over every player, because spots change with the rotation.
   - A white timing ring that turns green at the perfect moment.
-  - A white aim reticle with a line from the hitter.
+  - What you're choosing lit and the rest faint: the zone on their floor, the blockers' hands for a tool, or the hitter, lane and label for a set. The AI's choice, with no push, is dimmer than yours.
+  - A faint word over each bottom corner while a touch is yours (KILL and TIP, say), until you've made that touch well 5 times, and a faint ring under a thumb that's down. Nothing else sits along the bottom.
   - Faint markers where incoming balls will land.
-  - Set labels at the hitters.
+  - Set labels at the hitters, to read, not to touch.
   - Team colors only on jerseys. Each signal has one look, and no two signals share a color.
   - Players tell apart at a glance (JD, 2026-11-26), described under Players below.
 - **Haptics** on every touch, scaled by power and quality.
 - **Audio:** crowd, ball, net, and an original announcer voice with short, punchy lines. Where the sound comes from is the builder's call, within the anti-goals.
 - **Players (JD, 2026-11-26):** no two players on a team look alike, so they never run together on the court.
-  - **Jersey numbers** on the back and front, big enough to read at phone size, and on the shorts. Each roster has its own numbers, and the switch strip and huddle chips show the number next to the role tag (#7 OH).
+  - **Jersey numbers** on the back and front, big enough to read at phone size, and on the shorts. Each roster has its own numbers, and the huddle's tags show the number.
   - **Skin tones** across the full human range on every team, in both the men's and women's games.
   - **Heights and builds** like a real roster: middles and opposites tallest, liberos and setters often shortest. Roughly 1.78–2.08 m for men and 1.68–1.93 m for women, tuned for readability.
   - **Hair and gear:** hairstyles, headbands, sleeves, knee pads and shoe colors vary, so a player is recognizable even from the back.
@@ -195,7 +189,7 @@ This is JD's direction, modeled on how the high-level game runs. The play catalo
 
 ### 4.5 Tutorial
 
-The tutorial runs on first launch and can be replayed. It walks through one touch at a time in a scripted rally. As each touch comes up, the game drops into bullet time or pauses, shows the gesture, and waits for the player to do it. Then it repeats at full speed. It ends with a short real rally against easy bots. The huddle (picking your player, picking plays) and the defensive read get their own short lessons. The tutorial uses the "ball" pick, so you play every touch while you learn, then shows how to pick a position and switch. One short lesson pauses a serve-receive stack and shows how the team releases to its spots, so the role tags make sense. It's optional, for players who don't already know rotations.
+The tutorial runs on first launch and can be replayed. It walks through one touch at a time in a scripted rally. As each touch comes up, the game drops into bullet time or pauses, shows the move, and waits for the player to do it. Then it repeats at full speed. It ends with a short real rally against easy bots. The huddle (picking your player, picking plays) and the defensive read get their own short lessons. The tutorial uses the "ball" pick, so you play every touch while you learn, then shows how to pick a position. One short lesson pauses a serve-receive stack and shows how the team releases to its spots, so the role tags make sense. It's optional, for players who don't already know rotations.
 
 ### 4.6 Modes
 
@@ -203,7 +197,7 @@ The tutorial runs on first launch and can be replayed. It walks through one touc
 - **Local:**
   - One device runs the game. That's a phone, or the Apple TV as a shared court with phones as controllers.
   - Phones on the same Wi-Fi join by QR or link.
-  - **What a phone shows in TV mode (Claude's call):** a simple 2D top-down court. You tap or drag on it to aim, swipe for sets and reads, and see your prompts and timing ring. It also plays haptics and your own audio cues. The 3D court is drawn only on the TV.
+  - **What a phone shows in TV mode (Claude's call):** a simple 2D top-down court. You play it with the same two thumbs, and see your prompts and timing ring. It also plays haptics and your own audio cues. The 3D court is drawn only on the TV.
   - **TV plus online friends (Claude's call, milestone 3):** an Apple TV can also join an *online* match as a draw-only screen, the way Pounce's TV joins as `role=screen`. The phones in that living room play as online clients. The server is in charge either way, so this costs little.
 - **Online with friends:**
   - A private room through an invite link or QR.
@@ -259,13 +253,13 @@ Plays use the names US teams call (JD, 2026-11-26). There's no single official U
   - **Tandem:** the middle runs a 1 and another hitter comes right behind for a 2-height ball in the same spot.
   - **Slide-Red:** the middle slides while the opposite runs Red, so two attackers hit the right side.
 - **What you can call depends on the rotation and system.** Only hitters who can attack in this rotation get calls, back-row players only get back-row calls, and Dump only shows when the setter is in the front row.
-- **The pass decides what's live.** First-tempo calls (1, 31, Back 1, Hut, Bic) need a good pass. Off a bad pass they grey out, and the AI and your swipe fall back to the 4, 5, Pipe or D.
+- **The pass decides what's live.** First-tempo calls (1, 31, Back 1, Hut, Bic) need a good pass. Off a bad pass they grey out, and the AI and your push fall back to the 4, 5, Pipe or D.
 - **Men's and women's defaults** come from §4.7: for example 4, 1, 5 and Pipe for the men's game, and Go, Slide, Red and Pipe for the women's.
 
 **Shown on the court:**
 - **In the huddle:** the rotation diagram has a faint strip along the net numbered 1–9. Each hitter has a chip with their call ("31", "SLIDE", "BIC"). A white dashed line runs from their spot to where they'll take off, ending in a small arc over the net zone the set goes to. The arc's height shows the tempo, low for a quick and high for a 4 or 5, so you can see the play without knowing the numbers.
 - **Picking a call:** tap a hitter's chip to cycle through their calls, or tap a combination to set several at once. A long press shows a one-line meaning ("31: quick in the gap, zone 3").
-- **During the rally:** the set labels over the hitters show their calls ("SLIDE", "PIPE"), and the set compass shows the same names. A grey label means that call isn't live off this pass.
+- **During the rally:** the set labels over the hitters show their calls ("SLIDE", "PIPE"). A grey label means that call isn't live off this pass.
 - **Flavor:** before serve receive, the AI setter flashes their calls behind their back with original hand signs, as real setters do. It's for show and teaches nothing you need.
 - **Learning the names:** the tutorial's huddle lesson explains the 1–9 zones and three calls (4, 1, Pipe). A glossary of every call sits under "Team" next to the systems.
 - The look follows §4.4's readability rule: route lines and arcs are white, with tempo shown by height and never by color.
@@ -431,12 +425,12 @@ The order is Claude's proposal. Each milestone ends with JD playing it on device
 
 **Rotation**
 1. A light version with fixed spots, so each human's player kept one role (Claude's first call): simpler to read, but not the real game.
-2. **Real rotation, stacks and court movement:** **picked (JD).** It plays like the real game, and the role tags and set compass keep it readable.
+2. **Real rotation, stacks and court movement:** **picked (JD).** It plays like the real game, and the role tags and set labels keep it readable.
 
 **Control**
 1. Every touch is yours, with control following the ball (the spike's model): the most action, but you never feel like a position. It survives as the "ball" pick.
 2. One fixed player for the whole match: simple, but you may wait through rallies, and it fights real rotation.
-3. **Pick your player in the huddle, AI plays to your coaching, switch any time:** **picked (JD).** You choose your role, the strategy matters, and switching keeps you in the action.
+3. **Pick your player in the huddle, AI plays to your coaching:** **picked (JD).** You choose your role and the strategy matters. (Switching mid-rally was part of it until the radial huddle.)
 
 **Online model**
 1. **The server is in charge, clients predict and replay** (Rocket League / Overwatch style): **picked.** Instant local touches, the server stays authoritative, and the cost is the complexity of replaying.
@@ -461,7 +455,7 @@ The order is Claude's proposal. Each milestone ends with JD playing it on device
 - AI trait ranges, error rates, difficulty levels, and the catch-up's start point, curve and bound, within §4.9.
 - The roster generator's names, numbers, looks and height ranges, within §4.4.
 - The final play list and each play's exact tempo, height and approach route, within §4.8. The huddle's visual design, within §4.3 and §4.8.
-- The switch strip's exact look and the controller button mapping, within §4.1.
+- The controller's huddle buttons.
 - Each rotation's serve-receive pattern for the 5-1 and the 6-2, the base defense spots, and the footwork speeds, modeled on the high-level game.
 - The art and audio pipeline and sources, within the anti-goals.
 - How SpikeCore's state, packing and replay are organized internally.
