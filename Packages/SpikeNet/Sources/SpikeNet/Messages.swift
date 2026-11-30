@@ -45,7 +45,9 @@ public enum Wire {
     /// 2: disputes with the referee (`Phase.dispute`, `DynamicState.disputes`).
     /// 3: shots and the dump (`InputAction.release`, `.dump`), and `RallyNotes.tool`.
     /// 4: slow time (`DynamicState.step`, `.slow`); inputs and packets count real steps.
-    public static let version = 4
+    /// 5: big plays (`MatchSettings.bigPlays`, `DynamicState.bigPlays`, `RallyNotes.swing`, shapes of
+    /// slow time).
+    public static let version = 5
 
     public static func encode(_ m: Message) throws -> Data {
         Data([format] + (try BinaryEncoder().encode(m)))

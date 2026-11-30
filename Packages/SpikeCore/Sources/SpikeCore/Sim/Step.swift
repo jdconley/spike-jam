@@ -25,7 +25,7 @@ public func step(_ s: inout GameState, inputs: [PlayerInput], touches: (any Touc
     let ticks = s.slow.realStep(ofTick: s.tick + 1) <= s.step
     if ticks { s.tick += 1 }
     var events: [GameEvent] = []
-    let before = s.pending?.id
+    let before = s.pending
     for input in inputs { apply(input, &s, &events) }
     if ticks { playTick(&s, &events, touches) }
     Ownership.claim(&s, &events, before: before)

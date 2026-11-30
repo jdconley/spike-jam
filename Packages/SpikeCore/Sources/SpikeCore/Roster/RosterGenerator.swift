@@ -9,6 +9,9 @@ public enum RosterGenerator {
         }
     }
 
+    /// Athletes on a team's roster.
+    static let teamSize = 7
+
     static func heightRange(_ game: GameType) -> ClosedRange<Float> {
         switch game {
         case .mens: 1.78...2.08

@@ -73,6 +73,9 @@ public struct MatchSettings: Codable, Equatable, Sendable {
     /// "Keep it close": with humans on both sides, the catch-up nudges each
     /// side's bots (spec §4.9). Off by default.
     public var keepItClose = false
+    /// The plays that slow the match (thumb controls spec §3); with two phones,
+    /// the host's choice.
+    public var bigPlays: BigPlayMode = .off
 
     public init() {}
 
@@ -111,7 +114,7 @@ public struct MatchSettings: Codable, Equatable, Sendable {
 extension MatchSettings {
     enum CodingKeys: String, CodingKey {
         case gameType, tempo, pointsToWin, winBy, teams, firstServer, catchUp, seed
-        case difficulty, humanSides, keepItClose
+        case difficulty, humanSides, keepItClose, bigPlays
     }
 
     public init(from decoder: any Decoder) throws {
@@ -127,6 +130,7 @@ extension MatchSettings {
         difficulty = try c.decode(Difficulty.self, forKey: .difficulty)
         humanSides = Set(try c.decode([TeamSide].self, forKey: .humanSides))
         keepItClose = try c.decode(Bool.self, forKey: .keepItClose)
+        bigPlays = try c.decode(BigPlayMode.self, forKey: .bigPlays)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -142,5 +146,6 @@ extension MatchSettings {
         try c.encode(difficulty, forKey: .difficulty)
         try c.encode(humanSides.sorted { $0.rawValue < $1.rawValue }, forKey: .humanSides)
         try c.encode(keepItClose, forKey: .keepItClose)
+        try c.encode(bigPlays, forKey: .bigPlays)
     }
 }

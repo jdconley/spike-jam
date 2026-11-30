@@ -58,6 +58,21 @@ public struct MatchStats: Equatable, Sendable {
     public var grades: [Grade: Int] = [:]
     /// Times anyone caught fire.
     public var fires = 0
+    /// Big plays by kind, the rallies with at least one great dig, and perfect
+    /// passes.
+    public var bigPlays: [BigPlay.Kind: Int] = [:]
+    public var ralliesWithGreatDig = 0
+    public var dimes = 0
+    /// Digs of hard-driven balls, and great ones by their reach slack in
+    /// hundredths of a second, the limits apart.
+    public var hardDigs = 0
+    public var greatDigSlack: [Int: Int] = [:]
+
+    /// Big plays in the middle of a rally, per rally.
+    public var midRallyBigPlays: Double {
+        let n = bigPlays.filter { !$0.key.endsPoint }.values.reduce(0, +)
+        return rallies == 0 ? 0 : Double(n) / Double(rallies)
+    }
 
     /// The share of human touches graded `g`.
     public func gradeRate(_ g: Grade) -> Double {
@@ -120,6 +135,11 @@ public struct MatchStats: Equatable, Sendable {
         t.errors.merge(o.errors) { a, b in a.merging(b, uniquingKeysWith: +) }
         t.grades.merge(o.grades, uniquingKeysWith: +)
         t.fires += o.fires
+        t.bigPlays.merge(o.bigPlays, uniquingKeysWith: +)
+        t.ralliesWithGreatDig += o.ralliesWithGreatDig
+        t.dimes += o.dimes
+        t.hardDigs += o.hardDigs
+        t.greatDigSlack.merge(o.greatDigSlack, uniquingKeysWith: +)
         return t
     }
 }
@@ -141,15 +161,18 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
         // How the newest attack was struck.
         var shot = Shot.power
         var dumping = false
+        var dug = false
         for _ in 0..<maxTicks where s.phase != .matchOver {
             var inputs: [PlayerInput] = []
             for k in sims.indices { inputs += sims[k].inputs(for: s) }
+            let contact = s.pending
             for e in step(&s, inputs: inputs, touches: touches) {
                 switch e {
                 case .served:
+                    dug = false
                     stats.touches += 1
                     stats.serves += 1
-                case .touched(let kind, _, _):
+                case .touched(let kind, _, let q):
                     stats.touches += 1
                     switch kind {
                     case .attack:
@@ -157,7 +180,12 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                         shot = dumping ? .tip : .power
                         dumping = false
                         stats.shots[shot, default: 0] += 1
-                    case .dig: stats.digs += 1
+                    case .dig:
+                        stats.digs += 1
+                        if let c = contact, c.power >= Tuning.hardHit {
+                            stats.hardDigs += 1
+                            if q >= Tuning.greatDig { stats.greatDigSlack[Int((c.slack * 100).rounded(.down)), default: 0] += 1 }
+                        }
                     case .block: stats.blockTouches += 1
                     default: break
                     }
@@ -193,6 +221,13 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                 case .erred(let kind, _, let error): stats.errors[kind, default: [:]][error, default: 0] += 1
                 case .judged(_, let grade): stats.grades[grade, default: 0] += 1
                 case .fire(_, let on): if on { stats.fires += 1 }
+                case .bigPlay(let p):
+                    stats.bigPlays[p.kind, default: 0] += 1
+                    if p.kind.pool == .dig && !dug {
+                        dug = true
+                        stats.ralliesWithGreatDig += 1
+                    }
+                case .dime: stats.dimes += 1
                 case .liberoIn, .matchWon, .window: break
                 }
                 if case .touched(.set, let who, _) = e,

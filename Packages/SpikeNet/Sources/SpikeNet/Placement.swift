@@ -17,9 +17,10 @@ public struct NetInput: Codable, Equatable, Sendable {
 /// When the host plays an input (spec §5.3: timing is judged in the toucher's favour). A touch is
 /// judged against the contact as its toucher saw it: if the host's contact comes later or sooner
 /// than the toucher's phone predicted (another human's touch before it went differently), the
-/// input moves with it, up to `ServerLoop.rewindCap`. One that comes before its contact is open
-/// on the host (a block jump for a set the host hasn't seen leave yet) waits for it, as long as
-/// the cap.
+/// input moves with it, up to `ServerLoop.rewindCap`, and as far again as a big play its toucher
+/// hadn't heard of put the contact off: they played the ball as they saw it, and it waits for the
+/// ball. One that comes before its contact is open on the host (a block jump for a set the host
+/// hasn't seen leave yet) waits for it, as long as the cap.
 ///
 /// The host and every guest's prediction place inputs the same way, so they agree.
 public enum Placement {
@@ -34,7 +35,7 @@ public enum Placement {
         guard let id = i.input.contact, let seen = i.seen else { return i.input }
         guard let now = contactStep(id, s) else { return nil }
         var p = i.input
-        p.tick += min(max(now - seen, -ServerLoop.capSteps), ServerLoop.capSteps)
+        p.tick += min(max(now - seen, -ServerLoop.capSteps), ServerLoop.capSteps + s.bigPlayStall(to: id))
         return p
     }
 
