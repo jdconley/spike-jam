@@ -192,6 +192,12 @@ enum SceneMapping {
         return s
     }
 
+    /// How high a jump is at play time `drawnTick`, in ticks: it runs on between ticks.
+    static func height(_ m: Motion, drawnTick: Double) -> Float {
+        let tick = Int(drawnTick.rounded(.down))
+        return lerp(m.height(atTick: tick), m.height(atTick: tick + 1), Float(drawnTick - Double(tick)))
+    }
+
     /// Where the ball is drawn at `time`: on its flight, held at the landing once the flight is
     /// over; nil when there is no ball in play.
     static func ballPosition(_ flight: Flight?, at time: Double) -> SIMD3<Float>? {

@@ -23,8 +23,8 @@ extension LocalOwnership {
     func isAiming(in s: GameState) -> Bool { aimWindow(in: s) != nil }
 }
 
-/// A touch the local human owns (spec §4.1: decided as the flight toward it starts), from its
-/// `.window` event.
+/// A touch the local human owns (spec §4.1: decided as the flight toward it starts): opened by its
+/// `.window` event or, without one, by the state, which it follows.
 struct OwnedWindow: Equatable, Sendable {
     var id: ContactID
     var kind: TouchKind
@@ -50,8 +50,8 @@ struct OwnedWindow: Equatable, Sendable {
     }
 }
 
-/// The real ownership (spec §4.1, §5.3): the local human, the windows SpikeCore opened for them
-/// (`GameEvent.window`) that are still open in the state, and who they control (`controlled(by:)`).
+/// The real ownership (spec §4.1, §5.3): the local human, the windows open for them
+/// (from `GameEvent.window` and the state), and who they control (`controlled(by:)`).
 /// Fed the live client loop's events each frame with `observe`.
 @MainActor
 final class HumanOwnership: LocalOwnership {
@@ -95,18 +95,7 @@ final class HumanOwnership: LocalOwnership {
                 break
             }
         }
-        reopen(in: s, human)
-        // A slow-down moves what's still to come.
-        for id in open.keys {
-            if let step = s.contactStep(of: id) { open[id]!.contactStep = step }
-        }
-        let live = Self.openContacts(s)
-        for (id, w) in open where !live.contains(id) {
-            var closed = w
-            closed.closedStep = s.step
-            recent.append(closed)
-            open[id] = nil
-        }
+        follow(s, human)
         let keep = s.step - Int(Self.recentSeconds * Double(Tuning.stepsPerSecond))
         // A guest's step can slip back a few; a new match's starts over.
         recent.removeAll { ($0.closedStep ?? s.step) < keep || $0.closedStep! > s.step + Tuning.stepsPerSecond }
@@ -114,21 +103,54 @@ final class HumanOwnership: LocalOwnership {
         grades = grades.filter { known.contains($0.key) }
     }
 
-    /// Opens the windows `s` says are this human's and no event opened. A teammate's guessed
-    /// touch opens a window, the host takes it back, and when it opens again the networked loop doesn't
-    /// always have the event.
-    private func reopen(in s: GameState, _ human: HumanID) {
-        var theirs: [(id: ContactID, kind: TouchKind, step: Int)] = []
-        if let c = s.pending, let kind = c.kind, kind != .block, c.owner == human, s.phase == .rally {
-            theirs.append((c.id, kind, s.contactStep(c)))
+    /// Makes the open windows the ones `s` has for this human, as a guest's corrected prediction can move
+    /// them without an event: a contact's number goes to another touch, or to nobody's (a shank); its
+    /// athlete or its time changes; or it opens again after a teammate's guessed touch was taken back, and
+    /// the networked loop doesn't always have the event.
+    private func follow(_ s: GameState, _ human: HumanID) {
+        let mine = Self.contacts(of: human, in: s)
+        for (id, w) in open where !mine.contains(where: { $0.id == id && $0.kind == w.kind }) {
+            var closed = w
+            closed.closedStep = s.step
+            recent.append(closed)
+            open[id] = nil
         }
-        if let w = s.notes.block, w.owner == human { theirs.append((w.id, .block, s.slow.realStep(ofTick: w.attackTick))) }
-        for t in theirs where t.id != .none && open[t.id]?.kind != t.kind {
-            let before = recent.last { $0.id == t.id && $0.kind == t.kind }
-            recent.removeAll { $0.id == t.id }
-            open[t.id] = OwnedWindow(id: t.id, kind: t.kind, contactStep: t.step, athlete: Self.athlete(for: t.id, s),
-                                     openedStep: before?.openedStep ?? s.step, tossed: t.kind == .serve && s.serveToss != nil)
+        for c in mine {
+            if open[c.id] != nil {
+                open[c.id]!.contactStep = c.step
+                open[c.id]!.athlete = c.athlete
+            } else if !c.held {
+                let before = recent.last { $0.id == c.id && $0.kind == c.kind }
+                recent.removeAll { $0.id == c.id }
+                open[c.id] = OwnedWindow(id: c.id, kind: c.kind, contactStep: c.step, athlete: c.athlete,
+                                         openedStep: before?.openedStep ?? s.step, tossed: c.kind == .serve && s.serveToss != nil)
+            }
         }
+    }
+
+    /// A contact `human` has still to play.
+    private struct Coming {
+        var id: ContactID
+        var kind: TouchKind
+        var step: Int
+        var athlete: AthleteID?
+        /// Behind a block: its window isn't open yet.
+        var held: Bool
+    }
+
+    /// Those in `s`: the block window, the pending touch and the dig held behind a block.
+    private static func contacts(of human: HumanID, in s: GameState) -> [Coming] {
+        var out: [Coming] = []
+        if let w = s.notes.block, w.owner == human, w.id != .none {
+            out.append(Coming(id: w.id, kind: .block, step: s.slow.realStep(ofTick: w.attackTick), athlete: w.athlete, held: false))
+        }
+        for (c, held) in [(s.pending, false), (s.notes.afterBlock, true)] {
+            guard let c, let kind = c.kind, c.owner == human, c.id != .none, !out.contains(where: { $0.id == c.id }) else { continue }
+            // A block's own contact is its window's, above.
+            let step = s.contactStep(of: c.id) ?? s.contactStep(c)
+            out.append(Coming(id: c.id, kind: kind, step: step, athlete: c.athlete, held: held || kind == .block || s.phase != .rally))
+        }
+        return out
     }
 
     /// Forgets everything, as at the start of a new match.
@@ -136,12 +158,6 @@ final class HumanOwnership: LocalOwnership {
         open = [:]
         recent = []
         grades = [:]
-    }
-
-    /// The contacts still to come in `s`: the pending one, the dig held behind a block, and the
-    /// human block window.
-    static func openContacts(_ s: GameState) -> Set<ContactID> {
-        Set([s.pending?.id, s.notes.afterBlock?.id, s.notes.block?.id].compactMap { $0 }.filter { $0 != .none })
     }
 
     static func athlete(for id: ContactID, _ s: GameState) -> AthleteID? {

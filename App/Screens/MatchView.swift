@@ -410,25 +410,23 @@ final class MatchHost {
         replace()
     }
 
-    /// The guest's loop moved on to a new match by itself: start the drawing over.
+    /// The guest's loop moved on to a new match by itself.
     private func startedOver(_ client: any ClientLoop) {
-        overSince = nil
-        reportedOver = false
-        presentation.reset()
-        officials.reset()
-        squeaks.reset()
-        ownership.reset()
-        pad?.reset()
-        glow.reset()
-        glowView.reset()
-        director.reset(to: client.current)
+        startOver(client)
         onNewMatch?()
     }
 
     private func replace() {
+        let client = makeClient(settings, humans)
+        startOver(client)
+        loop?.replace(client: client)
+        if let sticks, mode.robotPlays { demo = DemoThumbs(sticks: sticks, ownership: ownership) }
+    }
+
+    /// Starts the drawing over for `client`'s new match.
+    private func startOver(_ client: any ClientLoop) {
         overSince = nil
         reportedOver = false
-        let client = makeClient(settings, humans)
         presentation.reset()
         officials.reset()
         squeaks.reset()
@@ -436,9 +434,8 @@ final class MatchHost {
         pad?.reset()
         glow.reset()
         glowView.reset()
+        hud.startOver()
         director.reset(to: client.current)
-        loop?.replace(client: client)
-        if let sticks, mode.robotPlays { demo = DemoThumbs(sticks: sticks, ownership: ownership) }
     }
 
     private func relayout() {
@@ -518,8 +515,11 @@ final class MatchHost {
         frame.shownEvents = f.events.map(\.event)
         frame.sticks = sticks?.sticks ?? [:]
         hud.update(frame)
-        let shown = SceneMapping.interpolated(prev: f.prev, cur: f.cur, alpha: f.alpha)
-        let lit = pad.map { glow.frame(live: live, drawn: shown, ownership: ownership, choice: $0.choice, time: realTime) }
+        let lit = pad.map { pad in
+            let drawn = SceneMapping.interpolated(prev: f.prev, cur: f.cur, alpha: f.alpha)
+            return glow.frame(live: live, drawn: drawn, drawnTick: f.time / Tuning.dt, ownership: ownership, choice: pad.choice,
+                              time: realTime)
+        }
         glowView.update(lit ?? GlowState(), view: view)
         let canSkip = human != nil && scenePlay.map { skipped != $0.dispute.startTick } == true
         argument.update(scenePlay, drawn: f.cur, view: view, canSkip: canSkip)

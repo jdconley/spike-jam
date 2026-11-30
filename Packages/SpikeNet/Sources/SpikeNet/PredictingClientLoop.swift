@@ -461,6 +461,7 @@ public final class PredictingClientLoop {
             return
         }
         corrections += 1
+        // A window already open in `host` isn't announced: no step replayed from here opens it. Go by the state.
         let old = picture
         replay(from: Entry(state: host, waiting: waitingNow, before: Self.tickBefore(host)), to: to)
         if old.current.step == predicted.step { smoother.correct(from: old, to: picture, at: realTime) }

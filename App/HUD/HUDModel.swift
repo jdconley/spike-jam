@@ -461,6 +461,17 @@ final class HUDModel {
         set(\.followsBall, human.flatMap { s.human($0) }.map { (pendingPick ?? $0.current) == .ball } ?? false)
     }
 
+    /// A new match: its clock starts over, so what was timed on the last one's would stay up.
+    func startOver() {
+        set(\.banner, nil)
+        set(\.flashes, [])
+        set(\.thumbs, [])
+        set(\.slow, 0)
+        shown = nil
+        meaningFor = nil
+        now = 0
+    }
+
     /// Assigns only on change, so SwiftUI redraws only what moved.
     func set<T: Equatable>(_ path: ReferenceWritableKeyPath<HUDModel, T>, _ value: T) {
         if self[keyPath: path] != value { self[keyPath: path] = value }

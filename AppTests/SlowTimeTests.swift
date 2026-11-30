@@ -327,10 +327,10 @@ private struct Drawn {
     }
 
     /// Two teammates on a lossy link at Easy: whenever the state says a touch is this phone's, its window is
-    /// open, however the prediction was corrected since it opened. (A teammate's guessed touch can open it,
+    /// open, and no other is, however the prediction was corrected since it opened. (A teammate's guessed touch can open it,
     /// turn out late, and open it again.)
     @Test func everyTouchOfYoursHasItsWindow() {
-        var missing: [String] = [], frames = 0, corrections = 0
+        var missing: [String] = [], phantoms: [String] = [], strangers: [String] = [], frames = 0, corrections = 0
         for seed in UInt64(21)...26 {
             var settings = MatchSettings()
             settings.seed = seed
@@ -342,7 +342,7 @@ private struct Drawn {
             for k in 0..<2 {
                 let end = net.endpoint()
                 // The hosting phone's own, and a guest's.
-                net.setLink(k == 0 ? .perfect : .init(oneWayDelay: 0.01, jitter: 0.02, loss: 0.01), between: end.id, and: host.id)
+                net.setLink(k == 0 ? .perfect : .init(oneWayDelay: seed % 2 == 0 ? 0.01 : 0.04, jitter: 0.02, loss: 0.01), between: end.id, and: host.id)
                 let human = server.admit(end.id, team: .home)
                 let loop = PredictingClientLoop(transport: end, server: host.id, human: human, settings: server.state.settings,
                                                 startStep: server.state.step)
@@ -364,13 +364,96 @@ private struct Drawn {
                         frames += 1
                         if p.ownership.open[c]?.kind != kind { missing.append("\(seed) \(kind) \(c.raw) at \(s.step)") }
                     }
+                    for (id, w) in p.ownership.open where !Self.isOpen(w, id, p.human, s) {
+                        phantoms.append("\(seed) \(w.kind) \(id.raw) at \(s.step)")
+                    }
+                    for (id, w) in p.ownership.open where w.athlete != HumanOwnership.athlete(for: id, s) {
+                        strangers.append("\(seed) \(w.kind) \(id.raw) at \(s.step)")
+                    }
                 }
             }
             corrections += phones.reduce(0) { $0 + $1.loop.corrections }
         }
-        print("windows: \(frames) frames, \(corrections) corrections, \(missing.count) without")
+        print("windows: \(frames) frames, \(corrections) corrections, \(missing.count) without, \(phantoms.count) phantoms, \(strangers.count) of someone else")
         #expect(missing.isEmpty, "\(missing.prefix(5))")
+        #expect(phantoms.isEmpty, "\(phantoms.prefix(5))")
+        #expect(strangers.isEmpty, "\(strangers.prefix(5))")
         #expect(frames > 1000 && corrections > 20)
+    }
+
+    /// Whether `s` still has `w` to come for `human`.
+    private static func isOpen(_ w: OwnedWindow, _ id: ContactID, _ human: HumanID, _ s: GameState) -> Bool {
+        if w.kind == .block { return s.notes.block?.id == id && s.notes.block?.owner == human || s.pending?.id == id && s.pending?.kind == .block }
+        return [s.pending, s.notes.afterBlock].contains { $0?.id == id && $0?.owner == human && $0?.kind == w.kind }
+    }
+
+    /// A correction that gives a contact's number to a touch that's nobody's (a shank), a teammate's, or of
+    /// another kind closes the window; and one that gives it to another of your players follows it.
+    @Test func aCorrectedContactClosesItsWindow() throws {
+        for change in 0..<3 {
+            let rig = WindowRig()
+            let w = rig.open(.set, 4, athlete: rig.home(.z2))
+            rig.s.pending!.athlete = rig.home(.z3)
+            rig.ownership.observe([], in: rig.s)
+            #expect(rig.ownership.open[w.id]?.athlete == rig.home(.z3))
+            switch change {
+            case 0:
+                rig.s.pending!.owner = nil
+                rig.s.pending!.kind = nil
+            case 1: rig.s.pending!.owner = HumanID(raw: 2)
+            default: rig.s.pending!.kind = .block
+            }
+            rig.ownership.observe([], in: rig.s)
+            #expect(rig.ownership.next == nil && rig.ownership.window(w.id)?.closedStep == rig.s.step)
+            rig.update()
+            let hud = HUDModel(human: soloHuman, ownership: rig.ownership)
+            hud.update(HUDModel.Frame(live: rig.s, view: rig.view))
+            #expect(hud.ring == nil)
+        }
+        // The touch that comes is felt, whoever of yours makes it.
+        let rig = WindowRig()
+        let w = rig.open(.set, 4, athlete: rig.home(.z2))
+        let setter = rig.home(.z3)
+        rig.s.pending!.athlete = setter
+        rig.ownership.observe([], in: rig.s)
+        rig.closeAll()
+        let pulses = Haptics.pulses(for: [FeltEvent(event: .judged(w.id, .perfect)), FeltEvent(event: .touched(.set, setter, quality: 0.2))],
+                                    ownership: rig.ownership, in: rig.s)
+        #expect(pulses.map(\.style) == [.rigid])
+    }
+
+    /// A tool's hands rise with the blocker, between ticks too.
+    @Test func handsRiseBetweenTicks() throws {
+        var m = Motion(pos: .zero)
+        m.jump = Jump(startTick: 600, durationTicks: 36, height: 0.6)
+        let a = SceneMapping.height(m, drawnTick: 605), b = SceneMapping.height(m, drawnTick: 606)
+        #expect(a == m.height(atTick: 605) && b == m.height(atTick: 606) && b > a)
+        #expect(abs(SceneMapping.height(m, drawnTick: 605.5) - (a + b) / 2) < 1e-5)
+        #expect(SceneMapping.height(m, drawnTick: 590) == 0 && SceneMapping.height(m, drawnTick: 700.5) == 0)
+
+        let rig = WindowRig()
+        rig.open(.attack, 4, athlete: rig.home(.z4))
+        for id in rig.s.motion.keys { rig.s.motion[id]!.jump = Jump(startTick: 590, durationTicks: 36, height: 0.6) }
+        rig.update()
+        rig.pad.down(.soft, at: rig.clock(rig.s.realTime))
+        func hands(_ tick: Double) throws -> Float {
+            var g = AimGlow()
+            let glow = g.frame(live: rig.s, drawn: rig.s, drawnTick: tick, ownership: rig.ownership, choice: rig.pad.choice, time: 10)
+            return try #require(glow.blockers.first).hands.y
+        }
+        let low = try hands(599), mid = try hands(599.5), high = try hands(600)
+        #expect(low < mid && mid < high)
+    }
+
+    /// A new match starts with nothing of the last one's on the HUD: its clock is back at the start, and
+    /// what was up would stay until it caught up.
+    @Test func aRematchClearsTheHUD() {
+        let match = MatchHost(mode: .solo(StartChoices().matchSettings(seed: 1)))
+        match.hud.banner = HUDModel.Banner(text: "KILL", hot: false, serial: 1, until: 300)
+        match.hud.flashes = [HUDModel.Flash(id: 1, text: "GOOD", perfect: false, at: .zero, until: 300)]
+        match.hud.slow = 0.5
+        match.playAgain()
+        #expect(match.hud.banner == nil && match.hud.flashes.isEmpty && match.hud.slow == 0)
     }
 
     // MARK: The thumbs and the ring
