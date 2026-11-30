@@ -376,11 +376,16 @@ extension Tuning {
     /// it, so it's slowest, a tenth of full speed, as the ball lands.
     static let bigPlayPointTicks = 27
     static let bigPlayLeadTicks = 13
-    /// The rate of play off a touch, of the return, and the slowest a flight too
-    /// short for those makes either.
-    static let bigPlayRate: Double = 0.12
-    static let bigPlayReturnRate: Double = 0.27
-    static let bigPlaySlowest: Double = 0.09
+    /// Real steps a play tick takes off a touch, and as the camera returns, if
+    /// there's play time for that; the most any takes, time to decide included,
+    /// in a flight too short for it (a rate of 0.0625); and the real steps of
+    /// the shortest play and return (one tick) a flight too short even for that
+    /// has.
+    static let bigPlayStepsPerTick = 9
+    static let bigPlayReturnStepsPerTick = 4
+    static let bigPlaySlowest = 16
+    static let bigPlayShortestSteps = 24
+    static let bigPlayShortestReturn = 18
     /// Big plays in the middle of one rally, at most.
     public static let bigPlaysPerRally = 3
 

@@ -88,8 +88,9 @@ public enum Ownership {
             opened.append((c.id, kind, owner, c.tick))
         }
         let decided = opened.filter { $0.kind != .serve }.map { (kind: $0.kind, tick: $0.tick) }
-        let back = BigPlays.look(&s, &events, was: was, made: made, then: decided)
-        decisionTime(decided.map { SlowTime.slowEnd($0.kind, contact: $0.tick, now: s.tick) }, after: back, &s)
+        if !BigPlays.look(&s, &events, was: was, made: made, then: decided) {
+            decisionTime(decided.map { SlowTime.slowEnd($0.kind, contact: $0.tick, now: s.tick) }, &s)
+        }
         for w in opened {
             events.append(.window(w.id, w.kind, owner: w.owner, contactStep: s.slow.realStep(ofTick: w.tick)))
         }
@@ -97,11 +98,11 @@ public enum Ownership {
 
     /// Humans' windows opened on the flight starting now, whose slow parts would
     /// end at `ends`: the flight takes the level's extra once, however many they
-    /// are, and is at full speed by the first of them. After a big play it starts
-    /// as the camera is back, on play tick `back`.
-    static func decisionTime(_ ends: [Int], after back: Int?, _ s: inout GameState) {
+    /// are, and is at full speed by the first of them. (After a big play it's the
+    /// play's: `PlayPlan`.)
+    static func decisionTime(_ ends: [Int], _ s: inout GameState) {
         guard let end = ends.min() else { return }
-        s.slow.decide(from: back ?? s.tick, to: end, s.settings.difficulty, afterPlay: back != nil)
+        s.slow.decide(from: s.tick, to: end, s.settings.difficulty)
     }
 
     static func owned(_ c: PendingContact, _ s: GameState) -> HumanID? {
