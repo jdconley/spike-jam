@@ -39,6 +39,9 @@ final class CourtScene {
     /// Poses that take over from the match's, for players arguing a call (`ArgumentPlayer`):
     /// they face the first referee's stand once they've stopped there.
     var overrides: [AthleteID: SceneMapping.PoseChoice] = [:]
+    /// Poses for players with their feet on the floor and nothing to do, once a big play has won the point:
+    /// the winners cheer and the losers can't believe it.
+    var reactions: [AthleteID: SceneMapping.PoseChoice] = [:]
 
     init(arView: ARView, style: ArtStyle = .placeholder) {
         self.style = style
@@ -124,7 +127,11 @@ final class CourtScene {
                 gait: m.gait, velocity: m.vel, jump: m.jump, tick: cur.tick,
                 contact: SceneMapping.contact(for: id, in: cur, drawnTick: drawnTick), inRally: inRally,
                 nearNet: abs(m.pos.x) < 1.4, arriveByTick: m.arriveByTick, drawnTick: drawnTick)
-            if let override { choice = override }
+            if let override {
+                choice = override
+            } else if let reaction = reactions[id], !inRally, lift < 0.02, SceneMapping.lerp(before.vel, m.vel, a).length < 0.8 {
+                choice = reaction
+            }
             if choice.pose == .passPlatform || choice.pose == .setHands {
                 holds[id] = (choice, t + 0.25)
             } else if let h = holds[id], t < h.until, !(m.jump?.isAirborne(atTick: cur.tick) ?? false) {
@@ -168,6 +175,9 @@ final class CourtScene {
         } else if let last = lastBall {
             // Dead ball: it lies where it came down.
             p = [last.x, SceneMapping.ballRadius, last.z]
+        } else if let play = cur.bigPlay, play.kind.endsPoint {
+            // A phone that has just joined.
+            p = [play.spot.x, SceneMapping.ballRadius, play.spot.z]
         }
         lastBall = p
         guard let p else {

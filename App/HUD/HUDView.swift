@@ -61,9 +61,20 @@ struct HUDView: View {
                     .transition(.scale(scale: 2.2).combined(with: .opacity))
                     .allowsHitTesting(false)
             }
+            if let w = model.bigWord {
+                let box = HUDModel.wordRect(w, layout.size)
+                BigWordText(word: w, width: layout.size.width * 0.9)
+                    .position(x: box.midX, y: box.midY)
+                    .id(w.serial)
+                    .transition(.asymmetric(insertion: .scale(scale: 0.1).combined(with: .opacity),
+                                            removal: .scale(scale: 1.5).combined(with: .opacity)))
+                    .allowsHitTesting(false)
+            }
         }
         .frame(width: layout.size.width, height: layout.size.height)
         .animation(.spring(response: 0.25, dampingFraction: 0.55), value: model.banner?.serial)
+        .animation(.spring(response: 0.26, dampingFraction: 0.5), value: model.bigWord?.serial)
+        .animation(.spring(response: 0.26, dampingFraction: 0.7), value: model.bigWord?.high)
     }
 }
 
@@ -136,6 +147,52 @@ private struct BannerText: View {
     }
 }
 
+/// A big play's word: comic letters, inked all round, in the play's colors.
+private struct BigWordText: View {
+    let word: HUDModel.BigWord
+    let width: CGFloat
+
+    /// Round the letters.
+    private static let ink: [CGSize] = (0..<12).map { i in
+        let a = Double(i) / 12 * 2 * .pi
+        return CGSize(width: 5 * cos(a), height: 5 * sin(a))
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(Self.ink.enumerated()), id: \.offset) { _, o in letters.foregroundStyle(.black).offset(o) }
+            letters.foregroundStyle(.black).offset(x: 7, y: 8)
+            letters.foregroundStyle(LinearGradient(colors: Self.colors(word.pool), startPoint: .top, endPoint: .bottom))
+        }
+        .frame(width: width)
+        .rotationEffect(.degrees(word.tilt))
+        .accessibilityElement()
+        .accessibilityLabel(word.text)
+        .accessibilityIdentifier("bigWord")
+    }
+
+    private var letters: some View {
+        Text(word.text)
+            .font(.system(size: HUDModel.wordSize, weight: .black, design: .rounded).italic())
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+    }
+
+    static func colors(_ pool: BigPlay.Kind.Pool) -> [Color] {
+        func c(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
+        return switch pool {
+        case .power: [c(1, 0.95, 0.3), c(1, 0.5, 0.08), c(0.95, 0.15, 0.12)]
+        case .soft: [.white, c(0.62, 0.9, 1), c(0.35, 0.65, 1)]
+        case .tool: [c(0.6, 1, 0.95), c(0.35, 0.6, 1), c(0.62, 0.3, 0.96)]
+        case .stuff: [c(1, 0.85, 0.35), c(0.98, 0.35, 0.2), c(0.7, 0.12, 0.14)]
+        case .touch: [.white, c(0.5, 0.95, 1), c(0.1, 0.7, 0.9)]
+        case .ace: [c(1, 1, 0.5), c(0.65, 0.95, 0.2), c(0.15, 0.75, 0.3)]
+        case .dig: [.white, c(0.45, 0.85, 1), c(0.15, 0.4, 0.98)]
+        case .butter: [c(1, 0.98, 0.75), c(1, 0.85, 0.25), c(0.98, 0.65, 0.08)]
+        }
+    }
+}
+
 /// The signals drawn over the court each frame, in one Canvas so 12 tags at 120 Hz stay cheap.
 private struct HUDCanvas: View {
     let model: HUDModel
@@ -183,8 +240,8 @@ private struct HUDCanvas: View {
                              lineWidth: ring.perfect ? 3 : 2.5)
             }
             for flash in model.flashes {
-                let text = ctx.resolve(Text(flash.text).font(.system(size: 18, weight: .black).italic())
-                    .foregroundStyle(flash.perfect ? HUDStyle.perfect : .white))
+                let text = ctx.resolve(Text(flash.text).font(.system(size: flash.dime ? 26 : 18, weight: .black).italic())
+                    .foregroundStyle(flash.dime ? HUDStyle.gold : flash.perfect ? HUDStyle.perfect : .white))
                 var shadow = ctx
                 shadow.opacity = flash.opacity
                 shadow.addFilter(.shadow(color: .black, radius: 2))

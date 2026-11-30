@@ -242,9 +242,10 @@ final class ActionPad {
         case .set:
             if c.dump {
                 send(.dump(contact: w.id, aim: c.aim?.spot), time)
-            } else if let hitter = c.hitter {
+            } else if c.pushed, let hitter = c.hitter {
                 send(.setTo(contact: w.id, hitter: hitter), time)
             } else {
+                // Not aimed, so no BUTTER!: the match sets the one that's lit (`AutoAim.hitter`).
                 send(.tap(contact: w.id), time)
             }
         case .block:

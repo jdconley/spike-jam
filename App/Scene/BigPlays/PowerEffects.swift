@@ -1,0 +1,289 @@
+import CoreGraphics
+import RealityKit
+import simd
+import SpikeArt
+import SpikeCore
+
+// Hard kills and bounces.
+
+/// The floor cracks open where it lands, chunks fly, and a shock ring runs out.
+final class CraterEffect: PooledEffect {
+    private let hole: ModelEntity, lip: ModelEntity
+    private let cracks: [ModelEntity], chunks: [ModelEntity], rings: [ModelEntity], shards: [ModelEntity]
+    private var throwing: [(way: SIMD3<Float>, spin: SIMD3<Float>, size: Float)] = []
+
+    init() {
+        hole = EffectKit.flat(.slab(LowPolyMesh.burst(points: 11, inner: 0.74, outer: 0.98, seed: 3), depth: 0.02), FX.hole)
+        lip = EffectKit.flat(.slab(LowPolyMesh.burst(points: 11, inner: 0.92, outer: 1.2, seed: 3), depth: 0.012), FX.ink)
+        cracks = EffectKit.many(9, EffectKit.flat(.slab(LowPolyMesh.crack, depth: 0.014), FX.hole))
+        chunks = EffectKit.many(11, EffectKit.toon(.box([0.42, 0.34, 0.16], center: [0, 0.08, 0]), [0.93, 0.6, 0.3], outline: 0.02))
+        rings = EffectKit.many(2, EffectKit.clear(.hoop(inner: 0.84, outer: 1), FX.white))
+        shards = EffectKit.many(14, EffectKit.toon(.box([0.2, 0.14, 0.16]), [0.8, 0.48, 0.22], outline: 0.016))
+        super.init(.crater)
+        for e in [lip, hole] + cracks + chunks + rings + shards { _ = add(e) }
+        var s = Scatter(11)
+        throwing = shards.map { _ in (s.up(1.1) * s.pick(1.6...3.4), [s.signed(), s.signed(), s.signed()], s.pick(0.6...1.2)) }
+    }
+
+    override func frame(_ u: Double) {
+        let at = stage.spot, land = stage.landsAt
+        let open = Curve.pop(u, land, land + 0.07), gone = Curve.gone(u)
+        lip.put(at + [0, 0.006, 0], scale: [open * gone * 1.05, 1, open * gone * 1.05])
+        hole.put(at + [0, 0.012, 0], scale: [open * gone, 1, open * gone])
+        for (i, c) in cracks.enumerated() {
+            let a = Float(i) / Float(cracks.count) * 2 * .pi + (i % 2 == 0 ? 0.2 : -0.1)
+            let grow = Curve.out(u, land + 0.01, land + 0.16) * gone * (i % 2 == 0 ? 1.5 : 1.05)
+            c.put(at + [cosf(a) * 0.7, 0.009, -sinf(a) * 0.7], scale: [grow, 1, min(grow, 1)], turn: .turn(a))
+        }
+        for (i, c) in chunks.enumerated() {
+            let a = (Float(i) + 0.5) / Float(chunks.count) * 2 * .pi
+            let rise = Curve.pop(u, land + 0.015, land + 0.12) * gone
+            let out = SIMD3<Float>(sinf(a), 0, cosf(a))
+            c.put(at + out * 0.98 - [0, 0.04, 0], scale: rise * (i % 3 == 0 ? 1.15 : 0.85),
+                  turn: .turn(a) * .turn(0.55, [1, 0, 0]))
+        }
+        for (i, r) in rings.enumerated() {
+            let t = Curve.out(u, land + 0.02 + 0.06 * Double(i), land + 0.36 + 0.06 * Double(i))
+            r.fade((1 - t) * 0.95)
+            let size = t > 0 && t < 1 ? 0.8 + t * 3.6 : 0
+            r.put(at + [0, 0.02, 0], scale: [size, 1, size])
+        }
+        let t = Float(max(u - land, 0) * stage.seconds)
+        for (e, s) in zip(shards, throwing) {
+            guard t > 0 else { e.hide(); continue }
+            var p = at + s.way * t * 1.15 + [0, -2.4 * t * t, 0]
+            p.y = max(p.y, 0.06)
+            // Never in front of the ball: it lies at the spot.
+            let away = simd_normalize(SIMD3<Float>(s.way.x, 0, s.way.z))
+            e.put(p + away * 0.5, scale: s.size * gone, turn: .turn(t * 5, simd_normalize(s.spin + [0.01, 0.02, 0])))
+        }
+    }
+}
+
+/// A fire trail, from a low camera swinging round the ball.
+final class CometEffect: PooledEffect {
+    private let flames: [ModelEntity], cores: [ModelEntity], embers: [ModelEntity], ring: ModelEntity, tongues: [ModelEntity]
+
+    init() {
+        flames = EffectKit.many(6, EffectKit.flat(.sphere(radii: [0.3, 0.3, 0.3], segments: 12, rings: 8), FX.red, outline: 0.02))
+            + EffectKit.many(6, EffectKit.flat(.sphere(radii: [0.3, 0.3, 0.3], segments: 12, rings: 8), FX.orange, outline: 0.02))
+        cores = EffectKit.many(8, EffectKit.flat(.sphere(radii: [0.2, 0.2, 0.2], segments: 10, rings: 7), FX.yellow))
+        embers = EffectKit.many(12, EffectKit.flat(.extruded(LowPolyMesh.star(points: 4, inner: 0.03, outer: 0.11), depth: 0.02), FX.yellow))
+        ring = EffectKit.clear(.hoop(inner: 0.8, outer: 1), FX.orange)
+        tongues = EffectKit.many(9, EffectKit.flat(.drop(radius: 0.17, height: 0.75), FX.orange, outline: 0.02))
+        super.init(.comet)
+        for e in flames + cores + embers + [ring] + tongues { _ = add(e) }
+    }
+
+    private var tail: SIMD3<Float> = [0, 1, 0]
+
+    override func frame(_ u: Double) {
+        let land = stage.landsAt, gone = Curve.gone(u, from: 0.82)
+        let t = Float(u * stage.seconds)
+        let start = Curve.pop(u, 0, 0.1)
+        // Behind the ball the way it came, and beyond its touch if that's close.
+        let back = stage.ball - stage.trail(0.05)
+        if simd_length(back) > 0.03 { tail = -simd_normalize(back) }
+        let after = Curve.smooth(u, land, land + 0.3)
+        for (i, e) in flames.enumerated() {
+            let k = Float(i) + 1
+            let d = 0.16 + k * 0.17 * (1 - 0.35 * after)
+            let wag = sinf(t * 14 + k * 1.7) * 0.05 * k * 0.5
+            let side = simd_normalize(simd_cross(tail, [0.1, 1, 0.2]) + [0.001, 0, 0])
+            let size = (1.12 - k * 0.075) * start * gone * (1 - 0.6 * after) * (0.92 + 0.1 * sinf(t * 23 + k * 2.4))
+            e.put(stage.ball + tail * d + side * wag, scale: size)
+        }
+        for (i, e) in cores.enumerated() {
+            let k = Float(i) + 1
+            let size = (1.05 - k * 0.1) * start * gone * (1 - 0.6 * after)
+            // Along the top edge toward the camera, so the yellow shows on the orange.
+            let near = simd_normalize(stage.shot.position - stage.ball)
+            e.put(stage.ball + tail * (0.16 + k * 0.19) + near * 0.17, scale: size)
+        }
+        for (i, e) in embers.enumerated() {
+            let a = Float(i) * 2.4, phase = (t * 0.9 + Float(i) * 0.37).truncatingRemainder(dividingBy: 1)
+            let p = stage.ball + tail * (0.6 + phase * 1.8) + [cosf(a) * 0.4, sinf(a) * 0.3 + phase * 0.3, sinf(a * 2) * 0.3]
+            e.put(p, scale: (1 - phase) * start * gone * (1 - after), turn: stage.facing * .turn(t * 4 + a, [0, 0, 1]))
+        }
+        let hit = Curve.out(u, land, land + 0.2)
+        ring.fade((1 - hit) * 0.9)
+        let size = hit > 0 && hit < 1 ? 0.4 + hit * 2.2 : 0
+        ring.put(stage.spot + [0, 0.02, 0], scale: [size, 1, size])
+        // Where it lands, a ring of fire behind and beside it.
+        for (i, e) in tongues.enumerated() {
+            let a = Float(i) / Float(tongues.count) * 2 * .pi
+            let up = Curve.pop(u, land + 0.01, land + 0.1) * gone
+            let flick = 0.8 + 0.25 * sinf(t * 17 + Float(i) * 2.1)
+            e.put(stage.spot + [cosf(a) * 0.85, 0, sinf(a) * 0.85], scale: [up, up * flick, up])
+        }
+    }
+
+    override func shot(_ u: Double) -> CameraShot? {
+        // Low, and round the ball.
+        let land = stage.landsAt
+        let ball = stage.ball
+        let base = atan2f(-stage.heading.z, -stage.heading.x)
+        let sweep = base + (stage.ball.z > 0 ? 1 : -1) * (1.25 + 0.85 * Float(u))
+        let r: Float = 3.4
+        var p = ball + [cosf(sweep) * r, 0, sinf(sweep) * r]
+        p.y = max(0.45, ball.y * 0.45 + 0.2 - 0.3 * Curve.smooth(u, land, 1))
+        return CameraShot(position: p, target: ball + [0, 0.12, 0], fov: 46)
+    }
+}
+
+/// A comic panel: a burst behind the ball, halftone dots and speed lines.
+final class ComicEffect: PooledEffect {
+    private let bursts: [ModelEntity], dots: [ModelEntity], puffs: [ModelEntity]
+
+    init() {
+        bursts = [
+            EffectKit.flat(.extruded(LowPolyMesh.burst(points: 15, inner: 0.72, outer: 1.12, seed: 8), depth: 0.02), FX.red, outline: 0.05),
+            EffectKit.flat(.extruded(LowPolyMesh.burst(points: 15, inner: 0.6, outer: 0.92, seed: 8), depth: 0.02), FX.orange),
+            EffectKit.flat(.extruded(LowPolyMesh.burst(points: 13, inner: 0.42, outer: 0.7, seed: 21), depth: 0.02), FX.yellow),
+        ]
+        dots = EffectKit.many(40, EffectKit.flat(.extruded(LowPolyMesh.star(points: 8, inner: 0.05, outer: 0.052), depth: 0.01), FX.red))
+        puffs = EffectKit.many(5, EffectKit.flat(.sphere(radii: [0.3, 0.24, 0.3], segments: 12, rings: 8), FX.white, outline: 0.025))
+        super.init(.comic)
+        for e in bursts + dots + puffs { _ = add(e) }
+    }
+
+    override func frame(_ u: Double) {
+        let land = stage.landsAt, gone = Curve.gone(u)
+        let t = u * stage.seconds
+        let pop = Curve.pop(u, land, land + 0.08) * gone
+        let beat = 1 + 0.03 * sinf(Float(t) * 12)
+        // Behind the ball, seen from the camera, standing on the floor.
+        let back = stage.away
+        let middle = stage.spot + [0, 0.75, 0] + back * 0.9
+        for (i, e) in bursts.enumerated() {
+            e.put(middle - back * (0.06 * Float(i)), scale: pop * 1.45 * beat,
+                  turn: stage.facingUpright * .turn(0.06 * sinf(Float(t) * 7 + Float(i)), [0, 0, 1]))
+        }
+        for (i, e) in dots.enumerated() {
+            // In rows, bigger toward the middle: halftone.
+            let row = Float(i / 8) - 2, col = Float(i % 8) - 3.5 + (i / 8 % 2 == 0 ? 0 : 0.5)
+            let p = SIMD3<Float>(col * 0.17, row * 0.15, 0)
+            let d = simd_length(p)
+            guard d < 0.66 else { e.hide(); continue }
+            let size = max(0, 1.25 - d * 1.5) * pop
+            e.put(middle - back * 0.17 + stage.facingUpright.act(p * 1.15), scale: size, turn: stage.facingUpright)
+        }
+        for (i, e) in puffs.enumerated() {
+            let a = (Float(i) - 2) * 0.55
+            let side = stage.facingUpright.act([sinf(a), 0, 0])
+            let out = Curve.out(u, land + 0.02, land + 0.2)
+            e.put(stage.spot + back * 0.5 + side * (0.7 + 0.5 * out) * (i == 2 ? 0.1 : 1.2) + [0, 0.16, 0], scale: out * gone * (i == 2 ? 0 : 1))
+        }
+        // The lines stand still like a panel, and change twice as it hits.
+        guard let c = ScreenProjector(shot: stage.shot, size: stage.screen.size).point(stage.ball) else { return }
+        let strength = Double(Curve.smooth(u, 0.02, 0.1) * Curve.gone(u, from: 0.8))
+        let hit = u > land ? 0.5 : 0.62
+        stage.screen.lines = strength > 0.01 ? .init(center: c, inner: hit, strength: strength * 0.8, turn: (t * 6).rounded(.down) * 0.37) : nil
+    }
+}
+
+/// On the floor, looking up as it drops past the lens.
+final class FloorCamEffect: PooledEffect {
+    private let puffs: [ModelEntity], ring: ModelEntity, streaks: [ModelEntity]
+
+    init() {
+        puffs = EffectKit.many(9, EffectKit.flat(.sphere(radii: [0.26, 0.2, 0.26], segments: 12, rings: 8), FX.dust, outline: 0.02))
+        ring = EffectKit.clear(.hoop(inner: 0.8, outer: 1), FX.white)
+        streaks = EffectKit.many(7, EffectKit.flat(.box([1, 0.035, 0.035]), FX.yellow))
+        super.init(.floorCam)
+        for e in puffs + [ring] + streaks { _ = add(e) }
+    }
+
+    private var tail: SIMD3<Float> = [0, 1, 0]
+
+    override func frame(_ u: Double) {
+        let land = stage.landsAt, gone = Curve.gone(u)
+        let back = stage.ball - stage.trail(0.04)
+        if simd_length(back) > 0.02 { tail = -simd_normalize(back) }
+        for (i, e) in streaks.enumerated() {
+            // Speed streaks behind it.
+            let a = Float(i) / Float(streaks.count) * 2 * .pi
+            let x = simd_normalize(simd_cross(tail, [0.2, 0.3, 1])), y = simd_cross(tail, x)
+            let off = (x * cosf(a) + y * sinf(a)) * (0.17 + 0.05 * Float(i % 2))
+            let length = (0.5 + 0.35 * Float(i % 3)) * Curve.smooth(u, 0, 0.1) * (1 - Curve.smooth(u, land, land + 0.06))
+            e.put(stage.ball + off + tail * (0.24 + length / 2), scale: [length, 1, 1], turn: .along(tail))
+        }
+        for (i, e) in puffs.enumerated() {
+            let a = Float(i) / Float(puffs.count) * 2 * .pi + 0.3
+            let out = Curve.out(u, land, land + 0.22)
+            let size = Curve.pop(u, land, land + 0.1) * gone * (0.8 + 0.3 * Float(i % 3)) * (1 - 0.5 * Curve.smooth(u, 0.75, 0.95))
+            let way = SIMD3<Float>(cosf(a), 0, sinf(a))
+            // Not toward the lens.
+            let toward = simd_dot(way, simd_normalize((stage.shot.position - stage.spot) * [1, 0, 1]))
+            e.put(stage.spot + way * (0.35 + 0.75 * out) + [0, 0.12, 0], scale: toward > 0.55 ? 0 : size)
+        }
+        let hit = Curve.out(u, land, land + 0.2)
+        ring.fade((1 - hit) * 0.9)
+        let size = hit > 0 && hit < 1 ? 0.3 + hit * 2 : 0
+        ring.put(stage.spot + [0, 0.02, 0], scale: [size, 1, size])
+    }
+
+    override func shot(_ u: Double) -> CameraShot? {
+        // Past where it lands, a step to the side: the ball comes down the lens.
+        let h = stage.heading
+        let side = simd_cross(h, [0, 1, 0]) * (stage.spot.z > 0 ? (h.x > 0 ? -1 : 1) : (h.x > 0 ? 1 : -1))
+        let p = stage.spot + h * 1.35 + side * 0.5 + [0, 0.16, 0]
+        let look = simd_mix(stage.ball, stage.spot + [0, 0.25, 0], SIMD3(repeating: 0.15))
+        return CameraShot(position: p, target: look + [0, 0.1, 0], fov: 62)
+    }
+}
+
+/// Confetti cannons from both posts.
+final class ConfettiEffect: PooledEffect {
+    private let cannons: [ModelEntity], flashes: [ModelEntity]
+    private var bits: [(e: ModelEntity, post: Int, way: SIMD3<Float>, spin: SIMD3<Float>, late: Float)] = []
+
+    init() {
+        let cannon = EffectKit.toon(.frustum(y0: -0.35, y1: 0.65, r0: 0.22, r1: 0.34, sides: 12), FX.purple, outline: 0.03)
+        cannon.addChild(EffectKit.toon(.annulus(inner: 0.26, outer: 0.4, height: 0.12, sides: 12).translated([0, 0.58, 0]), FX.yellow, outline: 0.025))
+        cannons = EffectKit.many(2, cannon)
+        flashes = EffectKit.many(2, EffectKit.flat(.extruded(LowPolyMesh.burst(points: 11, inner: 0.35, outer: 0.7, seed: 5), depth: 0.02), FX.yellow, outline: 0.03))
+        super.init(.confetti)
+        for e in cannons + flashes { _ = add(e) }
+        var s = Scatter(5)
+        for (c, color) in FX.party.enumerated() {
+            let shape: LowPolyMesh = c % 2 == 0 ? .box([0.15, 0.02, 0.1]) : .extruded(LowPolyMesh.star(points: 5, inner: 0.05, outer: 0.1), depth: 0.02)
+            for (i, e) in EffectKit.many(16, EffectKit.flat(shape, color)).enumerated() {
+                _ = add(e)
+                bits.append((e, i % 2, [s.signed() * 3.6, s.pick(3.2...6.2), s.pick(1.0...5.6)],
+                             simd_normalize([s.signed(), s.signed(), s.signed() + 0.01]), s.unit() * 0.18))
+            }
+        }
+    }
+
+    private func post(_ i: Int) -> SIMD3<Float> { [0, stage.netHeight + 0.15, i == 0 ? -5.5 : 5.5] }
+
+    override var subjects: [SIMD3<Float>] { [] }
+
+    override func frame(_ u: Double) {
+        let land = stage.landsAt, gone = Curve.gone(u)
+        for i in 0..<2 {
+            let s: Float = i == 0 ? -1 : 1
+            let kick = Curve.out(u, land, land + 0.05) * (1 - Curve.smooth(u, land + 0.05, land + 0.2))
+            let up = Curve.pop(u, 0.02, 0.14) * gone
+            let aim = simd_quatf.turn(-s * 0.6, [1, 0, 0]) * .turn(stage.spot.x > 0 ? -0.5 : 0.5, [0, 0, 1])
+            cannons[i].put(post(i) - aim.act([0, 0.25 * kick, 0]), scale: up, turn: aim)
+            flashes[i].put(post(i) + aim.act([0, 0.8, 0]), scale: kick * 1.2, turn: stage.facing)
+        }
+        let target = stage.spot
+        for b in bits {
+            let t = Float(max(u - land, 0) * stage.seconds) - b.late
+            guard t > 0 else { b.e.hide(); continue }
+            let s: Float = b.post == 0 ? 1 : -1
+            // Out of the cannon toward the landing, and then down slowly.
+            let drag = (1 - expf(-2.2 * t)) / 2.2
+            let reach = SIMD3<Float>(target.x * 1.1, 0, (target.z - post(b.post).z) * 0.75)
+            var p = post(b.post) + reach * drag * 0.9 + [b.way.x * drag, b.way.y * drag - 0.75 * t * t, b.way.z * s * drag * 0.5]
+            p.x += 0.12 * sinf(t * 6 + b.late * 30)
+            // Round the ball, not over it.
+            let off = p - stage.ball
+            if simd_length(off) < 0.7 { p = stage.ball + simd_normalize(off + [0, 0.05, 0]) * 0.7 }
+            b.e.put([p.x, max(p.y, 0.03), p.z], scale: gone * 1.25, turn: .turn(t * 7 + b.late * 20, b.spin))
+        }
+    }
+}
