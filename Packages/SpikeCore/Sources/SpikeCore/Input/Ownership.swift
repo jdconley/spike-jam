@@ -94,7 +94,7 @@ public enum Ownership {
     /// are, and is at full speed by the first of them.
     static func decisionTime(_ ends: [Int], _ s: inout GameState) {
         guard let end = ends.min() else { return }
-        s.slow.slow(fromTick: s.tick, toTick: end, extraSteps: nearestTicks(s.settings.difficulty.decisionSeconds))
+        s.slow.decide(from: s.tick, to: end, s.settings.difficulty)
     }
 
     static func owned(_ c: PendingContact, _ s: GameState) -> HumanID? {

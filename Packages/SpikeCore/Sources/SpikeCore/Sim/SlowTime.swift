@@ -133,9 +133,9 @@ public struct SlowTime: Codable, Equatable, Sendable {
     // MARK: Drawing
 
     /// The play time, in seconds, at real time `step` (in steps), for drawing: it runs on smoothly
-    /// between ticks. At a whole step it's at or after the newest tick taken and before the next,
-    /// so `playTime(atStep: x + 1) - dt` for `x` in the step being drawn is always between the
-    /// newest two ticks; at full speed that is `x` itself.
+    /// between ticks. At a whole step it's at or after the newest tick taken and before the next.
+    /// (In a span a tick's own time falls between two steps and it's taken on the second, so just
+    /// before that it's a little past the tick to come.) See `GameState.drawAlpha`.
     public func playTime(atStep step: Double) -> Double {
         var gone = Double(past)
         for s in spans {
@@ -206,17 +206,39 @@ extension SlowTime {
         if toAct >= 2 * tail { return now + toAct - tail }
         return now + max(toAct / 2, min(half, Tuning.slowEaseTicks))
     }
+
+    /// Adds `level`'s time to decide, between play ticks `from` and `to`.
+    mutating func decide(from: Int, to: Int, _ level: Difficulty) {
+        slow(fromTick: from, toTick: to, extraSteps: nearestTicks(level.decisionSeconds))
+    }
 }
 
 extension GameState {
+    /// How far from `previous`, the state before this one's newest play tick, to draw at real time
+    /// `step` (in steps, this state's up to the next): a play tick behind the clock, in play time.
+    /// At full speed that's the fraction of the step gone by. In slow time it's smooth whatever
+    /// steps the ticks fall on, so it's at times a little over 1 (always under 2): draw on past this
+    /// state, the ball along its flight and the players as they were going.
+    public func drawAlpha(from previous: GameState, atStep step: Double) -> Double {
+        guard tick > previous.tick else { return 0 }
+        let t = slow.playTime(atStep: step) - Tuning.dt
+        return min(max((t - previous.time) / (time - previous.time), 0), 2)
+    }
+
     /// The real step of contact `c`, which its timing is judged against.
     public func contactStep(_ c: PendingContact) -> Int { slow.realStep(ofTick: c.tick) }
 
     /// The real step contact `id` is judged against, while it's open: the touch's own, or for a
-    /// block the attack's.
+    /// block the attack's. A dig still held behind the block is where its window will put it: the
+    /// time the window adds is counted before it opens.
     public func contactStep(of id: ContactID) -> Int? {
         if let c = pending, c.id == id { return contactStep(c) }
-        if let c = notes.afterBlock, c.id == id { return contactStep(c) }
+        if let c = notes.afterBlock, c.id == id {
+            guard let kind = c.kind, c.owner != nil, let opens = pending?.tick else { return contactStep(c) }
+            var then = slow
+            then.decide(from: opens, to: SlowTime.slowEnd(kind, contact: c.tick, now: opens), settings.difficulty)
+            return then.realStep(ofTick: c.tick)
+        }
         if let w = notes.block, w.id == id { return slow.realStep(ofTick: w.attackTick) }
         return nil
     }

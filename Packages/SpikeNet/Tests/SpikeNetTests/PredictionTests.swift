@@ -26,13 +26,16 @@ struct MatchReport: Sendable {
 
 /// One match: the hosting phone's own player on home (no delay), the guest on `guestTeam` over
 /// `link`, both played by simulated humans; bots fill the other ten spots.
+/// `level` adds its slow time; with `homeLink` the home player is across a network too.
 func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away, pointsToWin: Int = 15, hostSkill: Float = 0.85,
+               level: Difficulty = .medium, homeLink: SimNetwork.Link = .perfect,
                configure: ((Rig, Rig.Guest, Rig.Guest) -> Void)? = nil) -> (MatchReport, Rig) {
     var settings = MatchSettings()
     settings.seed = seed
     settings.pointsToWin = pointsToWin
+    settings.difficulty = level
     let rig = Rig(settings: settings, seed: seed)
-    let local = rig.join(team: .home, link: .perfect, skill: hostSkill, seed: seed)
+    let local = rig.join(team: .home, link: homeLink, skill: hostSkill, seed: seed)
     let guest = rig.join(team: guestTeam, link: link, skill: 0.85, seed: seed + 1000)
     configure?(rig, local, guest)
     var report = MatchReport()

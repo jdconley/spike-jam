@@ -24,7 +24,8 @@ public struct NetInput: Codable, Equatable, Sendable {
 /// The host and every guest's prediction place inputs the same way, so they agree.
 public enum Placement {
     /// The real step contact `id` is judged against, while it's open: the touch's own, or for a
-    /// block the attack's.
+    /// block the attack's. A dig still held behind a block is already where its window will put it,
+    /// so a phone that has opened it and one that hasn't see the same step.
     public static func contactStep(_ id: ContactID, _ s: GameState) -> Int? { s.contactStep(of: id) }
 
     /// `i` as the host plays it in `s`: moved with its contact, or nil while the contact isn't

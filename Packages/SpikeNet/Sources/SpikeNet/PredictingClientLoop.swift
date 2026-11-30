@@ -37,15 +37,21 @@ public final class PredictingClientLoop {
     public static func isCelebration(_ e: GameEvent) -> Bool { Celebration.kind(of: e) != nil }
 
     public let human: HumanID
-    /// Drawn: the state before the newest step, and the newest, with corrections eased and the
-    /// confirmed score.
+    /// Drawn: the state before the newest play tick, and the newest, with corrections eased and the
+    /// confirmed score. In slow time they are several real steps apart.
     public private(set) var previous: GameState
     public private(set) var current: GameState
-    /// How far the clock is from `previous` to `current`, 0..<1.
+    /// How far play time is from `previous` to `current`: 0...1, and in slow time now and then a
+    /// little more (`GameState.drawAlpha`).
     public private(set) var alpha: Double = 0
-    /// The prediction itself, undrawn.
+    /// The prediction itself, undrawn, and the state before its newest play tick.
     public private(set) var predicted: GameState
     private var predictedBefore: GameState
+    /// How far the clock is past the newest step, 0...1 of a step.
+    private var fraction: Double = 0
+    /// Where the match is in real time, in seconds: what inputs are stamped and judged in
+    /// (`GameState.contactStep`), and what timing rings and other real timers run on.
+    public var realTime: Double { (Double(predicted.step) + fraction) * Tuning.dt }
     /// Every celebration the host confirmed this match, in order.
     public private(set) var confirmedEvents: [GameEvent] = []
     /// The newest snapshot's real step; nil before the first.
@@ -110,15 +116,17 @@ public final class PredictingClientLoop {
     private var nextReliable: UInt32 = 1
     private var reliableIncluded: UInt32 = 0
 
-    /// A predicted state and the inputs still waiting as it was reached.
+    /// A predicted state, the inputs still waiting as it was reached, and the state before its
+    /// newest play tick.
     struct Entry {
         var state: GameState
         var waiting: [NetInput]
+        var before: GameState
     }
 
     /// One per real step, oldest first.
     private var ring: [Entry] = []
-    private var smoother = Smoother()
+    private(set) var smoother = Smoother()
     /// Events already shown, by step, so a replay doesn't show them twice.
     private var shown: [(step: Int, event: GameEvent)] = []
     private var lastCelebration: UInt32 = 0
@@ -221,13 +229,13 @@ public final class PredictingClientLoop {
         nextSeq += 1
         onInputSent?(input)
         if input.tick < predicted.step, input.tick >= (snapshotStep ?? .min), let i = ring.lastIndex(where: { $0.state.step == input.tick }) {
-            let old = predicted, was = drawnTime
+            let old = picture
             var start = ring[i]
             // What came in since that step waits there too.
             start.waiting += waiting.filter { !start.waiting.contains($0) }
             start.waiting.append(item)
             replay(from: start, to: predicted.step)
-            smoother.correct(from: old, to: predicted, was: was, at: drawnTime)
+            smoother.correct(from: old, to: picture, at: realTime)
         } else {
             waiting.append(item)
         }
@@ -267,10 +275,10 @@ public final class PredictingClientLoop {
         }
         events += pendingEvents
         pendingEvents = []
-        alpha = predicted.step == goal ? min(max(target - Double(goal), 0), 1) : (predicted.step < goal ? 1 : 0)
+        fraction = predicted.step == goal ? min(max(target - Double(goal), 0), 1) : (predicted.step < goal ? 1 : 0)
         if steps > 0 { sendInputs() }
         sendReliable(now: now)
-        smoother.advance(to: predicted.time)
+        smoother.advance(to: realTime)
         draw()
         return events
     }
@@ -280,9 +288,10 @@ public final class PredictingClientLoop {
         if let source = inputSource {
             for i in source(predicted) { enqueue(i) }
         }
-        predictedBefore = predicted
+        let was = predicted
         let raw = stepOnce(&predicted, &waiting)
-        remember(predicted, waiting)
+        if predicted.tick > was.tick { predictedBefore = was }
+        remember(predicted, waiting, before: predictedBefore)
         return show(raw, at: predicted.step)
     }
 
@@ -298,23 +307,32 @@ public final class PredictingClientLoop {
         var s = start.state
         var w = start.waiting
         ring.removeAll { $0.state.step >= s.step }
-        remember(s, w)
-        var before = s
+        var before = start.before
+        remember(s, w, before: before)
         while s.step < last {
-            before = s
+            let was = s
             let raw = stepOnce(&s, &w)
+            if s.tick > was.tick { before = was }
             replayedSteps += 1
-            remember(s, w)
+            remember(s, w, before: before)
             pendingEvents += show(raw, at: s.step)
         }
-        predictedBefore = s.step > start.state.step ? before : (state(at: s.step - 1) ?? s)
+        predictedBefore = before
         predicted = s
         waiting = w
     }
 
-    func remember(_ s: GameState, _ w: [NetInput]) {
+    /// About the state before `s`'s newest play tick, for drawing up to `s` (a snapshot has no more).
+    static func tickBefore(_ s: GameState) -> GameState {
+        var b = s
+        b.tick &-= 1
+        for id in b.motion.keys { b.motion[id]!.pos = b.motion[id]!.pos - b.motion[id]!.vel * Float(Tuning.dt) }
+        return b
+    }
+
+    func remember(_ s: GameState, _ w: [NetInput], before: GameState) {
         if let last = ring.last, last.state.step >= s.step { ring.removeAll { $0.state.step >= s.step } }
-        ring.append(Entry(state: s, waiting: w))
+        ring.append(Entry(state: s, waiting: w, before: before))
         if ring.count > Self.ringSize { ring.removeFirst(ring.count - Self.ringSize) }
     }
 
@@ -343,8 +361,11 @@ public final class PredictingClientLoop {
         return e
     }
 
-    /// The play time the app draws: `alpha` of the way from the state before the newest to it.
-    var drawnTime: Double { predictedBefore.time + (predicted.time - predictedBefore.time) * alpha }
+    /// What the prediction shows now.
+    var picture: Picture {
+        Picture(previous: predictedBefore, current: predicted,
+                alpha: predicted.drawAlpha(from: predictedBefore, atStep: Double(predicted.step) + fraction))
+    }
 
     /// The states the app draws.
     func draw() {
@@ -354,8 +375,10 @@ public final class PredictingClientLoop {
             d.score.winner = winner
             return d
         }
-        previous = shown(predictedBefore)
-        current = shown(predicted)
+        let p = picture
+        previous = shown(p.previous)
+        current = shown(p.current)
+        alpha = p.alpha
     }
 
     /// The predicted state at real step `step`, if the ring still has it.
@@ -422,9 +445,9 @@ public final class PredictingClientLoop {
         if firstOne {
             ring = []
             waiting = waitingNow
-            remember(host, waiting)
+            remember(host, waiting, before: Self.tickBefore(host))
             predicted = host
-            predictedBefore = host
+            predictedBefore = Self.tickBefore(host)
             anchorStep = Double(snap.step) + Self.initialLead
             anchorTime = now
             draw()
@@ -438,9 +461,9 @@ public final class PredictingClientLoop {
             return
         }
         corrections += 1
-        let old = predicted, was = drawnTime
-        replay(from: Entry(state: host, waiting: waitingNow), to: to)
-        if old.step == predicted.step { smoother.correct(from: old, to: predicted, was: was, at: drawnTime) }
+        let old = picture
+        replay(from: Entry(state: host, waiting: waitingNow, before: Self.tickBefore(host)), to: to)
+        if old.current.step == predicted.step { smoother.correct(from: old, to: picture, at: realTime) }
         syncClock(snap, packetStep, now)
     }
 
@@ -497,7 +520,7 @@ public final class PredictingClientLoop {
     public func resume(at now: Double) {
         isPaused = false
         if anchorTime != nil, frozenStep == nil {
-            anchorStep = Double(predicted.step) + alpha
+            anchorStep = Double(predicted.step) + fraction
             anchorTime = now
         }
     }

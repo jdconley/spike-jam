@@ -68,12 +68,29 @@ final class Rig {
         let h = server.admit(end.id, team: team)
         let sim = skill.map { SimBox(SimHuman(id: h, team: team, skill: $0, pick: pick, seed: seed)) }
         let g = Guest(end: end, human: h, team: team, sim: sim)
-        let box = g.welcomeBox
-        end.onReceive = { d, _ in
-            if let m = try? Wire.decode(d), case .welcome = m { box.withLock { $0 = m } }
-        }
+        listen(g)
         guests.append(g)
         return g
+    }
+
+    /// A guest that was dropped comes back, with a new address and a new client.
+    func rejoin(_ old: Guest, link: SimNetwork.Link) -> Guest {
+        let end = net.endpoint()
+        net.setLink(link, between: end.id, and: serverEnd.id)
+        precondition(server.rejoin(end.id, as: old.human))
+        let g = Guest(end: end, human: old.human, team: old.team, sim: old.sim)
+        listen(g)
+        guests.removeAll { $0 === old }
+        guests.append(g)
+        return g
+    }
+
+    /// Its welcome, until it has a client.
+    private func listen(_ g: Guest) {
+        let box = g.welcomeBox
+        g.end.onReceive = { d, _ in
+            if let m = try? Wire.decode(d), case .welcome = m { box.withLock { $0 = m } }
+        }
     }
 
     /// One display frame.

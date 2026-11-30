@@ -236,6 +236,29 @@ private func windowsOpened(_ level: Difficulty, tempo: Tempo, seeds: ClosedRange
     }
 }
 
+@Test(arguments: [Difficulty.easy, .hard]) func aDigHeldBehindTheBlockKnowsItsStep(level: Difficulty) {
+    // From the attack on, a held dig's contact is at the step its window will give it, extra included.
+    var checked = 0, extra = 0
+    for seed in UInt64(1)...4 {
+        var s = slowMatch(level, tempo: .stupidFast, seed: seed, both: true)
+        var held: [ContactID: (step: Int, plain: Int)] = [:]
+        for _ in 0..<(60 * 60 * 30) where s.phase != .matchOver {
+            let events = step(&s, inputs: perfectInputs(h1, s) + perfectInputs(h2, s))
+            for case .window(let id, .dig, _, let at) in events {
+                guard let was = held[id] else { continue }
+                #expect(at == was.step)
+                checked += 1
+                extra += was.step - was.plain
+            }
+            guard let c = s.notes.afterBlock, let at = s.contactStep(of: c.id) else { continue }
+            #expect(held[c.id].map { $0.step == at } ?? true)
+            held[c.id] = (at, s.slow.realStep(ofTick: c.tick))
+        }
+    }
+    #expect(checked > 10)
+    #expect(extra == checked * (level == .easy ? 60 : 0))
+}
+
 @Test func sharedFlightLeavesTheBlockersTail() {
     // Both humans' windows over one set end at the same step, and full speed is back in time for
     // the jump, which comes before the swing.
@@ -539,4 +562,26 @@ private func fastestQuicks(_ level: Difficulty, count: Int) -> (swings: [GameSta
     }
     let again = replay(settings, humans: humans, log: log)
     #expect(again.state == s && again.events == events)
+}
+
+@Test func drawsEveryFrameSmoothly() {
+    // Drawn at 120 Hz, `drawAlpha` of the way from the tick before: play time never skips or goes
+    // back within a flight, and never strays far past the newest tick.
+    var s = slowMatch(.easy, tempo: .stupidFast, seed: 5, both: true)
+    var previous = s, last: Double?, most = 0.0, over = 0
+    for _ in 0..<(60 * 60 * 30) where s.phase != .matchOver {
+        let was = s
+        _ = step(&s, inputs: perfectInputs(h1, s) + perfectInputs(h2, s))
+        if s.tick > was.tick { previous = was }
+        for half in [0.0, 0.5] {
+            let a = s.drawAlpha(from: previous, atStep: Double(s.step) + half)
+            let t = previous.time + (s.time - previous.time) * a
+            most = max(most, a)
+            if a > 1 { over += 1 }
+            if s.step > 2 { #expect(abs(t - (s.slow.playTime(atStep: Double(s.step) + half) - Tuning.dt)) < 1e-9) }
+            if let last, was.phase == .rally, s.phase == .rally { #expect((-1e-9...Tuning.dt / 2 + 1e-9).contains(t - last)) }
+            last = t
+        }
+    }
+    #expect(over > 100 && most < 1.9)
 }

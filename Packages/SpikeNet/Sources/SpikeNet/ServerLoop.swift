@@ -121,6 +121,9 @@ public final class ServerLoop {
     /// The score as confirmed for good (what the guests draw).
     public var confirmedPoints: [Int] { finalScore.points }
 
+    /// The peers in one order, so a match on a simulated network plays the same way every time.
+    private var inOrder: [PeerID] { peers.keys.sorted { $0.raw < $1.raw } }
+
     /// The humans playing now, by peer.
     public var connected: [PeerID: HumanID] { peers.mapValues(\.human) }
 
@@ -187,7 +190,7 @@ public final class ServerLoop {
         self.now = now
         if startTime == nil {
             startTime = now - Double(state.step) * Tuning.dt
-            for p in peers.keys { welcome(p) }
+            for p in inOrder { welcome(p) }
             for k in peers.keys { peers[k]!.lastHeard = now }
         }
         receive()
@@ -207,7 +210,7 @@ public final class ServerLoop {
             lastHint = state.step
             sendHints()
         }
-        for (p, peer) in peers where !peer.welcomed && now - peer.lastWelcome >= 0.25 { welcome(p) }
+        for p in inOrder where !peers[p]!.welcomed && now - peers[p]!.lastWelcome >= 0.25 { welcome(p) }
     }
 
     // MARK: - Pausing
@@ -224,7 +227,7 @@ public final class ServerLoop {
         guard !isPaused else { return }
         isPaused = true
         guard startTime != nil else { return }
-        for p in peers.keys {
+        for p in inOrder {
             for _ in 0..<Self.pausedCopies { send(.paused(step: state.step), to: p) }
         }
     }
@@ -403,8 +406,8 @@ public final class ServerLoop {
     // MARK: - Drops
 
     func dropSilent() {
-        for (p, peer) in peers where now - peer.lastHeard > Self.dropAfter {
-            drop(p, peer.human)
+        for p in inOrder where now - peers[p]!.lastHeard > Self.dropAfter {
+            drop(p, peers[p]!.human)
         }
     }
 
@@ -450,14 +453,15 @@ public final class ServerLoop {
             data = try? Wire.encode(.snapshot(snap))
         }
         guard let data else { return }
-        for p in peers.keys { transport.send(data, to: p) }
+        for p in inOrder { transport.send(data, to: p) }
     }
 
     /// Asks each guest to run a little faster or slower so its inputs keep arriving
     /// `targetSlack` steps early: a proportional-integral controller on the measured slack.
     func sendHints() {
         let dt = Double(Self.hintEvery) * Tuning.dt
-        for (id, var p) in peers {
+        for id in inOrder {
+            var p = peers[id]!
             guard let slack = p.slack else { continue }
             let e = slack - Self.targetSlack
             // Far off, the guest jumps its clock itself; integrating that would only wind up.
