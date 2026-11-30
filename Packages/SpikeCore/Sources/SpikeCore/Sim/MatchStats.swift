@@ -20,6 +20,10 @@ public struct MatchStats: Equatable, Sendable {
     public var attacks = 0
     /// Attacks played as tips or roll shots, and dumps.
     public var tips = 0
+    /// Attack attempts by how they were struck, the AI's and dumps (as tips)
+    /// included, and how many of each won the point outright.
+    public var shots: [Shot: Int] = [:]
+    public var shotKills: [Shot: Int] = [:]
     public var digs = 0
     /// Block touches of every kind (stuffs, soft blocks and tools).
     public var blockTouches = 0
@@ -74,6 +78,11 @@ public struct MatchStats: Equatable, Sendable {
     /// Attack errors per attempt, counting a stuffed attack as an error as
     /// the real game's stats do.
     public var attackErrorRate: Double { attacks == 0 ? 0 : Double(attackErrors + blocks) / Double(attacks) }
+    /// Kills per attempt of `shot`.
+    public func killRate(_ shot: Shot) -> Double {
+        let n = shots[shot] ?? 0
+        return n == 0 ? 0 : Double(shotKills[shot] ?? 0) / Double(n)
+    }
     public var tipRate: Double { attacks == 0 ? 0 : Double(tips) / Double(attacks) }
     public var homeWinRate: Double { matches == 0 ? 0 : Double(homeWins) / Double(matches) }
 
@@ -93,6 +102,8 @@ public struct MatchStats: Equatable, Sendable {
         t.serves += o.serves
         t.attacks += o.attacks
         t.tips += o.tips
+        t.shots.merge(o.shots, uniquingKeysWith: +)
+        t.shotKills.merge(o.shotKills, uniquingKeysWith: +)
         t.digs += o.digs
         t.blockTouches += o.blockTouches
         t.invariantFailures += o.invariantFailures
@@ -127,6 +138,9 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
         var s = GameState(settings: match, humans: sims.map(\.slot))
         var broken = false
         var led = [false, false]
+        // How the newest attack was struck.
+        var shot = Shot.power
+        var dumping = false
         for _ in 0..<maxTicks where s.phase != .matchOver {
             var inputs: [PlayerInput] = []
             for k in sims.indices { inputs += sims[k].inputs(for: s) }
@@ -138,7 +152,11 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                 case .touched(let kind, _, _):
                     stats.touches += 1
                     switch kind {
-                    case .attack: stats.attacks += 1
+                    case .attack:
+                        stats.attacks += 1
+                        shot = dumping ? .tip : .power
+                        dumping = false
+                        stats.shots[shot, default: 0] += 1
                     case .dig: stats.digs += 1
                     case .block: stats.blockTouches += 1
                     default: break
@@ -149,7 +167,9 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                     switch reason {
                     case .ace: stats.aces += 1
                     case .serviceError: stats.serviceErrors += 1
-                    case .kill: stats.kills += 1
+                    case .kill:
+                        stats.kills += 1
+                        stats.shotKills[shot, default: 0] += 1
                     case .attackError: stats.attackErrors += 1
                     case .handlingError: stats.handlingErrors += 1
                     case .block: stats.blocks += 1
@@ -163,8 +183,13 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                     if kind == .set { stats.lateSetters += 1 }
                 case .setCall(_, let call):
                     stats.setCalls[call, default: 0] += 1
-                    if call == .dump { stats.tips += 1 }
-                case .tipped: stats.tips += 1
+                    dumping = call == .dump
+                    if dumping { stats.tips += 1 }
+                case .shot(_, let how):
+                    if how != .tool { stats.tips += 1 }
+                    stats.shots[shot]! -= 1
+                    stats.shots[how, default: 0] += 1
+                    shot = how
                 case .erred(let kind, _, let error): stats.errors[kind, default: [:]][error, default: 0] += 1
                 case .judged(_, let grade): stats.grades[grade, default: 0] += 1
                 case .fire(_, let on): if on { stats.fires += 1 }

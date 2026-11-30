@@ -33,7 +33,9 @@ func busyState(seed: UInt64 = 7) -> GameState {
         let c = ContactID(raw: 77)
         let a = AthleteID(team: .away, index: 3)
         let actions: [InputAction] = [
-            .press(contact: c), .release(contact: c, aim: Vec2(x: -4, z: 1.5)), .release(contact: c, aim: nil),
+            .press(contact: c), .release(contact: c, aim: Vec2(x: -4, z: 1.5), shot: .power),
+            .release(contact: c, aim: nil, shot: .tip), .release(contact: c, aim: Vec2(x: 5, z: -2), shot: .roll),
+            .release(contact: c, aim: nil, shot: .tool), .dump(contact: c, aim: Vec2(x: 2, z: 3)), .dump(contact: c, aim: nil),
             .tap(contact: c), .setTo(contact: c, hitter: a), .block(contact: c), .read(hitter: a),
             .pick(.ball), .pick(.athlete(a)), .call(a, .slide), .combo(.x), .switchTo(.athlete(a)), .ready,
             .teamSettings(TeamSettings(system: .sixTwo, startingRotation: 4, difficulty: .hard)),
@@ -67,6 +69,30 @@ func busyState(seed: UInt64 = 7) -> GameState {
             return
         }
         #expect(GameState(settings: s.settings, rosters: s.rosters, dynamic: back.dynamic) == s)
+    }
+
+    /// The new actions change the protocol, and a tool on its way to the block is part of the
+    /// snapshot.
+    @Test func toolInASnapshot() throws {
+        #expect(Wire.version == 3)
+        var s = busyState()
+        s.notes.tool = .perfect
+        let snap = Snapshot(tick: s.tick, dynamic: s.dynamic(), confirmedThrough: [],
+                            confirmed: Confirmed(tick: 0, points: [0, 0], winner: nil, celebrations: []))
+        guard case .snapshot(let back) = try Wire.decode(try Wire.encode(.snapshot(snap))) else {
+            Issue.record("not a snapshot")
+            return
+        }
+        #expect(back.dynamic.notes.tool == .perfect)
+    }
+
+    /// A touch is judged against the contact its toucher saw, and a dump is one.
+    @Test func dumpIsPlacedWithItsContact() throws {
+        var s = busyState()
+        s.pending?.id = ContactID(raw: 900)
+        s.pending?.tick = 500
+        let dump = PlayerInput(human: HumanID(raw: 1), tick: 480, action: .dump(contact: ContactID(raw: 900), aim: nil))
+        #expect(Placement.placed(NetInput(dump, seen: 498), s)?.tick == 482)
     }
 
     @Test func rejectsGarbage() {

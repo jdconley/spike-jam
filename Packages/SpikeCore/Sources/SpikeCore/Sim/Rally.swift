@@ -55,6 +55,7 @@ enum Rally {
         s.notes.reads = [nil, nil]
         s.notes.humanReads = [nil, nil]
         s.notes.afterBlock = nil
+        s.notes.tool = nil
         s.notes.lastAttacker = nil
         events.append(.served(server))
 
@@ -79,7 +80,7 @@ enum Rally {
 
     /// Whether contact `c` is played on this step: on its tick, but an owned
     /// one waits for its owner's input, up to `graceWindow` late. A serve is
-    /// struck the moment it's released (or, for a float, tapped), missed
+    /// struck the moment it's released, missed
     /// when the clock runs out before the toss, and WAY LATE when the toss
     /// comes down past the LATE window unstruck. A block's timing was its
     /// jump, so it never waits.
@@ -242,15 +243,13 @@ enum Rally {
         s.lastTouch = setter
         let from = s.ball!.position(at: s.time)
         let setting = s.lineups[team.rawValue].settingSetter(isServing: s.isServing(team))
-        // A human setter's swipe picks the hitter, if that hitter has a live
-        // play; otherwise (and for a tap) the AI's choice, never nudged for a
-        // human.
+        // A human setter picks the hitter, if that hitter has a live play, or
+        // dumps, if that's allowed; otherwise (and for a tap) it's the choice
+        // the human was shown. Bots choose for themselves, never nudged for a
+        // human's timing.
         let timing = play?.timing ?? humanTiming(.set, setter, &s, src)
         let level: Float = timing == nil ? nudge(s, team) : 0
-        let chosen = play?.hitter.flatMap { h in
-            SetterAI.options(s, team: team, passQuality: s.notes.passQuality, setter: setter).first { $0.hitter == h }
-        }
-        let (hitter, call) = chosen.map { ($0.hitter, $0.call) }
+        let (hitter, call) = play.map { humanSet($0, c, s) }
             ?? SetterAI.choose(&s, team: team, passQuality: s.notes.passQuality, setter: setter, nudge: level)
         remember(&s, team: team, hitter: hitter)
         if call == .dump {
@@ -280,6 +279,19 @@ enum Rally {
         s.pending = PendingContact(kind: .attack, team: team, athlete: hitter, tick: contactTick(s), quality: q)
     }
 
+    /// Who a human's set goes to, for which call: their dump or hitter if it's
+    /// live, else the pad's choice for them (`AutoAim`).
+    static func humanSet(_ play: HumanPlay, _ c: PendingContact, _ s: GameState) -> (AthleteID, PlayCall) {
+        let setter = c.athlete!
+        if play.dump && AimPad.canDump(s, setter: setter) { return (setter, .dump) }
+        let options = SetterAI.options(s, team: c.team, passQuality: s.notes.passQuality, setter: setter)
+            .filter { $0.call != .dump }
+        let want = play.hitter.flatMap { h in options.first { $0.hitter == h } }
+        let auto = AutoAim.hitter(c, s)
+        let o = want ?? options.first { $0.hitter == auto } ?? options[0]
+        return (o.hitter, o.call)
+    }
+
     /// The set point of `call`, drifted tight to or off the net and along it
     /// by the set's quality.
     static func setSpot(_ s: inout GameState, _ call: PlayCall, team: TeamSide, quality q: Float) -> Vec3 {
@@ -299,8 +311,8 @@ enum Rally {
         s.notes.recentHitters[team.rawValue] = recent
     }
 
-    /// `hitter` attacks the ball where it is now: a spike or a tip off a set,
-    /// or the setter's dump off the pass.
+    /// `hitter` attacks the ball where it is now: a spike, tip, roll or tool
+    /// off a set, or the setter's dump off the pass.
     static func attack(_ hitter: AthleteID, _ team: TeamSide, call: PlayCall?, setQuality: Float,
                        _ s: inout GameState, _ events: inout [GameEvent], _ src: (any TouchSource)?,
                        _ play: HumanPlay? = nil) {
@@ -309,14 +321,21 @@ enum Rally {
         s.notes.play = nil
         s.notes.passQuality = 1
         s.notes.reads = [nil, nil]
+        s.notes.tool = nil
         let from = s.ball!.position(at: s.time)
         let defending = team.other
         let aligned = blockersAligned(s, at: from, defending: defending)
         let r = touch(.attack, hitter, &s, src, quality: setQuality, power: 0, slack: 1, blockers: aligned, play: play)
         events.append(.touched(.attack, hitter, quality: r.quality))
-        let soft = r.tip || call == .dump
+        let shot: Shot = call == .dump ? .tip : play?.shot ?? (r.tip ? .tip : .power)
+        let soft = shot == .tip || shot == .roll
         let power = call == .dump ? Tuning.tipPower : r.power
-        var flight = soft ? Tuning.tipDuration : Tuning.attackDuration * Double(1.25 - 0.5 * power)
+        var flight = switch shot {
+        case .tip: Tuning.tipDuration
+        case .roll: Tuning.rollDuration
+        case .tool: Tuning.toolDuration
+        case .power: Tuning.attackDuration * Double(1.25 - 0.5 * power)
+        }
         // An on-fire hitter's swing is faster.
         if !soft && OnFire.isOnFire(hitter, s) { flight /= Tuning.fireAttackSpeed }
         let duration = flight * s.settings.tempo.flightScale * s.settings.gameType.paceScale
@@ -330,12 +349,24 @@ enum Rally {
             }
             return
         }
-        if r.tip && call != .dump { events.append(.tipped(hitter)) }
+        if shot != .power && call != .dump { events.append(.shot(hitter, shot)) }
         // A human aims it; the AI hits where the defense isn't.
         let spot = r.target?.xz ?? attackTarget(&s, hitter: hitter, from: from, quality: r.quality, soft: soft)
         let playable = 1 - r.quality
-        let (ball, after) = aim(.dig, to: defending, spot: spot, from: from, duration: duration, dropReason: .kill,
-                                quality: playable, power: power, &s)
+        var (ball, after) = aim(.dig, to: defending, spot: spot, from: from, duration: duration, dropReason: .kill,
+                                quality: shot == .tool ? max(playable, Tuning.toolPlayable) : playable, power: power, &s)
+        if shot == .tool {
+            // Swung at the hands: if they aren't there it often sails out,
+            // the same way but long.
+            s.notes.tool = play?.grade
+            if s.rng.chance(Tuning.toolSail) {
+                var long = LocalFrame.toLocal(spot, team: defending)
+                long.d = s.rng.float(in: 9.3...10.5)
+                launchCrossing(&s, from: from, to: LocalFrame.toWorld(long, team: defending).atHeight(0), duration: duration)
+                ball = s.ball!
+                after = landing(&s, winner: defending, reason: .attackError)
+            }
+        }
         launch(&s, ball)
         if let cross = crossingTick(s, ball), cross < after.tick {
             // The block gets its chance as the ball crosses the net.
@@ -398,10 +429,14 @@ enum Rally {
     static func block(_ c: PendingContact, _ s: inout GameState, _ events: inout [GameEvent], _ src: (any TouchSource)?) {
         guard let after = s.notes.afterBlock, let ball = s.ball, let hitter = s.lastTouch else { return }
         s.notes.afterBlock = nil
+        let tool = s.notes.tool
+        s.notes.tool = nil
         let defending = c.team
         let at = ball.position(at: s.time)
         let atL = LocalFrame.toLocal(at.xz, team: defending).l
         let lineup = s.lineups[defending.rawValue]
+        // A tool is swung at the hands, however high it crosses.
+        let ballHeight = tool == nil ? at.y : min(at.y, s.settings.gameType.netHeight + Tuning.toolHeight)
         var covers: [(id: AthleteID, cover: Float)] = []
         for z in [Zone.z4, .z3, .z2] {
             let id = lineup.occupant(z, isServing: s.isServing(defending))
@@ -409,14 +444,23 @@ enum Rally {
             let p = LocalFrame.toLocal(m.pos, team: defending)
             guard p.d <= 1.2 else { continue }
             let jump = min(m.height(atTick: s.tick) / Tuning.blockJumpHeight, 1)
-            let cover = blockCover(s.rosters[defending.rawValue][id], ballHeight: at.y, lateral: abs(p.l - atL), jump: jump,
+            let cover = blockCover(s.rosters[defending.rawValue][id], ballHeight: ballHeight, lateral: abs(p.l - atL), jump: jump,
                                    game: s.settings.gameType)
             if cover > 0 { covers.append((id, cover)) }
         }
-        let chance = touchChance(covers.map(\.cover), attackQuality: 1 - c.quality, tip: c.power < 0.3)
+        var chance = touchChance(covers.map(\.cover), attackQuality: 1 - c.quality, tip: c.power < 0.3)
+        if tool != nil {
+            covers = toolBlock(covers, at: atL, c, s)
+            chance = covers.isEmpty ? 0 : 1
+        }
         guard let primary = covers.max(by: { $0.cover < $1.cover }), s.rng.unit() < chance else {
             s.pending = after
-            if after.kind == nil { events.append(.outOfReach(.dig, team: defending)) }
+            if after.reason == .attackError {
+                // A tool that sailed past the block.
+                events.append(.erred(.attack, hitter, .out))
+            } else if after.kind == nil {
+                events.append(.outOfReach(.dig, team: defending))
+            }
             return
         }
         let aligned = covers.filter { $0.cover >= 0.3 }.count
@@ -428,10 +472,31 @@ enum Rally {
                       blockers: aligned, play: play)
         events.append(.touched(.block, primary.id, quality: r.quality))
         var result = outcome(of: r)
+        // A tool swing comes off the hands more often the better it's timed,
+        // a little less off a human's PERFECT jump.
+        if let tool, result != .tool, s.rng.chance(Tuning.toolChance(tool) * (play?.grade == .perfect ? Tuning.toolOffPerfect : 1)) {
+            result = .tool
+        }
         // An on-fire hitter is stuffed half as often: the ball comes off the
         // hands instead.
         if result == .stuff && OnFire.isOnFire(hitter, s) && !s.rng.chance(Tuning.fireStuffShare) { result = .soft }
         applyBlock(result, blocker: primary.id, hitter: hitter, &s, &events)
+    }
+
+    /// The hands a tool swing can find, of the `covers` up at the net: those
+    /// well up, and none at all when the human whose blocker is lined up on
+    /// the ball (at `l`) never jumped or jumped at the wrong time.
+    static func toolBlock(_ covers: [(id: AthleteID, cover: Float)], at l: Float, _ c: PendingContact,
+                          _ s: GameState) -> [(id: AthleteID, cover: Float)] {
+        if let w = s.notes.block, w.id == c.id, let m = s.motion[w.athlete] {
+            let p = LocalFrame.toLocal(m.pos, team: c.team)
+            let linedUp = p.d <= 1.2 && abs(p.l - l) <= Tuning.blockHands + Tuning.blockFade
+            switch w.grade {
+            case nil, .miss?, .wayEarly?, .wayLate?: if linedUp { return [] }
+            default: break
+            }
+        }
+        return covers.filter { $0.cover >= Tuning.toolCover }
     }
 
     /// A human's block jump, at once: it peaks half a block jump later, and

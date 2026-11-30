@@ -18,12 +18,12 @@ func perfectInputs(_ h: HumanID, _ s: GameState) -> [PlayerInput] {
         if HumanTouch.press(mine) == nil {
             input(.press(contact: c.id))
         } else if s.tick >= c.tick {
-            input(.release(contact: c.id, aim: deep))
+            input(.release(contact: c.id, aim: deep, shot: .power))
         }
     case .receive, .dig, .set:
         if s.tick >= c.tick { input(.tap(contact: c.id)) }
     case .attack:
-        if s.tick >= c.tick { input(.release(contact: c.id, aim: deep)) }
+        if s.tick >= c.tick { input(.release(contact: c.id, aim: deep, shot: .power)) }
     case .block:
         break
     }

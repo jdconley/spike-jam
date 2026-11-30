@@ -68,11 +68,10 @@ struct AimGlow {
     static let flashBoost: Float = 1.25
     static let fadeSeconds = 0.25
 
-    /// The tip strip's depth from the net: an attack aimed closer than this is a tip
-    /// (`HumanTouch`: `LocalFrame.toLocal(aim, team: defending).d < Tuning.tipZone`).
+    /// The tip strip's depth from the net: an attack aimed closer than this is a tip.
     static let tipDepth = Tuning.tipZone
 
-    /// Whether an attack aimed at `v` on `side`'s court is a tip, as SpikeCore decides it.
+    /// Whether an attack aimed at `v` on `side`'s court is a tip.
     static func isTip(_ v: Vec2, defending side: TeamSide) -> Bool {
         LocalFrame.toLocal(v, team: side).d < tipDepth
     }

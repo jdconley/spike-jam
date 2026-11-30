@@ -241,7 +241,7 @@ public final class PredictingClientLoop {
         let action: InputAction
         switch kind {
         case .receive, .dig, .set: action = .tap(contact: c.id)
-        case .attack: action = .release(contact: c.id, aim: nil)
+        case .attack: action = .release(contact: c.id, aim: nil, shot: .power)
         case .serve, .block: return []
         }
         return [PlayerInput(human: owner, tick: s.tick, offset: Float(Tuning.dt).nextDown, action: action)]
