@@ -325,6 +325,14 @@ import UIKit
         }
     }
 
+    /// The app asks the system to leave the screen's edges to it.
+    @Test func edgesAreTheGames() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        var v = try #require(scene.windows.first?.rootViewController)
+        while let child = v.childForScreenEdgesDeferringSystemGestures { v = child }
+        #expect(v.preferredScreenEdgesDeferringSystemGestures == .all)
+    }
+
     /// In the huddle the pad is the ring's: A opens it, the triggers and X do nothing, the stick
     /// moves the highlight, and nothing reaches the thumbs. (`HuddleRingTests` has the rest.)
     @Test func huddleControlsUnchanged() throws {

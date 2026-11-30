@@ -11,6 +11,8 @@ struct SpikeJamApp: App {
             RootView(launch: options)
                 .statusBarHidden()
                 .persistentSystemOverlays(.hidden)
+                // Thumbs push up from the bottom corners: a swipe from an edge is the game's first.
+                .defersSystemGestures(on: .all)
         }
     }
 }
