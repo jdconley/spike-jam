@@ -9,9 +9,9 @@ struct GlowState: Equatable {
         var side: TeamSide
         /// `.serve` or `.attack`.
         var kind: TouchKind
-        /// 1, or `AimGlow.offCourtDim` while the finger is off their court (no aim: the AI picks).
+        /// 1: the whole glow.
         var level: Float
-        /// The aim under the finger, on their court.
+        /// Where the touch is aimed; nil for a tool, which aims at the block.
         var spot: Vec2?
 
         /// The tip strip along the net shows for an attack.
@@ -23,7 +23,7 @@ struct GlowState: Equatable {
         var hitter: AthleteID
         var from: Vec2
         var to: Vec2
-        /// 1 at rest, `AimGlow.lit` where the compass points; after the set the chosen lane
+        /// 1 at rest, `AimGlow.lit` where the set is going; after the set the chosen lane
         /// flashes and the rest fade to 0.
         var level: Float
         var lit: Bool
@@ -38,9 +38,8 @@ struct GlowState: Equatable {
 /// The floor shows how to aim, every time (JD: "can you make the court glow or something like
 /// that? faint highlight for the zones? so it's obvious every time"):
 /// - your attack or serve (a float included): their court glows, a slow faint pulse; an attack
-///   adds the tip strip along the net; a soft spot follows the finger, and the glow dims while
-///   the finger is off their court;
-/// - your set: lanes from the setter to each live hitter, the one the compass points at lit, and
+///   adds the tip strip along the net; a soft spot marks the aim;
+/// - your set: lanes from the setter to each live hitter, the one it's going to lit, and
 ///   after the set the chosen lane flashes as the rest fade.
 ///
 /// Only this phone's own windows (`HumanOwnership`), only in a rally: local and visual, nothing
@@ -55,11 +54,9 @@ struct AimGlow {
     static let pulsePeriod = 1.8
     /// The tip strip's tint, over the court glow.
     static let tipOpacity: Float = 0.14
-    /// The soft spot under the finger, at its center.
+    /// The soft spot on the aim, at its center.
     static let spotOpacity: Float = 0.16
-    /// The glow while the finger is off their court.
-    static let offCourtDim: Float = 0.35
-    /// A lane and its hitter's disc at rest; `lit` times that where the compass points.
+    /// A lane and its hitter's disc at rest; `lit` times that where the set is going.
     static let laneOpacity: Float = 0.09
     static let discOpacity: Float = 0.11
     static let lit: Float = 2.2
@@ -68,13 +65,8 @@ struct AimGlow {
     static let flashBoost: Float = 1.25
     static let fadeSeconds = 0.25
 
-    /// The tip strip's depth from the net: an attack aimed closer than this is a tip.
+    /// The tip strip's depth from the net, where tips land.
     static let tipDepth = Tuning.tipZone
-
-    /// Whether an attack aimed at `v` on `side`'s court is a tip.
-    static func isTip(_ v: Vec2, defending side: TeamSide) -> Bool {
-        LocalFrame.toLocal(v, team: side).d < tipDepth
-    }
 
     /// The court glow's opacity at match time `time`.
     static func courtAlpha(level: Float, time: Double) -> Float {
@@ -94,10 +86,10 @@ struct AimGlow {
     }
 
     /// The glow for this frame. `live` (the touch clock's state) decides the windows; the lanes
-    /// sit under the players as `drawn`. `aim` and `setAim` are the translator's; `time` is the
+    /// sit under the players as `drawn`. `choice` is the pad's; `time` is the
     /// live match time.
     mutating func frame(live s: GameState, drawn: GameState? = nil, ownership: HumanOwnership,
-                        aim: TouchTranslator.Aim?, setAim: TouchTranslator.SetAim?, time: Double) -> GlowState {
+                        choice: ActionPad.Choice?, time: Double) -> GlowState {
         guard let side = ownership.localSide, s.phase == .rally else {
             reset()
             return GlowState()
@@ -107,15 +99,15 @@ struct AimGlow {
         var out = GlowState()
 
         if let w = windows.first(where: { $0.kind == .serve || $0.kind == .attack }) {
-            let mine = aim?.contact == w.id ? aim : nil
-            let level = mine != nil && mine?.floor == nil ? Self.offCourtDim : 1
-            out.court = GlowState.Court(side: side.other, kind: w.kind, level: level, spot: mine?.floor)
+            let aim = choice.flatMap { $0.contact == w.id ? $0.aim : nil }
+            out.court = GlowState.Court(side: side.other, kind: w.kind, level: 1, spot: aim?.shot == .tool ? nil : aim?.spot)
         }
 
         if let w = windows.first(where: { $0.kind == .set }) {
             let at = drawn ?? s
             func floor(_ id: AthleteID) -> Vec2? { at.motion[id]?.pos ?? s.motion[id]?.pos }
-            let pointed = setAim?.contact == w.id ? setAim?.hitter : nil
+            let mine = choice.flatMap { $0.contact == w.id ? $0 : nil }
+            let pointed = mine?.dump == true ? w.athlete : mine?.hitter
             var lanes: [GlowState.Lane] = []
             if let setter = w.athlete, let from = floor(setter) {
                 for (id, _) in liveCalls(s, team: side, passQuality: s.notes.passQuality) {

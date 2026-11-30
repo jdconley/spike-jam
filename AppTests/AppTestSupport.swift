@@ -17,6 +17,7 @@ let phoneLayouts: [HUDLayout] = [
 /// `visit`.
 @MainActor
 func playSolo(local: TeamSide = .home, seed: UInt64, seconds: Double, skill: Float = 0.8,
+              until done: () -> Bool = { false },
               _ visit: (GameState, [GameEvent], HumanOwnership) -> Void) {
     var settings = MatchSettings()
     settings.seed = seed
@@ -27,11 +28,11 @@ func playSolo(local: TeamSide = .home, seed: UInt64, seconds: Double, skill: Flo
         let events = step(&s, inputs: sim.inputs(for: s))
         ownership.observe(events, in: s)
         visit(s, events, ownership)
-        if s.phase == .matchOver { break }
+        if s.phase == .matchOver || done() { break }
     }
 }
 
-/// Collects what a translator or the HUD sends.
+/// Collects what the pad or the HUD sends.
 @MainActor
 final class Sink {
     var sent: [(action: InputAction, time: Double)] = []
@@ -40,23 +41,26 @@ final class Sink {
     func send(_ a: InputAction, _ t: Double) { sent.append((a, t)) }
 }
 
-/// A hand-built rally for the translator and HUD tests: a solo match with windows opened by hand.
+/// A hand-built rally for the pad and HUD tests: a solo match with windows opened by hand.
 @MainActor
 final class WindowRig {
     var s: GameState
     let ownership = HumanOwnership(human: soloHuman, side: .home)
     let sink = Sink()
-    let translator: TouchTranslator
+    let pad: ActionPad
     let view = ScreenProjector(shot: CameraDirector.wideSideline, size: CGSize(width: 874, height: 402))
 
     init(pick: Pick = .ball) {
         s = GameState(settings: MatchSettings(), humans: [HumanSlot(id: soloHuman, team: .home, pick: pick)])
         s.phase = .rally
         s.tick = 600
-        translator = TouchTranslator(human: soloHuman, ownership: ownership) { _, _ in }
-        translator.send = { [sink] a, t in sink.send(a, t) }
-        translator.projector = view
+        pad = ActionPad(human: soloHuman, ownership: ownership) { [sink] a, t in sink.send(a, t) }
     }
+
+    /// The touch time of match time `t`.
+    func clock(_ t: Double) -> Double { 1000 + t }
+
+    func update() { pad.update(s, now: clock(s.time)) }
 
     /// The home athlete in `zone`.
     func home(_ zone: Zone) -> AthleteID {
@@ -69,7 +73,7 @@ final class WindowRig {
         let c = ContactID(raw: id)
         s.pending = PendingContact(kind: kind, team: athlete.team, athlete: athlete, tick: s.tick + inTicks, id: c, owner: soloHuman)
         ownership.observe([.window(c, kind, owner: soloHuman, contactTick: s.tick + inTicks)], in: s)
-        translator.update(s)
+        update()
         return ownership.window(c)!
     }
 
@@ -77,22 +81,145 @@ final class WindowRig {
     func closeAll() {
         s.pending = nil
         ownership.observe([], in: s)
-        translator.update(s)
+        update()
     }
 
     /// Steps the clock on by `ticks` with nothing happening.
     func wait(_ ticks: Int) {
         s.tick += ticks
         ownership.observe([], in: s)
-        translator.update(s)
-    }
-
-    /// A screen point over a spot on the away court.
-    func onTheirCourt(d: Float = 5, l: Float = 0) -> CGPoint {
-        view.point(LocalFrame.toWorld(LocalSpot(d: d, l: l), team: .away), height: 0)!
+        update()
     }
 
     func contacts() -> [ContactID] {
         sink.actions.compactMap { PlayerInput(human: soloHuman, tick: 0, action: $0).contact }
     }
+}
+
+/// A moment of a real match with one human following the ball: right after a window of theirs
+/// opened, or the first step that passes.
+@MainActor
+struct Moment {
+    var s: GameState
+    /// The window that opened on this step, if the moment is one.
+    var window: GameEvent?
+    var side: TeamSide
+
+    private static var found: [String: Moment] = [:]
+
+    /// The first time a window of `kind` opens (and the state passes) over a few matches.
+    static func opening(_ kind: TouchKind, side: TeamSide = .home, _ label: String = "",
+                        where passes: (GameState) -> Bool = { _ in true }) -> Moment {
+        find("\(kind) \(side) \(label)", side) { s, window in
+            if case .window(_, kind, _, _)? = window { passes(s) } else { false }
+        }
+    }
+
+    /// The first time the other side's `kind` touch is coming, with time to play with.
+    static func theirs(_ kind: TouchKind, side: TeamSide = .home) -> Moment {
+        find("theirs \(kind) \(side)", side) { s, window in
+            guard window == nil, let c = s.pending else { return false }
+            return c.kind == kind && c.team == side.other && c.tick > s.tick + 40
+        }
+    }
+
+    private static func find(_ key: String, _ side: TeamSide, _ passes: (GameState, GameEvent?) -> Bool) -> Moment {
+        if let m = found[key] { return m }
+        var out: Moment?
+        for seed in UInt64(1)...12 where out == nil {
+            playSolo(local: side, seed: seed, seconds: 400, until: { out != nil }) { s, events, _ in
+                let window = events.first { if case .window(_, _, soloHuman, _) = $0 { true } else { false } }
+                if passes(s, window) { out = Moment(s: s, window: window, side: side) }
+            }
+        }
+        found[key] = out
+        return out!
+    }
+}
+
+/// A real match from a `Moment` on, played through a pad by a test: its actions go into the real
+/// client loop, stamped, and SpikeCore judges them.
+@MainActor
+final class PlayRig {
+    let side: TeamSide
+    let ownership: HumanOwnership
+    let sink = Sink()
+    let client: LocalClientLoop
+    let pad: ActionPad
+    private(set) var now = 1000.0
+    private let start: Double
+    private(set) var judged: [ContactID: Grade] = [:]
+    private(set) var events: [GameEvent] = []
+
+    init(_ m: Moment) {
+        side = m.side
+        start = m.s.time
+        ownership = HumanOwnership(human: soloHuman, side: m.side)
+        client = LocalClientLoop(state: m.s)
+        _ = client.advance(to: now)
+        pad = ActionPad(human: soloHuman, ownership: ownership) { [sink, client] a, t in
+            sink.send(a, t)
+            client.send(PlayerInput(human: soloHuman, tick: 0, action: a), at: t)
+        }
+        ownership.observe([m.window].compactMap { $0 }, in: m.s)
+        pad.update(m.s, now: now)
+    }
+
+    var s: GameState { client.current }
+    /// The window to play.
+    var w: OwnedWindow { ownership.next! }
+
+    /// The touch time `off` seconds from match time `match`.
+    func clock(_ match: Double, _ off: Double = 0) -> Double { 1000 + match - start + off }
+
+    /// Runs the match on to touch time `t`, a 120 Hz frame at a time.
+    func go(to t: Double) {
+        while now < t {
+            now = min(now + 1.0 / 120, t)
+            let new = client.advance(to: now)
+            ownership.observe(new, in: s)
+            pad.update(s, now: now - client.alpha * Tuning.dt)
+            events += new
+            for case .judged(let id, let g) in new { judged[id] = g }
+        }
+    }
+
+    func go(for seconds: Double) { go(to: now + seconds) }
+
+    /// Runs on until it passes, at most `seconds`.
+    @discardableResult
+    func go(upTo seconds: Double = 8, until passes: () -> Bool) -> Bool {
+        let end = now + seconds
+        while !passes(), now < end { go(for: 1.0 / 120) }
+        return passes()
+    }
+
+    func down(_ t: PadThumb, at time: Double) {
+        go(to: time)
+        pad.down(t, at: time)
+    }
+
+    func push(_ t: PadThumb, _ d: PadDirection?, at time: Double) {
+        go(to: time)
+        pad.push(t, d, at: time)
+    }
+
+    func up(_ t: PadThumb, at time: Double) {
+        go(to: time)
+        pad.up(t, at: time)
+    }
+
+    /// Press, push and let go, ending at `time`.
+    func play(_ t: PadThumb, _ d: PadDirection?, at time: Double, hold: Double = 0.4) {
+        down(t, at: max(now, time - hold))
+        if let d { push(t, d, at: max(now, time - hold) + 0.05) }
+        up(t, at: time)
+    }
+
+    /// The contacts acted on.
+    var contacts: [ContactID] { sink.actions.compactMap { PlayerInput(human: soloHuman, tick: 0, action: $0).contact } }
+
+    /// What was sent but the reads.
+    var acts: [InputAction] { sink.actions.filter { if case .read = $0 { false } else { true } } }
+    var reads: [InputAction] { sink.actions.filter { if case .read = $0 { true } else { false } } }
 }

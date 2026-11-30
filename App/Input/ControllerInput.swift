@@ -4,40 +4,50 @@ import GameController
 import QuartzCore
 import SpikeCore
 
-/// A game controller (plan 5, radial huddle design). In a rally A is the finger (down to tap or
-/// press, up to let go) and the left stick moves it (aim on their court, or flick toward a hitter
-/// for a set or a read); it drives the same `TouchTranslator` as the screen, with a virtual
-/// finger. Nothing switches players mid-rally. In the huddle the pad drives the ring: the stick
-/// moves a highlight between your players and A opens their ring; with it open the stick picks a
-/// slice, A takes it and B closes it; Y toggles following the ball; Start (Menu) is READY.
+/// A game controller (thumb controls spec §1, radial huddle design). In a rally the right trigger
+/// or A is the power thumb, the left trigger or X the soft one, and the left stick or d-pad is
+/// their push, feeding the same `ActionPad` as the screen. In the huddle the pad drives the ring:
+/// the stick moves a highlight between your players and A opens their ring; with it open the stick
+/// picks a slice, A takes it and B closes it; Y toggles following the ball; Start (Menu) is READY.
 @MainActor
 final class ControllerInput {
-    /// The virtual finger's touch key, apart from real fingers'.
-    static let touchKey = -1
-    /// How fast the stick moves the finger, in points per second at full tilt.
-    static let speed: CGFloat = 700
+    /// A button that is a thumb.
+    enum Button {
+        case a, x, rightTrigger, leftTrigger
 
-    let translator: TouchTranslator
+        var thumb: PadThumb { self == .a || self == .rightTrigger ? .power : .soft }
+    }
+
+    /// How far the stick tilts before it's a push, of 1.
+    static let deadZone = 0.4
+
+    let pad: ActionPad
     /// The huddle's ring, which the pad drives between rallies.
     let hud: HUDModel
 
-    private(set) var cursor: CGPoint?
+    /// The left stick, screen-down positive.
     private var stick: CGPoint = .zero
-    private var down = false
-    private var lastWindow: ContactID?
+    private var dpad: CGPoint = .zero
+    private var push = PadPush(deadZone: ControllerInput.deadZone)
+    /// When the push last changed.
+    private var pushTime = 0.0
+    /// The buttons down, as thumbs.
+    private var held: Set<Button> = []
     private var observers: [NSObjectProtocol] = []
 
-    init(translator: TouchTranslator, hud: HUDModel) {
-        self.translator = translator
+    init(pad: ActionPad, hud: HUDModel) {
+        self.pad = pad
         self.hud = hud
     }
-
-    var isConnected: Bool { GCController.current?.extendedGamepad != nil }
 
     func start() {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: .GCControllerDidBecomeCurrent, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.attach() }
+        })
+        // Unplugged with a button down: it never comes up.
+        observers.append(center.addObserver(forName: .GCControllerDidStopBeingCurrent, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancelAll() }
         })
         attach()
     }
@@ -47,13 +57,29 @@ final class ControllerInput {
         observers = []
     }
 
+    /// Lets go of everything without acting.
+    func cancelAll() {
+        for b in held { pad.cancel(b.thumb) }
+        held = []
+        moved(stick: .zero, at: CACurrentMediaTime())
+        moved(dpad: .zero, at: CACurrentMediaTime())
+    }
+
     private func attach() {
         guard let pad = GCController.current?.extendedGamepad else { return }
-        pad.buttonA.pressedChangedHandler = { [weak self] _, _, pressed in
-            MainActor.assumeIsolated { self?.button(pressed) }
+        let buttons: [(GCControllerButtonInput, Button)] = [
+            (pad.buttonA, .a), (pad.buttonX, .x), (pad.rightTrigger, .rightTrigger), (pad.leftTrigger, .leftTrigger),
+        ]
+        for (input, button) in buttons {
+            input.pressedChangedHandler = { [weak self] _, _, pressed in
+                MainActor.assumeIsolated { self?.button(button, pressed, at: CACurrentMediaTime()) }
+            }
         }
         pad.leftThumbstick.valueChangedHandler = { [weak self] _, x, y in
-            MainActor.assumeIsolated { self?.stick = CGPoint(x: CGFloat(x), y: CGFloat(-y)) }
+            MainActor.assumeIsolated { self?.moved(stick: CGPoint(x: CGFloat(x), y: CGFloat(-y)), at: CACurrentMediaTime()) }
+        }
+        pad.dpad.valueChangedHandler = { [weak self] _, x, y in
+            MainActor.assumeIsolated { self?.moved(dpad: CGPoint(x: CGFloat(x), y: CGFloat(-y)), at: CACurrentMediaTime()) }
         }
         pad.buttonB.pressedChangedHandler = { [weak self] _, _, pressed in
             MainActor.assumeIsolated { if pressed { self?.hud.controllerB() } }
@@ -66,45 +92,46 @@ final class ControllerInput {
         }
     }
 
-    private func button(_ pressed: Bool) {
-        // In the huddle, A is the ring's.
-        if hud.huddle != nil, !down {
-            if pressed { hud.controllerA() }
-            return
-        }
-        let now = CACurrentMediaTime()
-        guard let p = cursor else { return }
+    func button(_ b: Button, _ pressed: Bool, at t: Double) {
+        let thumb = b.thumb
         if pressed {
-            down = true
-            translator.began(p, t: now, touch: Self.touchKey)
-        } else if down {
-            down = false
-            translator.ended(p, t: now, touch: Self.touchKey)
+            // In the huddle, A is the ring's and the others do nothing.
+            if hud.huddle != nil {
+                if b == .a { hud.controllerA() }
+                return
+            }
+            let first = !held.contains { $0.thumb == thumb }
+            held.insert(b)
+            guard first else { return }
+            pad.down(thumb, at: t)
+            // The stick may already be over: it has pushed since then.
+            if let d = push.direction { pad.push(thumb, d, at: pushTime) }
+        } else if held.remove(b) != nil, !held.contains(where: { $0.thumb == thumb }) {
+            pad.up(thumb, at: t)
         }
     }
 
-    /// Once a frame: a new window puts the finger on the middle of their court (or the setter),
-    /// and the stick moves it.
-    func frame(dt: Double, view: ScreenProjector?, ownership: HumanOwnership, state: GameState) {
-        guard isConnected, let view, let side = ownership.localSide else { return }
-        // The huddle: the stick moves the ring's highlight, not the finger.
-        if hud.controllerStick(stick), !down { return }
-        let next = ownership.next
-        if next?.id != lastWindow, !down {
-            lastWindow = next?.id
-            let home: CGPoint?
-            switch next?.kind {
-            case .set?:
-                home = next?.athlete.flatMap { state.motion[$0] }.flatMap { view.point($0.pos, height: 0) }
-            default:
-                home = view.point(LocalFrame.toWorld(LocalSpot(d: 5, l: 0), team: side.other), height: 0)
-            }
-            cursor = home ?? CGPoint(x: view.size.width / 2, y: view.size.height / 2)
-        }
-        guard var c = cursor else { return }
-        c.x = min(max(c.x + stick.x * Self.speed * CGFloat(dt), 0), view.size.width)
-        c.y = min(max(c.y + stick.y * Self.speed * CGFloat(dt), 0), view.size.height)
-        cursor = c
-        if down { translator.moved(c, t: CACurrentMediaTime(), touch: Self.touchKey) }
+    /// The left stick, screen-down positive.
+    func moved(stick v: CGPoint, at t: Double) {
+        stick = v
+        pushed(at: t)
+    }
+
+    func moved(dpad v: CGPoint, at t: Double) {
+        dpad = v
+        pushed(at: t)
+    }
+
+    /// The d-pad's push, else the stick's, to every thumb down.
+    private func pushed(at t: Double) {
+        let v = dpad == .zero ? stick : dpad
+        guard push.move(right: Double(v.x), up: Double(-v.y)) else { return }
+        pushTime = t
+        for thumb in Set(held.map(\.thumb)) { pad.push(thumb, push.direction, at: t) }
+    }
+
+    /// Once a frame: in the huddle the stick moves the ring's highlight.
+    func frame() {
+        hud.controllerStick(stick)
     }
 }

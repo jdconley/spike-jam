@@ -97,6 +97,9 @@ final class Haptics {
         return out
     }
 
+    /// A thumb's push picked a new direction.
+    static let tick = Pulse(style: .light, intensity: 0.4)
+
     private var generators: [Pulse.Style: UIImpactFeedbackGenerator] = [:]
 
     init() {

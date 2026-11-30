@@ -13,7 +13,7 @@ struct NetMatch: Equatable {
     let human: HumanID
     let side: TeamSide
     let settings: MatchSettings
-    /// The robot finger plays this phone's touches (`-robot`, for two-simulator checks).
+    /// Robot thumbs play this phone's touches (`-robot`, for two-simulator checks).
     var robot = false
 
     @MainActor

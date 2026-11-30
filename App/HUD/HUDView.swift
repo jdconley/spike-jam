@@ -177,7 +177,7 @@ private struct HUDCanvas: View {
                 cross.addLine(to: CGPoint(x: r.at.x + 24, y: r.at.y))
                 cross.move(to: CGPoint(x: r.at.x, y: r.at.y - 24))
                 cross.addLine(to: CGPoint(x: r.at.x, y: r.at.y + 24))
-                ctx.stroke(cross, with: .color(.white.opacity(r.onCourt ? HUDStyle.ringStroke : HUDStyle.ringStroke * 0.5)), lineWidth: 1.5)
+                ctx.stroke(cross, with: .color(.white.opacity(HUDStyle.ringStroke)), lineWidth: 1.5)
             }
             if let ring = model.ring, ring.opacity > 0 {
                 // Translucent (JD: "the motion is enough to understand what is happening"): a thin

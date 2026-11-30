@@ -487,7 +487,8 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
                         guard s.phase == .rally, isBehind(director.kind), let f = s.ball, let kind = s.pending?.kind,
                               [.set, .attack, .receive].contains(kind) else { continue }
                         let p = f.position(at: s.time)
-                        guard abs(p.z) < Court.halfWidth + 2 else { continue }
+                        // Nor in the grace after its end, once it's through the floor.
+                        guard abs(p.z) < Court.halfWidth + 2, p.y > 0 else { continue }
                         high = max(high, p.y)
                         checked += 1
                         let q = ScreenProjector(shot: shot, size: layout.size).point(p)
