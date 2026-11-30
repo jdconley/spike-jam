@@ -100,6 +100,23 @@ public struct Swing: Codable, Equatable, Sendable {
     /// A dump is a tip.
     public var shot: Shot
     public var isDump: Bool
+
+    init(hitter: AthleteID, shot: Shot, isDump: Bool) {
+        self.hitter = hitter
+        self.shot = shot
+        self.isDump = isDump
+    }
+
+    /// Refuses a hitter no roster has.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hitter = try c.decode(AthleteID.self, forKey: .hitter)
+        shot = try c.decode(Shot.self, forKey: .shot)
+        isDump = try c.decode(Bool.self, forKey: .isDump)
+        guard (0..<RosterGenerator.teamSize).contains(hitter.index) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "nobody's swing"))
+        }
+    }
 }
 
 /// What the rally remembers between touches that the AI and the

@@ -350,6 +350,107 @@ private let farMatches = playBigs(24, seed: 8000, link: .init(oneWayDelay: 0.120
         #expect(started >= 4)
     }
 
+    /// A grade shown once isn't shown again when its touch comes, held off by a play, even if the touch
+    /// makes the next play: what counts is what held it as it was waited for.
+    @Test func aHeldGradeShowsOnce() throws {
+        let rig = Rig(settings: SlowTimeNetTests.settings(seed: 3, .hard), seed: 3)
+        let g = rig.join(team: .home, link: .init(oneWayDelay: 0.040), skill: 0.95, seed: 3)
+        rig.run(seconds: 3)
+        let loop = try #require(g.loop)
+        let c = ContactID(raw: 900), judged = GameEvent.judged(c, .perfect)
+        var before = loop.predicted
+        before.step = 5000
+        #expect(loop.show([judged], before: before) == [judged])
+        // Held for 70 steps by a play on the ball's way to it; on that step the ball goes on to another.
+        before.step = 5070
+        before.bigPlays.contact = c
+        before.bigPlays.newest = BigPlay(kind: .blockTouch, athlete: AthleteID(team: .home, index: 2), spot: .zero, bits: 1, startStep: 4990,
+                                         steps: 42, returnSteps: 30)
+        #expect(loop.show([judged], before: before) == [])
+        // Without one it's another touch.
+        before.step = 5300
+        before.bigPlays.newest = nil
+        #expect(loop.show([judged], before: before) == [judged])
+    }
+
+    /// A snapshot that disagrees takes the prediction's big play back, its slow motion and all: the
+    /// late block the guest knew of was really PERFECT, and the kill is a stuff; the guest's own dig
+    /// was late, and no great one.
+    @Test(arguments: [TouchKind.block, .dig]) func aSnapshotTakesItBack(kind: TouchKind) throws {
+        let me = HumanID(raw: 1), other = HumanID(raw: 2)
+        /// `s` sent to a new phone, and then, `later` steps on, `real` sent as the host's.
+        func correct(_ s: GameState, with real: GameState, later: Int) throws -> (before: GameState, after: GameState, events: [GameEvent]) {
+            let net = SimNetwork(seed: 1), host = net.endpoint(), end = net.endpoint()
+            let loop = PredictingClientLoop(transport: end, server: host.id, human: me, settings: s.settings, startStep: s.step)
+            var now = 0.0, events: [GameEvent] = []
+            func send(_ s: GameState) throws {
+                host.send(try Wire.encode(.snapshot(Snapshot(step: s.step, dynamic: s.dynamic(), confirmedThrough: [], confirmed: Confirmed(
+                    step: s.step - 9, points: s.score.points, winner: nil, celebrations: [])))), to: end.id)
+                net.advance(to: now)
+            }
+            try send(s)
+            events += loop.advance(to: now)
+            while loop.predicted.step < s.step + later {
+                now += Tuning.dt
+                net.advance(to: now)
+                events += loop.advance(to: now)
+            }
+            let before = loop.predicted
+            try send(real)
+            events += loop.advance(to: now)
+            #expect(loop.predicted.step == before.step && loop.corrections == 1)
+            return (before, loop.predicted, events)
+        }
+        var taken = 0
+        for seed in UInt64(1)...60 where taken < 4 {
+            var settings = SlowTimeNetTests.settings(seed: seed, .medium)
+            settings.bigPlays = .all
+            var sims = [SimHuman(id: me, team: .home, skill: 0.95, seed: seed), SimHuman(id: other, team: .away, skill: 0.95, seed: seed + 9)]
+            var s = GameState(settings: settings, humans: sims.map(\.slot))
+            for _ in 0..<(60 * 120) where s.phase != .matchOver && taken < 4 {
+                // The step that plays the block, or the guest's dig, two ways.
+                var guessed = s, real = s, inputs: [PlayerInput] = []
+                var due = false
+                if kind == .block, let c = s.pending, c.kind == .block, let w = s.notes.block, w.owner == other, s.contactStep(c) == s.step + 1 {
+                    due = true
+                    guessed.notes.block!.grade = .late
+                    real.notes.block!.grade = .perfect
+                } else if kind == .dig, let c = s.pending, c.kind == .dig, c.owner == me, s.contactStep(c) == s.step + 1 {
+                    due = true
+                    let tap = PlayerInput(human: me, tick: s.step, offset: 0.008, action: .tap(contact: c.id))
+                    guessed.inputBuffer = [tap]
+                    real.inputBuffer = [PlayerInput(human: me, tick: s.step - 20, offset: 0, action: .tap(contact: c.id))]
+                    guessed.pending!.power = 0.8
+                    real.pending!.power = 0.8
+                }
+                for roll in UInt64(0)..<(due ? 40 : 0) where taken < 4 {
+                    guessed.rng = SeededRNG(seed: roll)
+                    real.rng = guessed.rng
+                    var a = guessed, b = real
+                    for _ in 0..<(kind == .block ? 6 : 3) {
+                        _ = step(&a, inputs: [])
+                        _ = step(&b, inputs: [])
+                    }
+                    guard let p = a.bigPlays.newest, kind == .block ? p.kind.pool == .power || p.kind.pool == .tool : p.kind.pool == .dig,
+                          kind == .block ? b.bigPlays.newest?.kind == .stuff : b.bigPlays.newest == nil else { continue }
+                    let later = max(kind == .block ? p.startStep - s.step + 2 : 6, 5)
+                    guard later < 40 else { continue }
+                    // What the guest should come to: the real state, played on as long.
+                    let r = try correct(guessed, with: b, later: later)
+                    taken += 1
+                    #expect(r.before.bigPlay == p && r.events.contains(.bigPlay(p)))
+                    #expect(r.after.bigPlays.newest == b.bigPlays.newest && r.after.bigPlay != p)
+                    #expect((b.tick...(b.tick + 90)).allSatisfy { r.after.slow.realStep(ofTick: $0) == b.slow.realStep(ofTick: $0) })
+                    #expect(r.after.slow.realStep(ofTick: r.after.tick) <= r.after.step && r.after.slow.realStep(ofTick: r.after.tick + 1) > r.after.step)
+                    if kind == .block { #expect(b.slow != a.slow) } else { #expect(r.before.slow.rate(atStep: Double(r.before.step)) < 0.12) }
+                }
+                for i in sims.indices { inputs += sims[i].inputs(for: s) }
+                _ = step(&s, inputs: inputs)
+            }
+        }
+        #expect(taken == 4)
+    }
+
     /// The host pauses in the middle of a big play, in the rally and around a landing: it comes back
     /// where it was, as slow as it was, and the play goes on.
     @Test(arguments: [false, true]) func pausedInABigPlay(landing: Bool) throws {

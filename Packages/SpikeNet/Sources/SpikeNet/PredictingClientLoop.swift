@@ -312,7 +312,7 @@ public final class PredictingClientLoop {
         let raw = stepOnce(&predicted, &waiting)
         if predicted.tick > was.tick { predictedBefore = was }
         remember(predicted, waiting, before: predictedBefore)
-        return show(raw, predicted) + newPlays()
+        return show(raw, before: was) + newPlays()
     }
 
     /// One step of a prediction: the inputs due, then the guesses.
@@ -336,7 +336,7 @@ public final class PredictingClientLoop {
             if s.tick > was.tick { before = was }
             replayedSteps += 1
             remember(s, w, before: before)
-            pendingEvents += show(raw, s)
+            pendingEvents += show(raw, before: was)
         }
         predictedBefore = before
         predicted = s
@@ -357,10 +357,10 @@ public final class PredictingClientLoop {
         if ring.count > Self.ringSize { ring.removeFirst(ring.count - Self.ringSize) }
     }
 
-    /// The events of the step to `s` that haven't been shown: celebrations are held for the host, and
+    /// The events of the step from `s` that haven't been shown: celebrations are held for the host, and
     /// a replay's repeats of what was already shown are dropped.
-    func show(_ raw: [GameEvent], _ s: GameState) -> [GameEvent] {
-        let step = s.step
+    func show(_ raw: [GameEvent], before s: GameState) -> [GameEvent] {
+        let step = s.step + 1
         var out: [GameEvent] = []
         for e in raw {
             if Self.isCelebration(e) {

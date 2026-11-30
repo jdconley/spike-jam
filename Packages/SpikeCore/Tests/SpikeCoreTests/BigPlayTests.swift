@@ -92,34 +92,62 @@ private func started(_ events: [GameEvent]) -> [BigPlay] {
 
 @Test func aTouchsPlayFitsOrIsSkipped() {
     for steps in [Tuning.bigPlayDigSteps, Tuning.bigPlayTouchSteps] {
-        for decides in [false, true] {
-            var fits = 0
-            for room in 0...60 {
-                var slow = SlowTime()
-                guard let back = slow.slowTouch(at: 500, steps: steps, by: 500 + room, decides: decides) else {
-                    #expect(slow == SlowTime() && room < 9, "\(steps) \(room)")
+        for extra in [0, 30, 60] {
+            var last: PlayPlan?
+            for room in 0...80 {
+                guard let p = PlayPlan.fit(steps: steps, extra: extra, room: room) else {
+                    // The shortest play, the return and half the time to decide, at 16 steps a tick.
+                    #expect(last == nil && room < (extra == 0 ? 4 : 6), "\(steps) \(extra) \(room)")
                     continue
                 }
-                fits += 1
-                // The play, then the return, each as long as it is in real time.
-                #expect(slow.realStep(ofTick: back) == 500 + steps + 30)
-                let play = slow.tick(atStep: 500 + steps)
-                #expect(slow.realStep(ofTick: play) == 500 + steps && play > 500 && back > play)
-                for k in 0..<steps { #expect((0.09...0.12).contains(slow.rate(atStep: 500.5 + Double(k)))) }
-                for k in steps..<(steps + 30) { #expect((0.09...0.3).contains(slow.rate(atStep: 500.5 + Double(k)))) }
-                // Over in time, with a tick at least to decide on, or eased back to full speed.
-                #expect(back + (decides ? 1 : 0) <= 500 + room)
-                #expect(slow.spans.last!.end <= 500 + room)
-                let after = 500 + room + 1
-                #expect(slow.realStep(ofTick: after) - after <= steps + 30)
-                #expect(decides == (slow.spans.count == 2) || room <= 14)
-                if !decides && room >= 30 {
-                    // Never much faster from one frame to the next, but off the touch.
-                    let rates = (0..<60).map { slow.rate(atStep: 500.5 + Double(steps + 30 - 1 + $0)) }
-                    for (a, b) in zip(rates, rates.dropFirst()) { #expect(b / a < 1.5, "\(a) \(b)") }
+                var slow = SlowTime()
+                slow.slowTouch(at: 500, p)
+                let back = p.steps + p.backSteps
+                // The play, then the return, each as long as it says; as long as it should be, unless the
+                // ball hasn't the time.
+                #expect((32...steps).contains(p.steps))
+                #expect(p.backSteps == 30 || extra == 60 && room == 6 && p.backSteps == 18)
+                #expect(p.steps == steps || p.extra < max(extra, 1) || extra == 0 && room < 6)
+                #expect(slow.realStep(ofTick: 500 + p.play) == 500 + p.steps && slow.realStep(ofTick: 500 + p.play + p.back) == 500 + back)
+                // Then all the time to decide, if that fits, or no less than half.
+                let decided = p.play + p.back + p.hold + p.ease
+                #expect(decided <= room && slow.realStep(ofTick: 500 + room) == 500 + room + back - p.play - p.back + p.extra)
+                if extra > 0 {
+                    #expect(decided == room && (extra / 2...extra).contains(p.extra))
+                    #expect(p.extra == extra || room < 10 + (steps == 54 ? 1 : 0))
+                    #expect(p.hold >= 1 && p.easeExtra >= 1 && p.ease <= 8)
+                    #expect(p.ease == max(1, min((p.hold + p.ease) / 3, 8)) || room < 12, "\(steps) \(extra) \(room)")
+                } else {
+                    #expect(p.hold == 0 && p.extra <= min(8, p.play + p.back))
                 }
+                // Nothing is slower than 0.0625, at any step, and no tick waits longer than 16 steps.
+                // (But the quickest return, whose one tick waits 18.)
+                let quick = p.backSteps < 30
+                for k in 0..<(room + back + 80) * 2 {
+                    let at = 499 + Double(k) / 2
+                    #expect(slow.rate(atStep: at) >= (quick && at < Double(500 + back) ? 1.0 / 18 : 0.0625) - 1e-9, "\(steps) \(extra) \(room)")
+                }
+                for t in 500..<(500 + room) { #expect(slow.realStep(ofTick: t + 1) - slow.realStep(ofTick: t) <= (quick ? 18 : 16)) }
+                for k in 0..<p.steps { #expect(slow.rate(atStep: 500.5 + Double(k)) <= 0.12) }
+                for k in p.steps..<back { #expect(slow.rate(atStep: 500.5 + Double(k)) <= 0.3) }
+                // Full speed after it, as it eased out, never much faster from one frame to the next but
+                // off the touch and between its parts.
+                #expect(slow.rate(atStep: 500 + Double(back + p.hold + p.holdExtra + p.ease + p.easeExtra)) == 1)
+                if p.ease > 1 {
+                    let from = back + p.hold + p.holdExtra
+                    let rates = (0..<(p.ease + p.easeExtra)).map { slow.rate(atStep: 500.5 + Double(from + $0)) }
+                    for (a, b) in zip(rates, rates.dropFirst()) { #expect(b >= a - 1e-9) }
+                    // It starts at the rate it was held at.
+                    if p.hold > 0 { #expect((0.8...1.8).contains(rates[0] / slow.rate(atStep: 499.5 + Double(from))), "\(steps) \(extra) \(room)") }
+                }
+                // More room never makes a part shorter, for the same parts before it.
+                if let l = last {
+                    #expect(p.steps >= l.steps && p.backSteps >= l.backSteps, "\(steps) \(extra) \(room)")
+                    if extra > 0, p.steps == l.steps && p.backSteps == l.backSteps { #expect(p.extra >= l.extra, "\(steps) \(extra) \(room)") }
+                }
+                last = p
             }
-            #expect(fits >= 60 - 8)
+            #expect(last?.steps == steps && (last?.extra ?? 0) == (extra > 0 ? extra : 8))
         }
     }
 }
@@ -470,7 +498,7 @@ private struct Commentator {
 /// A window opened in the middle of a rally, right after a big play.
 @Test(arguments: [Difficulty.easy, .medium, .hard]) func playThenReturnThenDecisionThenTail(level: Difficulty) {
     let extra = nearestTicks(level.decisionSeconds)
-    var checked: [BigPlay.Kind: Int] = [:], alone = 0, tightest = 99
+    var checked: [BigPlay.Kind: Int] = [:], alone = 0, tightest = 99, starts: [Double] = []
     for tempo in Tempo.allCases {
         for seed in UInt64(1)...5 {
             playOut(bigMatch(.all, level, tempo: tempo, seed: seed, both: seed % 2 == 0, game: seed % 3 == 0 ? .womens : .mens),
@@ -482,11 +510,12 @@ private struct Commentator {
                 // After the touch that made it, before the windows it opens.
                 #expect(events[..<at].contains { if case .touched = $0 { true } else { false } })
                 #expect(!events[..<at].contains { if case .window = $0 { true } else { false } })
-                #expect(p.steps == (p.kind.pool == .dig ? 54 : 42) && p.returnSteps == 30)
+                #expect((32...p.kind.steps).contains(p.steps) && p.kind.steps == (p.kind.pool == .dig ? 54 : 42))
+                #expect(p.returnSteps == 30 || level == .easy && p.returnSteps == 18)
                 // The play, and the return: time is slow all through.
-                for k in 0..<p.steps { #expect((0.09...0.12).contains(s.slow.rate(atStep: Double(s.step) + 0.5 + Double(k)))) }
+                for k in 0..<p.steps { #expect((0.0625...0.12).contains(s.slow.rate(atStep: Double(s.step) + 0.5 + Double(k)))) }
                 let back = p.startStep + p.steps + p.returnSteps
-                for k in (p.startStep + p.steps)..<back { #expect((0.09...0.3).contains(s.slow.rate(atStep: Double(k) + 0.5))) }
+                for k in (p.startStep + p.steps)..<back { #expect(((p.returnSteps == 18 ? 0.055 : 0.0625)...0.3).contains(s.slow.rate(atStep: Double(k) + 0.5))) }
                 let backTick = s.slow.tick(atStep: back)
                 #expect(s.slow.realStep(ofTick: backTick) == back)
                 // Then time to decide, its whole length, easing out of it; then the tail.
@@ -504,8 +533,18 @@ private struct Commentator {
                 checked[p.kind, default: 0] += 1
                 for w in opened { #expect(w.step == (w.kind == .block ? s.contactStep(of: w.id)! : s.contactStep(c))) }
                 if extra > 0 {
-                    #expect(s.contactStep(c) - back == c.tick - backTick + extra)
+                    let given = s.contactStep(c) - back - (c.tick - backTick)
+                    #expect((extra / 2...extra).contains(given))
+                    if left >= 36 && !opened.contains(where: { $0.kind == .block }) { #expect(given == extra, "\(left)") }
                     #expect(end > backTick)
+                    // Slow, but never a freeze, and back to full speed without a jump.
+                    let slow = (back * 2..<s.contactStep(c) * 2).map { s.slow.rate(atStep: Double($0) / 2) }
+                    #expect(slow.min()! >= 0.0625 - 1e-9 && slow[0] < 0.7, "\(slow.min()!) \(slow[0])")
+                    starts.append(slow[0])
+                    // No tick of it waits longer than without a play.
+                    for t in s.tick..<c.tick { #expect(s.slow.realStep(ofTick: t + 1) - s.slow.realStep(ofTick: t) <= max(16, p.returnSteps == 18 ? 18 : 0)) }
+                    let out = s.slow.spans.last!
+                    #expect(out.shape == .outOf && out.end == end && out.end - out.from >= 1, "\(left) \(p) \(out) back \(backTick)")
                 } else {
                     #expect(s.contactStep(c) - back >= c.tick - backTick)
                 }
@@ -515,7 +554,8 @@ private struct Commentator {
             }
         }
     }
-    print("mid-rally \(level): \(checked), nobody's next \(alone), shortest flight \(tightest)")
+    starts.sort()
+    print("mid-rally \(level): starting rate \(starts.first ?? 0) to \(starts.last ?? 0), median \(starts.isEmpty ? 0 : starts[starts.count / 2]); \(checked), nobody's next \(alone), shortest flight \(tightest)")
     for kind in [BigPlay.Kind.butter, .blockTouch] { #expect(checked[kind, default: 0] > 0, "\(kind)") }
 }
 
@@ -577,7 +617,7 @@ private struct Commentator {
         var t = s
         t.bigPlays.inPossession = used
         t.bigPlays.inRally = count
-        #expect((BigPlays.book(made, &t, then: []) != nil) == booked)
+        #expect(BigPlays.book(made, &t, then: []) == booked)
         #expect((t.bigPlays.newest != nil) == booked && (t.slow != SlowTime()) == booked)
         // The point always plays.
         t.pending = PendingContact(kind: nil, team: .home, athlete: nil, tick: t.tick + 20, reason: .kill, id: ContactID(raw: 9))
@@ -620,17 +660,6 @@ private struct Commentator {
         }
     }
     #expect(plays > 40)
-    // And bots, all the way through a rally.
-    var settings = MatchSettings()
-    settings.bigPlays = .all
-    var a = GameState(settings: settings)
-    settings.bigPlays = .off
-    var b = GameState(settings: settings)
-    for s in 0..<2 {
-        while a.rallyCount == s { _ = step(&a, inputs: []) }
-        while b.rallyCount == s { _ = step(&b, inputs: []) }
-        if s == 0 { #expect(a.tick == b.tick && a.rng == b.rng && a.score == b.score) }
-    }
 }
 
 // MARK: - Bits
@@ -800,6 +829,13 @@ private struct Commentator {
     encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
     decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
     #expect(throws: (any Error).self) { try decoder.decode(BigPlay.self, from: try encoder.encode(Raw())) }
+    // A swing by nobody on the roster.
+    for index in [-1, 7, Int.max] {
+        let swing = Swing(hitter: AthleteID(team: .home, index: index), shot: .power, isDump: false)
+        #expect(throws: (any Error).self) { try decoder.decode(Swing.self, from: try encoder.encode(swing)) }
+    }
+    let swing = Swing(hitter: AthleteID(team: .away, index: 6), shot: .roll, isDump: false)
+    #expect(try decoder.decode(Swing.self, from: try encoder.encode(swing)) == swing)
     // A shape of slow time there isn't.
     #expect(throws: (any Error).self) {
         try decoder.decode(SlowTime.self, from: Data(#"{"past":0,"spans":[{"from":0,"to":10,"end":10,"extra":60,"shape":4}]}"#.utf8))

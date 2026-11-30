@@ -3,29 +3,37 @@ public enum Gait: String, Codable, Sendable, CaseIterable {
     case stand, run, shuffle, backpedal, approach, dive
 }
 
-/// A jump: a parabola in height over `durationTicks`, 0 outside it.
+/// A jump: a parabola in height over `durationTicks`, 0 outside it. One timed
+/// in slow time (`Rally.jump`) takes off `lead` ticks into the parabola, and
+/// comes up to it over `rise` ticks.
 public struct Jump: Codable, Equatable, Sendable {
     public var startTick: Int
     public var durationTicks: Int
     /// Peak height of the feet above the floor, in metres.
     public var height: Float
+    /// How far into the parabola it takes off, and the ticks it comes up to it over.
+    public var lead: Int
+    public var rise: Int
 
-    public init(startTick: Int, durationTicks: Int, height: Float) {
+    public init(startTick: Int, durationTicks: Int, height: Float, lead: Int = 0, rise: Int = 0) {
         self.startTick = startTick
         self.durationTicks = durationTicks
         self.height = height
+        self.lead = lead
+        self.rise = rise
     }
 
     public var endTick: Int { startTick + durationTicks }
-    /// The tick of the highest point (rounded down for odd durations).
-    public var peakTick: Int { startTick + durationTicks / 2 }
+    /// The tick of the parabola's highest point (rounded down for odd durations).
+    public var peakTick: Int { startTick - lead + (durationTicks + lead) / 2 }
 
     public func isAirborne(atTick t: Int) -> Bool { t > startTick && t < endTick }
 
     public func height(atTick t: Int) -> Float {
         guard durationTicks > 0, t > startTick, t < endTick else { return 0 }
-        let u = Float(t - startTick) / Float(durationTicks)
-        return 4 * height * u * (1 - u)
+        let u = Float(t - startTick + lead) / Float(durationTicks + lead)
+        let up = rise > 0 ? min(Float(t - startTick) / Float(rise), 1) : 1
+        return 4 * height * u * (1 - u) * up
     }
 }
 

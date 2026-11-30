@@ -237,10 +237,9 @@ extension SlowTime {
         return now + (toAct >= 2 * tail ? toAct - tail : max(toAct, 0) / 2)
     }
 
-    /// Adds `level`'s time to decide, between play ticks `from` and `to`: after
-    /// a big play (`afterPlay`) it's already slow, and only eases out.
-    mutating func decide(from: Int, to: Int, _ level: Difficulty, afterPlay: Bool = false) {
-        slow(fromTick: from, toTick: to, extraSteps: nearestTicks(level.decisionSeconds), shape: afterPlay ? .outOf : .ease)
+    /// Adds `level`'s time to decide, between play ticks `from` and `to`.
+    mutating func decide(from: Int, to: Int, _ level: Difficulty) {
+        slow(fromTick: from, toTick: to, extraSteps: nearestTicks(level.decisionSeconds))
     }
 }
 

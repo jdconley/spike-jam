@@ -87,7 +87,7 @@ extension BigPlay.Kind {
         }
     }
 
-    /// The real steps it lasts.
+    /// The real steps it lasts; less off a touch whose ball hasn't the time (`PlayPlan`).
     public var steps: Int {
         switch self {
         case .dig, .pancake: Tuning.bigPlayDigSteps
@@ -297,14 +297,14 @@ extension BigPlays {
 
 extension BigPlays {
     /// Looks at what the step just taken made, books a big play for it, and announces the one that
-    /// starts now. Called as the contacts are numbered, before any time to decide starts. Returns the
-    /// play tick by which a play on the flight starting now gives the ball back, if one is.
+    /// starts now. Called as the contacts are numbered, before any time to decide starts. Returns whether a
+    /// play off a touch was booked on the flight starting now, its time to decide with it.
     ///
     /// `made` is what it made, and `then` the touches humans have time to decide on as it flies: a
     /// play in the middle of a rally is booked at the touch or not at all, so the contacts after it
     /// are known at once.
     static func look(_ s: inout GameState, _ events: inout [GameEvent], was: PendingContact?, made: Made?,
-                     then: [(kind: TouchKind, tick: Int)]) -> Int? {
+                     then: [(kind: TouchKind, tick: Int)]) -> Bool {
         for e in events {
             switch e {
             case .served:
@@ -318,43 +318,44 @@ extension BigPlays {
                 break
             }
         }
-        var back: Int?
+        var planned = false
         if !s.bigPlays.isGuess {
-            if let made { back = book(made, &s, then: then) }
-            if let passer = perfectPass(s, events, was: was), back == nil {
+            if let made { planned = book(made, &s, then: then) }
+            if let passer = perfectPass(s, events, was: was), !planned {
                 s.bigPlays.dime = Dime(athlete: passer, contact: was!.id, step: s.step)
                 events.append(.dime(passer))
             }
         }
         if let p = s.bigPlays.newest, p.startStep == s.step { events.append(.bigPlay(p)) }
-        return back
+        return planned
     }
 
     /// Books `made`, if the setting and the limits allow it and there's time for it.
-    static func book(_ made: Made, _ s: inout GameState, then: [(kind: TouchKind, tick: Int)]) -> Int? {
-        guard let next = s.pending else { return nil }
+    static func book(_ made: Made, _ s: inout GameState, then: [(kind: TouchKind, tick: Int)]) -> Bool {
+        guard let next = s.pending else { return false }
         let kind = made.kind
-        var from = s.tick, back: Int?
+        var from = s.tick, plan: PlayPlan?
         if kind.endsPoint {
-            guard s.settings.bigPlays != .off else { return nil }
+            guard s.settings.bigPlays != .off else { return false }
             from = max(s.tick, next.tick - Tuning.bigPlayLeadTicks)
             s.slow.slowLanding(at: next.tick, from: from)
         } else {
             guard s.settings.bigPlays == .all, !s.bigPlays.inPossession, s.bigPlays.inRally < Tuning.bigPlaysPerRally,
-                  let touch = next.kind else { return nil }
+                  let touch = next.kind else { return false }
             let end = (then + [(touch, next.tick)]).map { SlowTime.playEnd($0.kind, contact: $0.tick, now: s.tick) }.min()!
-            let decides = !then.isEmpty && s.settings.difficulty.decisionSeconds > 0
-            guard let t = s.slow.slowTouch(at: s.tick, steps: kind.steps, by: end, decides: decides) else { return nil }
-            back = t
+            let extra = then.isEmpty ? 0 : nearestTicks(s.settings.difficulty.decisionSeconds)
+            guard let p = PlayPlan.fit(steps: kind.steps, extra: extra, room: end - s.tick) else { return false }
+            s.slow.slowTouch(at: s.tick, p)
+            plan = p
             s.bigPlays.inPossession = true
             s.bigPlays.inRally += 1
         }
         s.bigPlays.contact = next.id
         s.bigPlays.newest = BigPlay(kind: kind, athlete: made.athlete, spot: made.spot,
                                     bits: s.bigPlays.bits(kind.pool, next.id, seed: s.settings.seed),
-                                    startStep: s.slow.realStep(ofTick: from), steps: kind.steps,
-                                    returnSteps: kind.endsPoint ? 0 : Tuning.bigPlayReturnSteps)
-        return back
+                                    startStep: s.slow.realStep(ofTick: from), steps: plan?.steps ?? kind.steps,
+                                    returnSteps: plan?.backSteps ?? 0)
+        return plan != nil
     }
 
     /// The play tick a big play that ends the point runs on to, past play tick `now`, on which it
@@ -367,7 +368,7 @@ extension BigPlays {
 
 extension SlowTime {
     /// Slows the ball down into its landing at play tick `landing`, from play tick `from`, and eases
-    /// back out of it: slowest as it lands, at `Tuning.bigPlayRate`, and `Tuning.bigPlayPointSteps`
+    /// back out of it: slowest as it lands, at a tenth of full speed, and `Tuning.bigPlayPointSteps`
     /// in all.
     mutating func slowLanding(at landing: Int, from: Int) {
         // A cubic's steepest is three times its average: n ticks and `ease` × n more steps.
@@ -377,30 +378,95 @@ extension SlowTime {
         slow(fromTick: landing, toTick: to, extraSteps: ease * (to - landing), shape: .outOf)
     }
 
-    /// Slows the ball down off a touch on play tick `now` for a big play of `steps` real steps, and
-    /// then the camera's return; without time to decide after that it eases back to full speed.
-    /// Returns the play tick the return ends on, or nil (and nothing changes) if it can't all be over
-    /// by `end`, with time to decide if `decides`.
-    ///
-    /// With less play time it's slower, down to `Tuning.bigPlaySlowest`, and returns sooner.
-    mutating func slowTouch(at now: Int, steps: Int, by end: Int, decides: Bool) -> Int? {
-        func atLeast(_ rate: Double, _ steps: Int) -> Int { Int((Double(steps) * rate - 1e-9).rounded(.up)) }
-        func nearest(_ rate: Double, _ steps: Int) -> Int { Int((Double(steps) * rate).rounded()) }
-        let back = Tuning.bigPlayReturnSteps
-        let leastPlay = atLeast(Tuning.bigPlaySlowest, steps), leastBack = atLeast(Tuning.bigPlaySlowest, back)
-        var spare = end - now - leastPlay - leastBack - (decides ? 1 : 0)
-        guard spare >= 0 else { return nil }
-        let play = min(nearest(Tuning.bigPlayRate, steps), leastPlay + spare)
-        spare -= play - leastPlay
-        let returning = min(nearest(Tuning.bigPlayReturnRate, back), leastBack + spare / 2)
-        spare -= returning - leastBack
-        slow(fromTick: now, toTick: now + play, extraSteps: steps - play, shape: .hold)
-        let returned = now + play + returning
-        slow(fromTick: now + play, toTick: returned, extraSteps: back - returning, shape: .hold)
-        if !decides {
-            let ease = min(spare, Tuning.slowEaseTicks)
-            slow(fromTick: returned, toTick: returned + ease, extraSteps: ease, shape: .outOf)
+    /// Slows the ball down off a touch on play tick `now` for a big play and what follows it.
+    mutating func slowTouch(at now: Int, _ p: PlayPlan) {
+        var t = now
+        for (ticks, extra, shape) in [(p.play, p.steps - p.play, Shape.hold), (p.back, p.backSteps - p.back, .hold),
+                                      (p.hold, p.holdExtra, .hold), (p.ease, p.easeExtra, .outOf)] {
+            slow(fromTick: t, toTick: t + ticks, extraSteps: extra, shape: shape)
+            t += ticks
         }
-        return returned
+    }
+}
+
+/// How a big play off a touch shares out the play ticks it has: the play, the camera's return, and
+/// the time to decide, which is slow throughout and eases back to full speed at its end. Nothing in
+/// it is slower than `Tuning.bigPlaySlowest` steps a tick.
+struct PlayPlan: Equatable {
+    /// The play: its ticks and its real steps. And the return's.
+    var play: Int
+    var steps: Int
+    var back: Int
+    var backSteps: Int
+    /// The time to decide (or just the way back to full speed): ticks at one rate and ticks easing
+    /// out of it, and the real steps each adds.
+    var hold = 0
+    var holdExtra = 0
+    var ease = 0
+    var easeExtra = 0
+
+    var extra: Int { holdExtra + easeExtra }
+
+    /// For a play of `steps` real steps before `extra` steps of time to decide, in `room` play ticks;
+    /// nil if it doesn't fit. With less room everything gets slower together; then there's less time
+    /// to decide, down to half; then the play is shorter, and last the return.
+    static func fit(steps: Int, extra: Int, room: Int) -> PlayPlan? {
+        let backSteps = Tuning.bigPlayReturnSteps, slowest = Tuning.bigPlaySlowest
+        for k in 2...slowest {
+            var p = PlayPlan(play: ticks(steps, k, atLeast: Tuning.bigPlayStepsPerTick), steps: steps,
+                             back: ticks(backSteps, k, atLeast: Tuning.bigPlayReturnStepsPerTick), backSteps: backSteps)
+            let left = room - p.play - p.back
+            guard left >= 0 else { continue }
+            if extra == 0 {
+                // Some of it to ease out over, unless there's none to spare.
+                guard left >= min(Tuning.slowEaseTicks / 2, p.play + p.back) || k == slowest else { continue }
+                p.ease = min(left, Tuning.slowEaseTicks, p.play + p.back)
+                p.easeExtra = p.ease
+                return p
+            }
+            if p.decide(left, extra, slowest: k, shorterEase: false) { return p }
+        }
+        // Everything as slow as it may be: as much time to decide as there's room for.
+        let least = ticks(steps, slowest, atLeast: 1), shortest = ticks(Tuning.bigPlayShortestSteps, slowest, atLeast: 1)
+        var returns = [(ticks: ticks(backSteps, slowest, atLeast: 1), steps: backSteps)]
+        // The quickest return is a tick that waits no longer than the time to decide already has one.
+        if Tuning.bigPlayShortestReturn <= extra / 2 { returns.append((1, Tuning.bigPlayShortestReturn)) }
+        for back in returns {
+            for play in stride(from: least, through: shortest, by: -1) {
+                var p = PlayPlan(play: play, steps: min(steps, play * slowest), back: back.ticks, backSteps: back.steps)
+                let left = room - p.play - p.back
+                guard left >= 0 else { continue }
+                if extra == 0 {
+                    p.ease = min(left, p.play + p.back)
+                    p.easeExtra = p.ease
+                    return p
+                }
+                for e in stride(from: extra, through: (extra + 1) / 2, by: -1) where p.decide(left, e, slowest: slowest, shorterEase: true) { return p }
+            }
+        }
+        return nil
+    }
+
+    /// The ticks `steps` real steps take at `k` a tick, or at `least` if that's slower.
+    private static func ticks(_ steps: Int, _ k: Int, atLeast least: Int) -> Int {
+        let k = max(k, least)
+        return (steps + k - 1) / k
+    }
+
+    /// Gives `n` ticks `extra` more steps, at most `slowest` a tick, easing out over the last third of
+    /// them (at most `slowEaseTicks`), or with `shorterEase` fewer if it takes that, but always one;
+    /// false if they can't take it.
+    private mutating func decide(_ n: Int, _ extra: Int, slowest: Int, shorterEase: Bool) -> Bool {
+        guard n > 1 else { return false }
+        let most = min(max(n / 3, 1), Tuning.slowEaseTicks)
+        for e in stride(from: most, through: shorterEase ? 1 : most, by: -1) {
+            let h = n - e
+            // An ease out of the hold's rate adds a third of what it would add held.
+            let eased = extra * e / (3 * h + e)
+            guard extra - eased <= (slowest - 1) * h else { continue }
+            (hold, holdExtra, ease, easeExtra) = (h, extra - eased, e, eased)
+            return true
+        }
+        return false
     }
 }

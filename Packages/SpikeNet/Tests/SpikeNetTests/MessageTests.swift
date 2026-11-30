@@ -90,6 +90,28 @@ func busyState(seed: UInt64 = 7, bigPlays: BigPlayMode = .off) -> GameState {
         #expect(back.dynamic.notes.tool == .perfect)
     }
 
+    /// A jump timed in slow time is carried whole, and one no match makes is refused.
+    @Test func jumpsInASnapshot() throws {
+        let s = busyState()
+        let id = s.motion.keys.sorted { ($0.team.rawValue, $0.index) < ($1.team.rawValue, $1.index) }[3]
+        func sent(_ j: Jump) throws -> Jump? {
+            var s = s
+            s.motion[id]!.jump = j
+            guard case .snapshot(let back) = try Wire.decode(try Wire.encode(.snapshot(Snapshot(
+                step: s.step, dynamic: s.dynamic(), confirmedThrough: [],
+                confirmed: Confirmed(step: 0, points: [0, 0], winner: nil, celebrations: []))))) else { return nil }
+            return back.dynamic.motion.first { $0.id == id }?.motion.jump
+        }
+        let jump = Jump(startTick: s.tick, durationTicks: 28, height: 0.7, lead: 8, rise: 11)
+        #expect(try sent(jump) == jump)
+        for bad in [Int.max, Int.min] {
+            #expect(throws: (any Error).self) { try sent(Jump(startTick: bad, durationTicks: 28, height: 0.7)) }
+            #expect(throws: (any Error).self) { try sent(Jump(startTick: 9, durationTicks: bad, height: 0.7)) }
+            #expect(throws: (any Error).self) { try sent(Jump(startTick: 9, durationTicks: 28, height: 0.7, lead: bad)) }
+            #expect(throws: (any Error).self) { try sent(Jump(startTick: 9, durationTicks: 28, height: 0.7, rise: bad)) }
+        }
+    }
+
     /// A touch is judged against the contact its toucher saw, and a dump is one.
     @Test func dumpIsPlacedWithItsContact() throws {
         var s = busyState()

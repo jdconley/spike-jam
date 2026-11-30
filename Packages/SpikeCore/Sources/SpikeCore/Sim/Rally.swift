@@ -514,15 +514,22 @@ enum Rally {
         return covers.filter { $0.id != mistimed && $0.cover >= Tuning.toolCover }
     }
 
-    /// A human's block jump, at once: it starts on the play tick of its step and
-    /// peaks half a block jump later, and that peak is judged against the
-    /// attack, as if at full speed, in real time.
+    /// A human's block jump, at once: it takes off on the play tick of its step,
+    /// and its peak, half a block jump later, is judged against the attack in
+    /// real time, as if at full speed. Its height is timed the same: as many play
+    /// ticks from the attack as it's real steps off, so by the attack the hands
+    /// are where the grade says, however few ticks slow time left to get there.
     static func jump(_ input: PlayerInput, _ s: inout GameState, _ events: inout [GameEvent]) {
         guard var w = s.notes.block, s.motion[w.athlete] != nil else { return }
-        s.motion[w.athlete]!.jump = Jump(startTick: s.slow.tick(atStep: input.tick), durationTicks: Tuning.blockJumpTicks,
-                                            height: Tuning.blockJumpHeight)
         let peak = input.time + Double(Tuning.blockJumpTicks / 2) * Tuning.dt
-        let grade = TimingJudge.grade(inputTime: peak, contactTime: Double(s.slow.realStep(ofTick: w.attackTick)) * Tuning.dt)
+        let contact = s.slow.realStep(ofTick: w.attackTick)
+        let grade = TimingJudge.grade(inputTime: peak, contactTime: Double(contact) * Tuning.dt)
+        // One way off has no hands there anyway: it's a whole jump from now.
+        let start = s.slow.tick(atStep: input.tick)
+        let wayOff = grade == .wayEarly || grade == .wayLate
+        let lead = wayOff ? 0 : max(start - (w.attackTick - (contact - input.tick)), 0)
+        s.motion[w.athlete]!.jump = Jump(startTick: start, durationTicks: Tuning.blockJumpTicks - lead, height: Tuning.blockJumpHeight,
+                                         lead: lead, rise: lead > 0 ? max(w.attackTick - start, 1) : 0)
         w.grade = grade
         s.notes.block = w
         events.append(.judged(w.id, grade))
