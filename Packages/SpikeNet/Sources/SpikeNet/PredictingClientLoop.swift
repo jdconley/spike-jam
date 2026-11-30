@@ -134,6 +134,7 @@ public final class PredictingClientLoop {
         self.human = human
         var s = GameState(settings: settings)
         s.tick = startTick
+        s.step = startTick
         previous = s
         current = s
         predicted = s
@@ -154,7 +155,7 @@ public final class PredictingClientLoop {
     /// The tick the clock is at, with the fraction into it.
     public func clockTick(_ now: Double) -> Double {
         if let frozenTick { return frozenTick }
-        guard let anchorTime else { return Double(predicted.tick) }
+        guard let anchorTime else { return Double(predicted.step) }
         return anchorTick + (now - anchorTime) / Tuning.dt * rate
     }
 
@@ -197,7 +198,7 @@ public final class PredictingClientLoop {
         case .pick, .call, .combo, .ready, .teamSettings:
             reliable.append(Reliable(seq: nextReliable, action: input.action, sent: -.infinity))
             nextReliable += 1
-            input.tick = predicted.tick
+            input.tick = predicted.step
             input.offset = 0
             waiting.append(NetInput(input))
             sendReliable(now: time)
@@ -215,17 +216,17 @@ public final class PredictingClientLoop {
     public func enqueue(_ input: PlayerInput) {
         var input = input
         input.human = human
-        let item = NetInput(input, seen: input.contact.flatMap { Placement.contactTick($0, predicted) })
+        let item = NetInput(input, seen: input.contact.flatMap { Placement.contactStep($0, predicted) })
         own.append(Own(seq: nextSeq, input: item))
         nextSeq += 1
         onInputSent?(input)
-        if input.tick < predicted.tick, input.tick >= (snapshotTick ?? .min), let i = ring.lastIndex(where: { $0.state.tick == input.tick }) {
+        if input.tick < predicted.step, input.tick >= (snapshotTick ?? .min), let i = ring.lastIndex(where: { $0.state.step == input.tick }) {
             let old = predicted
             var start = ring[i]
             // What came in since that step waits there too.
             start.waiting += waiting.filter { !start.waiting.contains($0) }
             start.waiting.append(item)
-            replay(from: start, to: predicted.tick)
+            replay(from: start, to: predicted.step)
             smoother.correct(from: old, to: predicted)
         } else {
             waiting.append(item)
@@ -235,7 +236,7 @@ public final class PredictingClientLoop {
     /// What another human's touch most likely is until the host says: on time, with the AI's
     /// choices. Their serves and blocks aren't guessed.
     func guesses(_ s: GameState, _ waiting: [NetInput]) -> [PlayerInput] {
-        guard let c = s.pending, let owner = c.owner, owner != human, let kind = c.kind, c.tick == s.tick + 1,
+        guard let c = s.pending, let owner = c.owner, owner != human, let kind = c.kind, s.contactStep(c) == s.step + 1,
               !s.inputBuffer.contains(where: { $0.human == owner && $0.contact == c.id }),
               !waiting.contains(where: { $0.input.human == owner && $0.input.contact == c.id }) else { return [] }
         let action: InputAction
@@ -244,7 +245,7 @@ public final class PredictingClientLoop {
         case .attack: action = .release(contact: c.id, aim: nil, shot: .power)
         case .serve, .block: return []
         }
-        return [PlayerInput(human: owner, tick: s.tick, offset: Float(Tuning.dt).nextDown, action: action)]
+        return [PlayerInput(human: owner, tick: s.step, offset: Float(Tuning.dt).nextDown, action: action)]
     }
 
     // MARK: - Stepping
@@ -260,13 +261,13 @@ public final class PredictingClientLoop {
         let target = clockTick(now)
         let goal = Int((target + 1e-9).rounded(.down))
         var steps = 0
-        while predicted.tick < goal && steps < Self.maxStepsPerAdvance {
+        while predicted.step < goal && steps < Self.maxStepsPerAdvance {
             events += stepLive()
             steps += 1
         }
         events += pendingEvents
         pendingEvents = []
-        alpha = predicted.tick == goal ? min(max(target - Double(goal), 0), 1) : (predicted.tick < goal ? 1 : 0)
+        alpha = predicted.step == goal ? min(max(target - Double(goal), 0), 1) : (predicted.step < goal ? 1 : 0)
         if steps > 0 { sendInputs() }
         sendReliable(now: now)
         smoother.advance(to: predicted.time)
@@ -282,7 +283,7 @@ public final class PredictingClientLoop {
         predictedBefore = predicted
         let raw = stepOnce(&predicted, &waiting)
         remember(predicted, waiting)
-        return show(raw, at: predicted.tick)
+        return show(raw, at: predicted.step)
     }
 
     /// One step of a prediction: the inputs due, then the guesses.
@@ -296,23 +297,23 @@ public final class PredictingClientLoop {
     func replay(from start: Entry, to tick: Int) {
         var s = start.state
         var w = start.waiting
-        ring.removeAll { $0.state.tick >= s.tick }
+        ring.removeAll { $0.state.step >= s.step }
         remember(s, w)
         var before = s
-        while s.tick < tick {
+        while s.step < tick {
             before = s
             let raw = stepOnce(&s, &w)
             replayedSteps += 1
             remember(s, w)
-            pendingEvents += show(raw, at: s.tick)
+            pendingEvents += show(raw, at: s.step)
         }
-        predictedBefore = s.tick > start.state.tick ? before : (state(at: s.tick - 1) ?? s)
+        predictedBefore = s.step > start.state.step ? before : (state(at: s.step - 1) ?? s)
         predicted = s
         waiting = w
     }
 
     func remember(_ s: GameState, _ w: [NetInput]) {
-        if let last = ring.last, last.state.tick >= s.tick { ring.removeAll { $0.state.tick >= s.tick } }
+        if let last = ring.last, last.state.step >= s.step { ring.removeAll { $0.state.step >= s.step } }
         ring.append(Entry(state: s, waiting: w))
         if ring.count > Self.ringSize { ring.removeFirst(ring.count - Self.ringSize) }
     }
@@ -356,7 +357,7 @@ public final class PredictingClientLoop {
 
     /// The predicted state at `tick`, if the ring still has it.
     public func state(at tick: Int) -> GameState? {
-        ring.last { $0.state.tick == tick }?.state
+        ring.last { $0.state.step == tick }?.state
     }
 
     // MARK: - Receiving
@@ -426,8 +427,8 @@ public final class PredictingClientLoop {
             return
         }
         let target = Int((clockTick(now) + 1e-9).rounded(.down))
-        let to = max(snap.tick, min(predicted.tick, target))
-        if to == predicted.tick, let mine = ring.last(where: { $0.state.tick == snap.tick }),
+        let to = max(snap.tick, min(predicted.step, target))
+        if to == predicted.step, let mine = ring.last(where: { $0.state.step == snap.tick }),
            mine.state == host, Self.same(mine.waiting, waitingNow) {
             syncClock(snap, packetTick, now)
             return
@@ -435,7 +436,7 @@ public final class PredictingClientLoop {
         corrections += 1
         let old = predicted
         replay(from: Entry(state: host, waiting: waitingNow), to: to)
-        if old.tick == predicted.tick { smoother.correct(from: old, to: predicted) }
+        if old.step == predicted.step { smoother.correct(from: old, to: predicted) }
         syncClock(snap, packetTick, now)
     }
 
@@ -469,7 +470,7 @@ public final class PredictingClientLoop {
 
     func sendInputs() {
         let unconfirmed = own.prefix(Self.maxItemsPerPacket)
-        send(.inputs(tick: predicted.tick, ack: snapshotTick ?? -1, first: unconfirmed.first?.seq ?? nextSeq,
+        send(.inputs(tick: predicted.step, ack: snapshotTick ?? -1, first: unconfirmed.first?.seq ?? nextSeq,
                      items: unconfirmed.map(\.input)))
     }
 
@@ -492,7 +493,7 @@ public final class PredictingClientLoop {
     public func resume(at now: Double) {
         isPaused = false
         if anchorTime != nil, frozenTick == nil {
-            anchorTick = Double(predicted.tick) + alpha
+            anchorTick = Double(predicted.step) + alpha
             anchorTime = now
         }
     }

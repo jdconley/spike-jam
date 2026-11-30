@@ -106,16 +106,17 @@ public enum HumanTouch {
         pressTime + Tuning.tossSeconds
     }
 
-    /// The moment contact `c` is judged against: the toss's contact moment
-    /// for a tossed serve, else the contact tick.
-    public static func contactTime(_ c: PendingContact, inputs: [PlayerInput]) -> Double {
+    /// The moment contact `c` is judged against, in real time: the toss's
+    /// contact moment for a tossed serve, else when `slow` takes its tick.
+    public static func contactTime(_ c: PendingContact, inputs: [PlayerInput], slow: SlowTime) -> Double {
         if c.kind == .serve, let p = press(inputs) { return apexTime(pressTime: p.time) }
-        return Double(c.tick) * Tuning.dt
+        return Double(slow.realStep(ofTick: c.tick)) * Tuning.dt
     }
 
     /// The play `inputs` make of contact `c`: a miss without a striking
-    /// input, except a serve toss nobody struck, which is WAY LATE.
-    public static func play(for c: PendingContact, inputs: [PlayerInput]) -> HumanPlay {
+    /// input, except a serve toss nobody struck, which is WAY LATE. `slow` is
+    /// the match's slow time.
+    public static func play(for c: PendingContact, inputs: [PlayerInput], slow: SlowTime) -> HumanPlay {
         if c.kind == .serve, let toss = toss(inputs) {
             guard let hit = toss.strike, case .release(_, let aim, let shot) = hit.action else {
                 return HumanPlay(grade: .wayLate)
@@ -123,7 +124,7 @@ public enum HumanTouch {
             return HumanPlay(grade: TimingJudge.grade(inputTime: hit.time, contactTime: toss.contactTime), aim: aim, shot: shot)
         }
         guard let hit = striking(c, inputs: inputs) else { return HumanPlay(grade: .miss) }
-        let grade = TimingJudge.grade(inputTime: hit.time, contactTime: contactTime(c, inputs: inputs))
+        let grade = TimingJudge.grade(inputTime: hit.time, contactTime: contactTime(c, inputs: inputs, slow: slow))
         switch hit.action {
         case .release(_, let aim, let shot): return HumanPlay(grade: grade, aim: aim, shot: shot)
         case .setTo(_, let hitter): return HumanPlay(grade: grade, hitter: hitter)
@@ -210,7 +211,7 @@ public enum HumanTouch {
         guard let kind = c.kind, let athlete = c.athlete else {
             return TouchResult(quality: 0, error: nil, power: 0, target: nil, tip: false)
         }
-        let play = play(for: c, inputs: inputs)
+        let play = play(for: c, inputs: inputs, slow: s.slow)
         var blockers = 0
         if kind == .attack, let ball = s.ball {
             blockers = Rally.blockersAligned(s, at: ball.position(at: min(s.time, ball.endTime)), defending: c.team.other)

@@ -1,10 +1,10 @@
 import SpikeCore
 
-/// An input as it travels: for a touch, with the tick of the contact as the toucher's phone saw
-/// it when they made it.
+/// An input as it travels: for a touch, with the real step of the contact as the toucher's phone
+/// saw it when they made it.
 public struct NetInput: Codable, Equatable, Sendable {
     public var input: PlayerInput
-    /// The contact's tick on the toucher's phone (`Placement.contactTick`); nil for the actions
+    /// The contact's real step on the toucher's phone (`Placement.contactStep`); nil for the actions
     /// that aren't touches.
     public var seen: Int?
 
@@ -23,20 +23,15 @@ public struct NetInput: Codable, Equatable, Sendable {
 ///
 /// The host and every guest's prediction place inputs the same way, so they agree.
 public enum Placement {
-    /// The tick contact `id` is judged against, while it's open: the touch's own tick, or for a
+    /// The real step contact `id` is judged against, while it's open: the touch's own, or for a
     /// block the attack's.
-    public static func contactTick(_ id: ContactID, _ s: GameState) -> Int? {
-        if let c = s.pending, c.id == id { return c.tick }
-        if let c = s.notes.afterBlock, c.id == id { return c.tick }
-        if let w = s.notes.block, w.id == id { return w.attackTick }
-        return nil
-    }
+    public static func contactStep(_ id: ContactID, _ s: GameState) -> Int? { s.contactStep(of: id) }
 
     /// `i` as the host plays it in `s`: moved with its contact, or nil while the contact isn't
     /// open yet.
     public static func placed(_ i: NetInput, _ s: GameState) -> PlayerInput? {
         guard let id = i.input.contact, let seen = i.seen else { return i.input }
-        guard let now = contactTick(id, s) else { return nil }
+        guard let now = contactStep(id, s) else { return nil }
         var p = i.input
         p.tick += min(max(now - seen, -ServerLoop.capTicks), ServerLoop.capTicks)
         return p
@@ -50,8 +45,8 @@ public enum Placement {
         var keep: [NetInput] = []
         for w in waiting {
             if let p = placed(w, s) {
-                if p.tick <= s.tick { due.append(p) } else { keep.append(w) }
-            } else if s.tick > w.input.tick + ServerLoop.capTicks {
+                if p.tick <= s.step { due.append(p) } else { keep.append(w) }
+            } else if s.step > w.input.tick + ServerLoop.capTicks {
                 due.append(w.input)
             } else {
                 keep.append(w)

@@ -337,6 +337,11 @@ extension Tuning {
     /// see the ball go up, drag to a spot and let go as the ring closes; the
     /// ring closes over the same span as a pass's (`HUDModel.ringLead`).
     public static let tossSeconds: Double = 1.0
+    /// Slow time before a human's touch leaves at least this many seconds of
+    /// full speed before the contact (or the block's jump)…
+    public static let fullSpeedTail: Double = 0.3
+    /// …and eases over at least this many play ticks, if the flight has them.
+    static let slowEaseTicks = 8
     /// Where a serve is struck, above the floor: a jump serve in the men's
     /// game higher than a float in the women's.
     public static func serveContactHeight(_ game: GameType) -> Float { game == .mens ? 3.0 : 2.6 }

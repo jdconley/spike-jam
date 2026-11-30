@@ -63,17 +63,17 @@ func playAttack(_ state: GameState, _ shot: Shot, at aim: Vec2?, late: Double = 
         let tick = Int((t / Tuning.dt + 1e-6).rounded(.down))
         return PlayerInput(human: h, tick: tick, offset: Float(max(0, t - Double(tick) * Tuning.dt)), action: a)
     }
-    var waiting = [stamp(Double(c.tick) * Tuning.dt + late, .release(contact: c.id, aim: aim, shot: shot), h1)]
+    var waiting = [stamp(Double(s.contactStep(c)) * Tuning.dt + late, .release(contact: c.id, aim: aim, shot: shot), h1)]
     if let w = s.notes.block, let jump {
-        let peak = Double(w.attackTick) * Tuning.dt + jump
+        let peak = Double(s.contactStep(of: w.id)!) * Tuning.dt + jump
         waiting.append(stamp(peak - Double(Tuning.blockJumpTicks / 2) * Tuning.dt, .block(contact: w.id), w.owner))
     }
     var out = AttackOutcome()
     for _ in 0..<600 {
         if grounded { for id in s.motion.keys where id.team == .away { s.motion[id]!.jump = nil } }
         // An input stamped before now (a jump peaking early off a quick set) comes at once.
-        let due = waiting.filter { $0.tick <= s.tick }
-        waiting.removeAll { $0.tick <= s.tick }
+        let due = waiting.filter { $0.tick <= s.step }
+        waiting.removeAll { $0.tick <= s.step }
         for e in step(&s, inputs: due) {
             switch e {
             case .erred(.block, _, .tooled): out.block = .tool

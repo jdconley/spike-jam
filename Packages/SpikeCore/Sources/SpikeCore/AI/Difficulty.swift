@@ -21,4 +21,14 @@ public enum Difficulty: String, Codable, Sendable, CaseIterable {
         case .hard: 0.8
         }
     }
+
+    /// Seconds of slow time a human's touch adds to the ball's flight to them
+    /// (thumb controls spec §3); in a match of two phones, the host's level.
+    public var decisionSeconds: Double {
+        switch self {
+        case .easy: 1.0
+        case .medium: 0.5
+        case .hard: 0
+        }
+    }
 }

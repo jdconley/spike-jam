@@ -88,7 +88,7 @@ final class Rig {
                 g.loop = loop
             }
             guard let loop = g.loop else { continue }
-            for e in loop.advance(to: now * g.clockRate) { g.events.append((loop.predicted.tick, e)) }
+            for e in loop.advance(to: now * g.clockRate) { g.events.append((loop.predicted.step, e)) }
             g.onFrame?(g)
             g.onFrameDebug?(g)
         }

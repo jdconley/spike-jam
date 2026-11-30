@@ -125,7 +125,7 @@ private let humanBlocks: [GameType: [GameState]] = Dictionary(uniqueKeysWithValu
                 let aim = AimPad.aim(.attack, .soft, d, side: .home, s)!
                 var events: [GameEvent] = []
                 for _ in 0..<3 where s.pending?.id == c.id {
-                    events += step(&s, inputs: s.tick == c.tick ? [PlayerInput(human: h1, tick: c.tick, action:
+                    events += step(&s, inputs: s.step == s.contactStep(c) ? [PlayerInput(human: h1, tick: s.contactStep(c), action:
                         .release(contact: c.id, aim: aim.spot, shot: shot))] : [])
                 }
                 guard events.contains(.shot(c.athlete!, shot)), let f = s.ball else { continue }
@@ -148,8 +148,8 @@ private let humanBlocks: [GameType: [GameState]] = Dictionary(uniqueKeysWithValu
         var events: [GameEvent] = []
         for _ in 0..<200 where !events.contains(where: { if case .point = $0 { true } else { false } }) {
             for id in s.motion.keys where id.team == .away { s.motion[id]!.jump = nil }
-            let hit = PlayerInput(human: h1, tick: c.tick, action: .release(contact: c.id, aim: toolAim(state).spot, shot: .tool))
-            events += step(&s, inputs: s.tick == c.tick ? [hit] : [])
+            let hit = PlayerInput(human: h1, tick: s.contactStep(c), action: .release(contact: c.id, aim: toolAim(state).spot, shot: .tool))
+            events += step(&s, inputs: s.step == s.contactStep(c) ? [hit] : [])
         }
         guard events.contains(.shot(c.athlete!, .tool)) else { continue }
         n += 1
@@ -186,8 +186,8 @@ private func dump(_ s: GameState, aim: Vec2?, late: Double = 0, seed: UInt64) ->
     let offset = Float(late)
     var events: [GameEvent] = []
     for _ in 0..<12 where s.pending?.id == c.id {
-        let input = PlayerInput(human: h1, tick: c.tick, offset: offset, action: .dump(contact: c.id, aim: aim))
-        events += step(&s, inputs: s.tick == c.tick ? [input] : [])
+        let input = PlayerInput(human: h1, tick: s.contactStep(c), offset: offset, action: .dump(contact: c.id, aim: aim))
+        events += step(&s, inputs: s.step == s.contactStep(c) ? [input] : [])
     }
     return (events, s.ball.map { $0.position(at: $0.endTime).xz }, s.pending?.kind == .attack ? s.pending?.athlete : nil)
 }
@@ -224,7 +224,7 @@ private func dump(_ s: GameState, aim: Vec2?, late: Double = 0, seed: UInt64) ->
             t.rng = SeededRNG(seed: seed)
             let c = t.pending!
             // Stamped before the set was close enough to see, as a press long held would be.
-            t.inputBuffer = [PlayerInput(human: h1, tick: c.tick - early, action: .dump(contact: c.id, aim: Vec2(x: 2, z: 0)))]
+            t.inputBuffer = [PlayerInput(human: h1, tick: t.contactStep(c) - early, action: .dump(contact: c.id, aim: Vec2(x: 2, z: 0)))]
             var erred = false
             for _ in 0..<6 {
                 for e in step(&t, inputs: []) { if case .erred(.attack, _, _) = e { erred = true } }
@@ -246,7 +246,7 @@ private func dump(_ s: GameState, aim: Vec2?, late: Double = 0, seed: UInt64) ->
             var t = s
             while t.tick < c.tick + late { _ = step(&t, inputs: []) }
             guard t.pending?.id == c.id else { continue }
-            let events = step(&t, inputs: [PlayerInput(human: h1, tick: t.tick, action: .dump(contact: c.id, aim: Vec2(x: 2, z: 0)))])
+            let events = step(&t, inputs: [PlayerInput(human: h1, tick: t.step, action: .dump(contact: c.id, aim: Vec2(x: 2, z: 0)))])
             guard events.contains(.setCall(c.athlete!, .dump)),
                   !events.contains(where: { if case .erred = $0 { true } else { false } }) else { continue }
             checked += 1
@@ -277,9 +277,9 @@ private func finite(_ f: Flight?) -> Bool {
                 var inputs: [PlayerInput] = []
                 if let c = s.pending, c.kind == .serve, c.owner == h1 {
                     if s.serveToss == nil {
-                        inputs = [PlayerInput(human: h1, tick: s.tick, action: .press(contact: c.id))]
-                    } else if s.tick >= c.tick {
-                        inputs = [PlayerInput(human: h1, tick: s.tick, action: .release(contact: c.id, aim: aim, shot: shot))]
+                        inputs = [PlayerInput(human: h1, tick: s.step, action: .press(contact: c.id))]
+                    } else if s.step >= s.contactStep(c) {
+                        inputs = [PlayerInput(human: h1, tick: s.step, action: .release(contact: c.id, aim: aim, shot: shot))]
                     }
                 }
                 served = step(&s, inputs: inputs).contains { if case .served = $0 { true } else { false } }
@@ -295,7 +295,7 @@ private func finite(_ f: Flight?) -> Bool {
                 s.rng = SeededRNG(seed: UInt64(k))
                 let c = s.pending!
                 for _ in 0..<3 {
-                    _ = step(&s, inputs: s.tick == c.tick ? [PlayerInput(human: h1, tick: c.tick, action:
+                    _ = step(&s, inputs: s.step == s.contactStep(c) ? [PlayerInput(human: h1, tick: s.contactStep(c), action:
                         .release(contact: c.id, aim: aim, shot: shot))] : [])
                     #expect(s == s)
                 }
@@ -318,12 +318,12 @@ private func finite(_ f: Flight?) -> Bool {
         settings.firstServer = .home
         var s = GameState(settings: settings, humans: [HumanSlot(id: h1, team: .home)])
         while s.pending?.kind != .serve { _ = step(&s, inputs: []) }
-        let c = s.pending!, tick = s.tick
+        let c = s.pending!, tick = s.step
         let press = PlayerInput(human: h1, tick: tick, offset: offset, action: .press(contact: c.id))
         _ = step(&s, inputs: [press])
         // It's within the step it says it happened in, so the toss takes what a toss takes.
         #expect(s.pending?.id == c.id && s.serveToss != nil)
-        #expect((tick + 59...tick + 62).contains(s.pending!.tick), "\(offset): \(s.pending!.tick - tick)")
+        #expect((tick + 59...tick + 62).contains(s.contactStep(s.pending!)), "\(offset): \(s.contactStep(s.pending!) - tick)")
         #expect(s == s && s.inputBuffer.allSatisfy { $0.offset >= 0 && Double($0.offset) < Tuning.dt })
         // Through the coder too.
         let coder = JSONEncoder(), decoder = JSONDecoder()
@@ -335,7 +335,7 @@ private func finite(_ f: Flight?) -> Bool {
     // A block jump at a bad time.
     var s = humanBlocks[.mens]![0]
     let w = s.notes.block!
-    _ = step(&s, inputs: [PlayerInput(human: w.owner, tick: s.tick, offset: .nan, action: .block(contact: w.id))])
+    _ = step(&s, inputs: [PlayerInput(human: w.owner, tick: s.step, offset: .nan, action: .block(contact: w.id))])
     #expect(s.notes.block?.grade != nil && s == s)
 }
 
@@ -369,7 +369,7 @@ private func finite(_ f: Flight?) -> Bool {
     for state in sets[.mens]!.prefix(40) {
         let s = atContact(state)
         let c = s.pending!
-        let inputs = [PlayerInput(human: h1, tick: c.tick, action: .release(contact: c.id, aim: Vec2(x: 6, z: 1), shot: .power))]
+        let inputs = [PlayerInput(human: h1, tick: s.contactStep(c), action: .release(contact: c.id, aim: Vec2(x: 6, z: 1), shot: .power))]
         var onTime = s, after = s
         onTime.tick = c.tick
         after.tick = c.tick + 30
@@ -432,7 +432,7 @@ private func finite(_ f: Flight?) -> Bool {
             var t = s
             t.rng = SeededRNG(seed: seed)
             var events: [GameEvent] = []
-            for _ in 0..<6 { events += step(&t, inputs: t.tick == c.tick ? [PlayerInput(human: h1, tick: c.tick, action: action)] : []) }
+            for _ in 0..<6 { events += step(&t, inputs: t.step == t.contactStep(c) ? [PlayerInput(human: h1, tick: t.contactStep(c), action: action)] : []) }
             let calls = events.compactMap { if case .setCall(let h, let call) = $0 { (h, call) } else { nil } }
             #expect(calls.allSatisfy { $0.0 == lit && $0.1 != .dump })
         }

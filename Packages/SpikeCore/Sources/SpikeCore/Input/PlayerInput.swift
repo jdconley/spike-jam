@@ -80,12 +80,14 @@ public enum InputAction: Codable, Equatable, Sendable {
     case teamSettings(TeamSettings)
 }
 
-/// One input, stamped with the step it happened in and how far into that
-/// step (spec §5.2). Its time is `tick × dt + offset`.
+/// One input, stamped with the real step it happened in (`GameState.step`)
+/// and how far into that step (spec §5.2). Its time is `tick × dt + offset`,
+/// in real time: slow time never touches it.
 public struct PlayerInput: Codable, Equatable, Sendable {
     public var human: HumanID
+    /// The real step.
     public var tick: Int
-    /// Seconds into the tick, 0..<dt.
+    /// Seconds into the step, 0..<dt.
     public var offset: Float
     public var action: InputAction
 
@@ -119,7 +121,7 @@ public struct PlayerInput: Codable, Equatable, Sendable {
         self = sane
     }
 
-    /// Match time in seconds.
+    /// Real time in seconds (`GameState.realTime`).
     public var time: Double { Double(tick) * Tuning.dt + Double(offset) }
 
     /// The contact a touch action is for; nil for the others.

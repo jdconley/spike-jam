@@ -18,7 +18,7 @@ public enum Grade: String, Codable, Sendable, CaseIterable {
 /// 60 ms, GOOD within 130 ms, EARLY or LATE within 250 ms, WAY EARLY or WAY
 /// LATE beyond, and MISS without an input.
 public enum TimingJudge {
-    /// Times are match seconds (`tick × dt + offset`).
+    /// Times are real seconds (`PlayerInput.time`).
     public static func grade(inputTime: Double?, contactTime: Double) -> Grade {
         guard let t = inputTime else { return .miss }
         let d = t - contactTime

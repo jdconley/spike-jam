@@ -20,7 +20,7 @@ import Testing
         var inputs: [PlayerInput] = []
         for k in sims.indices { inputs += sims[k].inputs(for: s) }
         if s.phase == .rally && s.tick % 97 == 0 {
-            inputs.append(PlayerInput(human: h2, tick: s.tick, offset: 0.003,
+            inputs.append(PlayerInput(human: h2, tick: s.step, offset: 0.003,
                                       action: .switchTo(switches % 2 == 0 ? .ball : .athlete(awayOH))))
             switches += 1
         }

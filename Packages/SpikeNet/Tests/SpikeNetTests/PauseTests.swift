@@ -18,26 +18,26 @@ import Testing
         let loop = try! #require(g.loop)
 
         rig.server.pause()
-        let hostTick = rig.server.state.tick
+        let hostTick = rig.server.state.step
         rig.run(seconds: 0.2)
         #expect(loop.hostPaused)
-        let guestTick = loop.predicted.tick
+        let guestTick = loop.predicted.step
         // Five seconds in the background: nothing moves on either phone.
         rig.run(seconds: 5)
-        #expect(rig.server.state.tick == hostTick)
-        #expect(loop.predicted.tick == guestTick)
+        #expect(rig.server.state.step == hostTick)
+        #expect(loop.predicted.step == guestTick)
         #expect(guestTick - hostTick <= 8)
 
         rig.server.resume(now: rig.now)
         rig.run(seconds: 0.2)
         #expect(!loop.hostPaused)
         // From the same tick: the paused time isn't stepped.
-        #expect(rig.server.state.tick <= hostTick + 14)
-        #expect(loop.predicted.tick <= guestTick + 14)
+        #expect(rig.server.state.step <= hostTick + 14)
+        #expect(loop.predicted.step <= guestTick + 14)
         rig.runMatch()
         #expect(dropped.isEmpty)
         #expect(rig.server.state.phase == .matchOver)
-        #expect(loop.state(at: rig.server.state.tick) == rig.server.state)
+        #expect(loop.state(at: rig.server.state.step) == rig.server.state)
     }
 
     /// A `paused` that arrives after a later snapshot (the host already came back) is ignored.
@@ -48,7 +48,7 @@ import Testing
         let g = rig.join(team: .home, link: .init(oneWayDelay: 0.010), skill: 0.85)
         rig.run(seconds: 3)
         let loop = try! #require(g.loop)
-        let old = try! Wire.encode(.paused(tick: rig.server.state.tick - 30))
+        let old = try! Wire.encode(.paused(tick: rig.server.state.step - 30))
         rig.serverEnd.send(old, to: g.end.id)
         rig.run(seconds: 0.3)
         #expect(!loop.hostPaused)

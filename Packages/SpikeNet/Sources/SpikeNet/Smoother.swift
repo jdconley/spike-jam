@@ -69,14 +69,14 @@ public struct Smoother: Sendable {
     /// Whether anything is still easing.
     public var isActive: Bool { ball != nil || !players.isEmpty }
 
-    /// The prediction was `old` and is now `new` at the same tick: the drawn positions start from
-    /// where `old` had them.
+    /// The prediction was `old` and is now `new` at the same real step (slow time may have them a
+    /// few play ticks apart): the drawn positions start from where `old` had them.
     public mutating func correct(from old: GameState, to new: GameState) {
         let t = new.time
         let leftBall = ball?.at(t) ?? .zero
         ball = nil
         if let a = old.ball, let b = new.ball {
-            let o = leftBall + (a.position(at: t) - b.position(at: t))
+            let o = leftBall + (a.position(at: old.time) - b.position(at: t))
             if o.length > 1e-5 { ball = Offset(o, at: t) }
         }
         var next: [AthleteID: Offset] = [:]

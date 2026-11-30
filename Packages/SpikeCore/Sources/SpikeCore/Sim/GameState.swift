@@ -15,7 +15,7 @@ public enum TouchKind: String, Codable, Sendable {
     case serve, receive, set, attack, dig, block
 }
 
-/// The next thing that happens to the ball, on `tick`.
+/// The next thing that happens to the ball, on play tick `tick`.
 public struct PendingContact: Codable, Equatable, Sendable {
     /// nil means the ball lands (or is dead) and the rally ends.
     public var kind: TouchKind?
@@ -71,9 +71,10 @@ public enum GameEvent: Equatable, Sendable {
     /// The set is away to `hitter` for `call` (the set labels show it).
     case setCall(AthleteID, PlayCall)
     /// A human's touch is coming: the flight toward contact `id` started,
-    /// and `owner` plays it at `contactTick` (the serve's is the toss's top
-    /// once it's tossed, so it comes again then). Inputs for it name `id`.
-    case window(ContactID, TouchKind, owner: HumanID, contactTick: Int)
+    /// and `owner` plays it at real step `contactStep` (the serve's is the
+    /// toss's top once it's tossed, so it comes again then). Inputs for it
+    /// name `id`.
+    case window(ContactID, TouchKind, owner: HumanID, contactStep: Int)
     /// How a human's touch was timed. Every window gets one.
     case judged(ContactID, Grade)
     /// `athlete` caught fire (`on`) or cooled off (spec §4.4).
@@ -139,7 +140,7 @@ public struct BlockWindow: Codable, Equatable, Sendable {
     /// The blocker the owner jumps with: the one they control, or for "ball"
     /// the one who lines up on the ball.
     public var athlete: AthleteID
-    /// The attack the block is against, and its tick.
+    /// The attack the block is against, and its play tick.
     public var attack: ContactID
     public var attackTick: Int
     /// The jump's grade once they've jumped.
@@ -157,7 +158,13 @@ public struct BlockWindow: Codable, Equatable, Sendable {
 
 /// The whole match as one value (spec §5.2).
 public struct GameState: Codable, Equatable, Sendable {
+    /// Play ticks taken: what every rule reads. Slow time takes them late.
     public var tick: Int
+    /// Real 60 Hz steps taken: what inputs are stamped with. Without slow time
+    /// it's `tick`.
+    public var step: Int
+    /// When play ticks are taken.
+    public var slow: SlowTime
     public var settings: MatchSettings
     /// Indexed by `TeamSide.rawValue`, as are `lineups`.
     public var rosters: [Roster]
@@ -220,6 +227,8 @@ public struct GameState: Codable, Equatable, Sendable {
         self.rng = rng
         score = Score(settings: settings)
         tick = 0
+        step = 0
+        slow = SlowTime()
         // With humans the match opens with a huddle (picks, calls and team
         // settings); bots go straight to the serve.
         phase = humans.isEmpty ? .preServe(untilTick: Int(Tuning.serveDelay * Double(Tuning.stepsPerSecond)))
@@ -240,8 +249,11 @@ public struct GameState: Codable, Equatable, Sendable {
         _ = refreshPositions()
     }
 
-    /// Match time in seconds at the current tick.
+    /// Match time in seconds at the current play tick.
     public var time: Double { Double(tick) * Tuning.dt }
+
+    /// Real time in seconds at the current step: the clock inputs are on.
+    public var realTime: Double { Double(step) * Tuning.dt }
 
     public func isServing(_ side: TeamSide) -> Bool { score.serving == side }
 
@@ -304,7 +316,7 @@ public struct GameState: Codable, Equatable, Sendable {
 /// synthesized conformance would.
 extension GameState {
     enum CodingKeys: String, CodingKey {
-        case tick, settings, rosters, lineups, score, rng, phase, ball, pending, motion, serveTick, lastTouch
+        case tick, step, slow, settings, rosters, lineups, score, rng, phase, ball, pending, motion, serveTick, lastTouch
         case touchesThisSide, rallyCount, lastFlightWasNetError, calls, notes, humans, nextContactID
         case inputBuffer, lastToucherHuman, fire, disputes
     }
@@ -322,6 +334,8 @@ extension GameState {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         tick = try c.decode(Int.self, forKey: .tick)
+        step = try c.decode(Int.self, forKey: .step)
+        slow = try c.decode(SlowTime.self, forKey: .slow)
         settings = try c.decode(MatchSettings.self, forKey: .settings)
         rosters = try c.decode([Roster].self, forKey: .rosters)
         lineups = try c.decode([Lineup].self, forKey: .lineups)
@@ -351,6 +365,8 @@ extension GameState {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(tick, forKey: .tick)
+        try c.encode(step, forKey: .step)
+        try c.encode(slow, forKey: .slow)
         try c.encode(settings, forKey: .settings)
         try c.encode(rosters, forKey: .rosters)
         try c.encode(lineups, forKey: .lineups)

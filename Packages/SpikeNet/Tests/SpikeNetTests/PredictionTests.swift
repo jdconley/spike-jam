@@ -50,7 +50,7 @@ func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away,
         guard let loop = g.loop else { return }
         // The tick the prediction has for each of its own contacts (a correction can move it).
         for c in [loop.predicted.pending, loop.predicted.notes.afterBlock].compactMap({ $0 }) where c.owner == guest.human {
-            predictedTick[c.id] = c.tick
+            predictedTick[c.id] = loop.predicted.contactStep(c)
         }
         if loop.onInputSent == nil {
             loop.onInputSent = { i in
@@ -129,8 +129,8 @@ func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away,
     report.touchTaken = rig.server.stats[guest.human]?.touchInputs ?? 0
     report.corrections = loop.corrections
     report.replayed = loop.replayedSteps
-    report.ticks = rig.server.state.tick
-    if let mine = loop.state(at: rig.server.state.tick) { report.converged = mine == rig.server.state }
+    report.ticks = rig.server.state.step
+    if let mine = loop.state(at: rig.server.state.step) { report.converged = mine == rig.server.state }
     return (report, rig)
 }
 

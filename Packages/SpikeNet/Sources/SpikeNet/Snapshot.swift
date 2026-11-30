@@ -6,6 +6,8 @@ import SpikeCore
 /// the rosters; they cost a few dozen bytes.
 public struct DynamicState: Codable, Equatable, Sendable {
     public var tick: Int
+    public var step: Int
+    public var slow: SlowTime
     public var settings: MatchSettings
     public var lineups: [Lineup]
     public var score: Score
@@ -50,7 +52,7 @@ extension GameState {
     /// The part of the state a snapshot carries.
     public func dynamic() -> DynamicState {
         DynamicState(
-            tick: tick, settings: settings, lineups: lineups, score: score, rng: rng, phase: phase, ball: ball,
+            tick: tick, step: step, slow: slow, settings: settings, lineups: lineups, score: score, rng: rng, phase: phase, ball: ball,
             pending: pending,
             motion: motion.sorted { byAthlete($0.key, $1.key) }.map { DynamicState.MovingAthlete(id: $0.key, motion: $0.value) },
             serveTick: serveTick, lastTouch: lastTouch, touchesThisSide: touchesThisSide, rallyCount: rallyCount,
@@ -72,6 +74,8 @@ extension GameState {
             settings = d.settings
         }
         tick = d.tick
+        step = d.step
+        slow = d.slow
         lineups = d.lineups
         score = d.score
         rng = d.rng
@@ -136,7 +140,7 @@ public struct Celebration: Codable, Equatable, Sendable {
 
     /// Numbered from 1 in the order the host confirmed them.
     public var seq: UInt32
-    /// The tick of the step it happened in.
+    /// The real step it happened in.
     public var tick: Int
     public var kind: Kind
 
@@ -184,7 +188,7 @@ public struct Confirmed: Codable, Equatable, Sendable {
     }
 }
 
-/// The host's state after step `tick` (spec §5.3), about 30 times a second.
+/// The host's state after real step `tick` (spec §5.3), about 30 times a second.
 public struct Snapshot: Codable, Equatable, Sendable {
     public var tick: Int
     public var dynamic: DynamicState

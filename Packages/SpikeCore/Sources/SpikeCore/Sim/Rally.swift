@@ -78,8 +78,8 @@ enum Rally {
 
     // MARK: Touches
 
-    /// Whether contact `c` is played on this step: on its tick, but an owned
-    /// one waits for its owner's input, up to `graceWindow` late. A serve is
+    /// Whether contact `c` is played on this play tick: on its own, but an owned
+    /// one waits for its owner's input, up to `graceWindow` late in real time. A serve is
     /// struck the moment it's released, missed
     /// when the clock runs out before the toss, and WAY LATE when the toss
     /// comes down past the LATE window unstruck. A block's timing was its
@@ -90,9 +90,9 @@ enum Rally {
         if HumanTouch.striking(c, inputs: mine) != nil { return kind == .serve || s.tick >= c.tick }
         if kind == .serve {
             if HumanTouch.press(mine) == nil { return s.tick >= c.tick }
-            return s.tick >= c.tick + nearestTicks(Tuning.earlyLateWindow)
+            return s.step >= s.contactStep(c) + nearestTicks(Tuning.earlyLateWindow)
         }
-        return s.tick >= c.tick + nearestTicks(Tuning.graceWindow)
+        return s.step >= s.contactStep(c) + nearestTicks(Tuning.graceWindow)
     }
 
     static func resolve(_ c: PendingContact, _ s: inout GameState, _ events: inout [GameEvent], _ src: (any TouchSource)? = nil) {
@@ -102,7 +102,7 @@ enum Rally {
         }
         var play: HumanPlay?
         if c.owner != nil && kind != .block {
-            let p = HumanTouch.play(for: c, inputs: s.inputs(for: c))
+            let p = HumanTouch.play(for: c, inputs: s.inputs(for: c), slow: s.slow)
             events.append(.judged(c.id, p.grade))
             play = p
         }
@@ -507,13 +507,15 @@ enum Rally {
         return covers.filter { $0.id != mistimed && $0.cover >= Tuning.toolCover }
     }
 
-    /// A human's block jump, at once: it peaks half a block jump later, and
-    /// that peak is judged against the attack.
+    /// A human's block jump, at once: it starts on the play tick of its step and
+    /// peaks half a block jump later, and that peak is judged against the
+    /// attack, as if at full speed, in real time.
     static func jump(_ input: PlayerInput, _ s: inout GameState, _ events: inout [GameEvent]) {
         guard var w = s.notes.block, s.motion[w.athlete] != nil else { return }
-        s.motion[w.athlete]!.jump = Jump(startTick: input.tick, durationTicks: Tuning.blockJumpTicks, height: Tuning.blockJumpHeight)
+        s.motion[w.athlete]!.jump = Jump(startTick: s.slow.tick(atStep: input.tick), durationTicks: Tuning.blockJumpTicks,
+                                            height: Tuning.blockJumpHeight)
         let peak = input.time + Double(Tuning.blockJumpTicks / 2) * Tuning.dt
-        let grade = TimingJudge.grade(inputTime: peak, contactTime: Double(w.attackTick) * Tuning.dt)
+        let grade = TimingJudge.grade(inputTime: peak, contactTime: Double(s.slow.realStep(ofTick: w.attackTick)) * Tuning.dt)
         w.grade = grade
         s.notes.block = w
         events.append(.judged(w.id, grade))
@@ -709,6 +711,8 @@ enum Rally {
         let before = s.score
         s.ball = nil
         s.pending = nil
+        // Between rallies everything runs at full speed.
+        s.slow.stop(atTick: s.tick)
         s.touchesThisSide = 0
         s.lastTouch = nil
         s.rallyCount += 1

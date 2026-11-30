@@ -111,7 +111,7 @@ public final class ServerLoop {
 
     public init(settings: MatchSettings, transport: any Transport) {
         state = GameState(settings: settings)
-        finalTick = state.tick
+        finalTick = state.step
         finalScore = state.score
         self.transport = transport
         let inbox = inbox
@@ -170,7 +170,7 @@ public final class ServerLoop {
 
     /// The host's tick for the clock's `now`, with the fraction since it.
     func clockTick(_ now: Double) -> Double {
-        guard let startTime else { return Double(state.tick) }
+        guard let startTime else { return Double(state.step) }
         return (now - startTime) / Tuning.dt
     }
 
@@ -186,25 +186,25 @@ public final class ServerLoop {
         }
         self.now = now
         if startTime == nil {
-            startTime = now - Double(state.tick) * Tuning.dt
+            startTime = now - Double(state.step) * Tuning.dt
             for p in peers.keys { welcome(p) }
             for k in peers.keys { peers[k]!.lastHeard = now }
         }
         receive()
         let target = Int((clockTick(now) + 1e-9).rounded(.down))
         var steps = 0
-        while state.tick < target && steps < Self.maxStepsPerTick {
+        while state.step < target && steps < Self.maxStepsPerTick {
             stepOnce()
             steps += 1
         }
-        if state.tick < target { startTime = now - Double(state.tick) * Tuning.dt }
+        if state.step < target { startTime = now - Double(state.step) * Tuning.dt }
         dropSilent()
-        if state.tick >= lastSnapshot + Self.snapshotEvery {
-            lastSnapshot = state.tick
+        if state.step >= lastSnapshot + Self.snapshotEvery {
+            lastSnapshot = state.step
             sendSnapshot()
         }
-        if state.tick >= lastHint + Self.hintEvery {
-            lastHint = state.tick
+        if state.step >= lastHint + Self.hintEvery {
+            lastHint = state.step
             sendHints()
         }
         for (p, peer) in peers where !peer.welcomed && now - peer.lastWelcome >= 0.25 { welcome(p) }
@@ -225,7 +225,7 @@ public final class ServerLoop {
         isPaused = true
         guard startTime != nil else { return }
         for p in peers.keys {
-            for _ in 0..<Self.pausedCopies { send(.paused(tick: state.tick), to: p) }
+            for _ in 0..<Self.pausedCopies { send(.paused(tick: state.step), to: p) }
         }
     }
 
@@ -236,7 +236,7 @@ public final class ServerLoop {
         isPaused = false
         self.now = now
         guard startTime != nil else { return }
-        startTime = now - Double(state.tick) * Tuning.dt
+        startTime = now - Double(state.step) * Tuning.dt
         for k in peers.keys { peers[k]!.lastHeard = now }
     }
 
@@ -244,7 +244,7 @@ public final class ServerLoop {
     /// the time hints are doing their job.
     public func buffer(of human: HumanID) -> Int? {
         guard let p = peers.values.first(where: { $0.human == human }), p.packetTick >= 0 else { return nil }
-        return p.packetTick - state.tick
+        return p.packetTick - state.step
     }
 
     /// The smoothed slack of `human`'s inputs (`targetSlack`).
@@ -254,8 +254,8 @@ public final class ServerLoop {
 
     /// The state at `tick` if the ring still has it.
     public func state(at tick: Int) -> GameState? {
-        if tick == state.tick { return state }
-        return ring.first { $0.before.tick == tick }?.before
+        if tick == state.step { return state }
+        return ring.first { $0.before.step == tick }?.before
     }
 
     // MARK: - Receiving
@@ -304,7 +304,7 @@ public final class ServerLoop {
                 if seq > p.reliableSeq { p.heldReliable[seq] = action }
                 while let a = p.heldReliable.removeValue(forKey: p.reliableSeq &+ 1) {
                     p.reliableSeq &+= 1
-                    pending.append(NetInput(PlayerInput(human: p.human, tick: state.tick, action: a)))
+                    pending.append(NetInput(PlayerInput(human: p.human, tick: state.step, action: a)))
                     stats[p.human, default: Stats()].reliable += 1
                 }
                 peers[from] = p
@@ -327,7 +327,7 @@ public final class ServerLoop {
         s.inputs += 1
         // Far-future ticks are a broken clock, and ones that were never in the match are nonsense:
         // the arithmetic on them must not overflow.
-        let sensible = 0...(state.tick + 60 * 10)
+        let sensible = 0...(state.step + 60 * 10)
         guard sensible.contains(input.tick), item.seen.map(sensible.contains) ?? true else { return nil }
         guard input.contact != nil else {
             pending.append(item)
@@ -335,13 +335,13 @@ public final class ServerLoop {
         }
         s.touchInputs += 1
         // Placed against the contact as it was at the input's own step, which may be over now.
-        let then = input.tick < state.tick ? ring.first(where: { $0.before.tick == input.tick })?.before : nil
+        let then = input.tick < state.step ? ring.first(where: { $0.before.step == input.tick })?.before : nil
         // On time, or its contact isn't open yet: it waits.
-        guard let placed = Placement.placed(item, then ?? state), placed.tick < state.tick else {
+        guard let placed = Placement.placed(item, then ?? state), placed.tick < state.step else {
             pending.append(item)
             return nil
         }
-        if state.tick - placed.tick <= Self.capTicks, let i = ring.firstIndex(where: { $0.before.tick == placed.tick }) {
+        if state.step - placed.tick <= Self.capTicks, let i = ring.firstIndex(where: { $0.before.step == placed.tick }) {
             s.rewound += 1
             ring[i].inputs.append(placed)
             return placed.tick
@@ -360,20 +360,20 @@ public final class ServerLoop {
         let events = step(&state, inputs: due)
         ring.append(Frame(before: before, inputs: due, events: events, score: state.score))
         if ring.count > Self.ringSize { ring.removeFirst(ring.count - Self.ringSize) }
-        onStep?(state.tick, events, false)
-        finalize(through: state.tick - Self.capTicks)
+        onStep?(state.step, events, false)
+        finalize(through: state.step - Self.capTicks)
     }
 
     /// Steps again from `tick` to now, with the inputs added since.
     func rewind(from tick: Int) {
-        guard let i = ring.firstIndex(where: { $0.before.tick == tick }) else { return }
+        guard let i = ring.firstIndex(where: { $0.before.step == tick }) else { return }
         var s = ring[i].before
         for j in i..<ring.count {
             ring[j].before = s
             let events = step(&s, inputs: ring[j].inputs)
             ring[j].events = events
             ring[j].score = s.score
-            onStep?(s.tick, events, true)
+            onStep?(s.step, events, true)
         }
         state = s
     }
@@ -381,10 +381,10 @@ public final class ServerLoop {
     /// Confirms the steps through `tick`: their celebrations go out, and nothing rewinds them.
     func finalize(through tick: Int) {
         guard tick > finalTick else { return }
-        for f in ring where f.before.tick + 1 > finalTick && f.before.tick + 1 <= tick {
+        for f in ring where f.before.step + 1 > finalTick && f.before.step + 1 <= tick {
             for e in f.events {
                 guard let kind = Celebration.kind(of: e) else { continue }
-                celebrations.append(Celebration(seq: nextCelebration, tick: f.before.tick + 1, kind: kind))
+                celebrations.append(Celebration(seq: nextCelebration, tick: f.before.step + 1, kind: kind))
                 nextCelebration += 1
             }
             finalScore = f.score
@@ -396,7 +396,7 @@ public final class ServerLoop {
     /// Before changing the state outside a step (a human joins or leaves), confirms everything:
     /// a rewind can't reach back past the change.
     func commitRing() {
-        finalize(through: state.tick)
+        finalize(through: state.step)
         ring.removeAll()
     }
 
@@ -427,12 +427,12 @@ public final class ServerLoop {
     func welcome(_ peer: PeerID) {
         guard let p = peers[peer] else { return }
         peers[peer]!.lastWelcome = now
-        send(.welcome(human: p.human, settings: state.settings, startTick: state.tick), to: peer)
+        send(.welcome(human: p.human, settings: state.settings, startTick: state.step), to: peer)
     }
 
     func snapshot() -> Snapshot {
         Snapshot(
-            tick: state.tick, dynamic: state.dynamic(), pending: pending,
+            tick: state.step, dynamic: state.dynamic(), pending: pending,
             confirmedThrough: peers.values.sorted { $0.human.raw < $1.human.raw }.map {
                 Confirmation(human: $0.human, input: $0.inputSeq, reliable: $0.reliableSeq, packetTick: $0.packetTick)
             },

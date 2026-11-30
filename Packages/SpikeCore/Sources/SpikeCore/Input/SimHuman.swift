@@ -14,7 +14,7 @@ public struct SimHuman: Sendable {
     public var skill: Float
     public var pick: Pick
     var rng: SeededRNG
-    /// Inputs waiting for their tick.
+    /// Inputs waiting for their step.
     var planned: [PlayerInput] = []
     /// The contacts already planned for (the newest few).
     var handled: [ContactID] = []
@@ -43,18 +43,18 @@ public struct SimHuman: Sendable {
         0.160 - 0.125 * Double(min(max(skill, 0), 1))
     }
 
-    /// The inputs for the step from `s.tick` to the next.
+    /// The inputs for the real step from `s.step` to the next.
     public mutating func inputs(for s: GameState) -> [PlayerInput] {
         if case .huddle(let until) = s.phase, pickedIn != until {
             pickedIn = until
-            if s.human(id)?.pick != pick { planned.append(input(s.tick, .pick(pick))) }
+            if s.human(id)?.pick != pick { planned.append(input(s.step, .pick(pick))) }
             // Done after a beat, as a person taps GO.
-            planned.append(input(s.tick + ticks(SimHuman.huddleBeat), .ready))
+            planned.append(input(s.step + ticks(SimHuman.huddleBeat), .ready))
         }
         if let w = s.notes.block, w.owner == id, !handled.contains(w.id) {
             handle(w.id)
             // The jump peaks half a block jump after the tap.
-            let peak = Double(w.attackTick) * Tuning.dt + error()
+            let peak = Double(s.slow.realStep(ofTick: w.attackTick)) * Tuning.dt + error()
             planned.append(at(peak - Double(Tuning.blockJumpTicks / 2) * Tuning.dt, .block(contact: w.id), s))
         }
         if let c = s.pending, c.owner == id, let kind = c.kind, !handled.contains(c.id) {
@@ -65,20 +65,20 @@ public struct SimHuman: Sendable {
             readFor = c.id
             if let setter = c.athlete, rng.chance(0.5) {
                 let options = SetterAI.options(s, team: c.team, passQuality: s.notes.passQuality, setter: setter)
-                planned.append(input(s.tick, .read(hitter: options[rng.int(in: 0..<options.count)].hitter)))
+                planned.append(input(s.step, .read(hitter: options[rng.int(in: 0..<options.count)].hitter)))
             }
         }
-        let due = planned.filter { $0.tick <= s.tick }
-        planned.removeAll { $0.tick <= s.tick }
+        let due = planned.filter { $0.tick <= s.step }
+        planned.removeAll { $0.tick <= s.step }
         return due
     }
 
     mutating func plan(_ c: PendingContact, _ kind: TouchKind, _ s: GameState) {
-        let contact = Double(c.tick) * Tuning.dt
+        let contact = Double(s.contactStep(c)) * Tuning.dt
         switch kind {
         case .serve:
             // A beat to settle, the toss, and the release at its top.
-            let press = s.time + Double(rng.float(in: 0.2...0.7))
+            let press = s.realTime + Double(rng.float(in: 0.2...0.7))
             planned.append(at(press, .press(contact: c.id), s))
             let release = HumanTouch.apexTime(pressTime: press) + error()
             planned.append(at(release, strike(c.id, .serve, rng.chance(0.3) ? .soft : .power, s), s))
@@ -135,14 +135,14 @@ public struct SimHuman: Sendable {
         return .release(contact: id, aim: aim?.spot, shot: aim?.shot ?? .power)
     }
 
-    func input(_ tick: Int, _ a: InputAction) -> PlayerInput {
-        PlayerInput(human: id, tick: tick, offset: 0, action: a)
+    func input(_ step: Int, _ a: InputAction) -> PlayerInput {
+        PlayerInput(human: id, tick: step, offset: 0, action: a)
     }
 
-    /// An input at match time `t`, or now if that has passed.
+    /// An input at real time `t`, or now if that has passed.
     func at(_ t: Double, _ a: InputAction, _ s: GameState) -> PlayerInput {
         let tick = Int((t / Tuning.dt).rounded(.down))
-        guard tick >= s.tick else { return input(s.tick, a) }
+        guard tick >= s.step else { return input(s.step, a) }
         let offset = Float(t - Double(tick) * Tuning.dt)
         return PlayerInput(human: id, tick: tick, offset: min(max(offset, 0), Float(Tuning.dt).nextDown), action: a)
     }

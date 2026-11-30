@@ -59,7 +59,7 @@ private func expectFollows(_ h: HumanID, picked a: AthleteID, _ s: GameState, _ 
         found = true
         // H1 switches to the middle on court.
         let mb = roster.ids(.middle).first { s.motion[$0] != nil }!
-        _ = step(&s, inputs: [PlayerInput(human: h1, tick: s.tick, action: .switchTo(.athlete(mb)))])
+        _ = step(&s, inputs: [PlayerInput(human: h1, tick: s.step, action: .switchTo(.athlete(mb)))])
         #expect(s.humans[0].switched == .athlete(mb) && controlled(by: h1, s) == mb)
         #expect(s.pending?.id == attack.id && s.pending?.owner == h1)
         // The attack is still H1's: played on time it's judged.
@@ -89,12 +89,12 @@ private func expectFollows(_ h: HumanID, picked a: AthleteID, _ s: GameState, _ 
     let setter = s.rosters[TeamSide.home.rawValue].ids(.setter)[0]
     // Into the first rally, then a switch to the setter.
     play(&s) { s, _ in s.phase == .rally }
-    _ = step(&s, inputs: [PlayerInput(human: h1, tick: s.tick, action: .switchTo(.athlete(setter)))])
+    _ = step(&s, inputs: [PlayerInput(human: h1, tick: s.step, action: .switchTo(.athlete(setter)))])
     #expect(controlled(by: h1, s) == setter)
     play(&s) { s, _ in if case .huddle = s.phase { true } else { false } }
     #expect(s.humans[0].current == .ball && s.humans[0].switched == nil)
     // No switching inside the huddle: that's a pick.
-    _ = step(&s, inputs: [PlayerInput(human: h1, tick: s.tick, action: .switchTo(.athlete(setter)))])
+    _ = step(&s, inputs: [PlayerInput(human: h1, tick: s.step, action: .switchTo(.athlete(setter)))])
     #expect(s.humans[0].switched == nil)
 }
 
@@ -140,7 +140,7 @@ private func expectFollows(_ h: HumanID, picked a: AthleteID, _ s: GameState, _ 
     #expect(!Huddle.apply(.pick(.athlete(oh1)), from: h2, &s))
     #expect(s.humans[1].pick == .ball)
     // Through step too, and the switch strip follows the same rule.
-    _ = step(&s, inputs: [PlayerInput(human: h2, tick: s.tick, action: .pick(.athlete(oh1)))])
+    _ = step(&s, inputs: [PlayerInput(human: h2, tick: s.step, action: .pick(.athlete(oh1)))])
     #expect(s.humans[1].pick == .ball)
     #expect(Huddle.apply(.pick(.athlete(oh2)), from: h2, &s))
     // Nobody picks the other team's players; both can pick "ball".
@@ -166,9 +166,9 @@ private func expectFollows(_ h: HumanID, picked a: AthleteID, _ s: GameState, _ 
         var start: Int? = 0
         for _ in 0..<(60 * 60 * 30) where s.phase != .matchOver && lengths.count < 4 {
             var inputs = perfectInputs(h1, s) + perfectInputs(h2, s)
-            inputs.append(PlayerInput(human: h1, tick: s.tick, action: .pick(.athlete(oh))))
+            inputs.append(PlayerInput(human: h1, tick: s.step, action: .pick(.athlete(oh))))
             if let st = start, s.tick - st >= 120 {
-                inputs += ready.map { PlayerInput(human: $0, tick: s.tick, action: .ready) }
+                inputs += ready.map { PlayerInput(human: $0, tick: s.step, action: .ready) }
             }
             _ = step(&s, inputs: inputs)
             if case .huddle = s.phase {
@@ -205,7 +205,7 @@ private func expectFollows(_ h: HumanID, picked a: AthleteID, _ s: GameState, _ 
         _ = step(&none, inputs: [])
         var read = s
         read.notes.reads[0] = nil
-        _ = step(&read, inputs: [PlayerInput(human: h1, tick: s.tick, action: .read(hitter: mb))])
+        _ = step(&read, inputs: [PlayerInput(human: h1, tick: s.step, action: .read(hitter: mb))])
         #expect(read.notes.reads[0] == mb && read.notes.humanReads[0] == mb)
         guard let target = DefenseAI.readTarget(read, defending: .home) else { Issue.record("no read target"); return }
         let t = TeamView(read, .home)
