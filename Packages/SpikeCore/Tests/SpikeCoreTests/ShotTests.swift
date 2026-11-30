@@ -50,20 +50,91 @@ private let humanBlocks: [GameType: [GameState]] = Dictionary(uniqueKeysWithValu
     #expect((0.4...0.6).contains(perfect))
     // A worse jump, still up, is easier to tool.
     #expect(scoreRate(states, rolls: 10, jump: 0.1, toolAim) > perfect + 0.05)
-    // No jump, or a badly timed one, is no block up.
+    // No jump, or a badly timed one, and nobody beside them is no block up.
+    let alone = states.filter { teammatesAtTheBall($0, within: 1.5).isEmpty }
+    #expect(alone.count > 20)
     for jump in [nil, -0.3, 0.3] as [Double?] {
-        let rate = scoreRate(states, rolls: 10, jump: jump, toolAim)
-        print("\(game) jump \(jump.map { "\($0)" } ?? "none"): \(rate)")
+        let rate = scoreRate(alone, rolls: 10, jump: jump, toolAim)
+        print("\(game) jump \(jump.map { "\($0)" } ?? "none"), alone: \(rate)")
         #expect(rate < 0.25)
-        // Even with a teammate up beside them, when it's their hands it was swung at.
-        for (k, s) in states.enumerated() where humanLinedUp(s) {
+        for (k, s) in alone.enumerated() {
             #expect(playAttack(s, .tool, at: toolAim(s).spot, jump: jump, seed: UInt64(k)).block == nil)
         }
     }
     // Nobody at all leaves the floor.
+    print("\(game) never jumped, teammates wherever they are: \(scoreRate(states, rolls: 10, toolAim))")
     let grounded = scoreRate(sets[game]!, rolls: 10, grounded: true, toolAim)
     print("\(game) nobody up: \(grounded)")
     #expect(grounded < 0.25)
+}
+
+@Test(arguments: GameType.allCases) func aTeammateUpIsStillABlock(game: GameType) {
+    // The human's blocker misses, but the teammate closing beside them is up and lined up: the tool
+    // still has hands to hit.
+    let double = setsInTheAir(game, count: 40, blockedByHuman: true) { !teammatesAtTheBall($0, within: 0.85).isEmpty }
+    #expect(double.count >= 20)
+    for jump in [nil, -0.3, 0.3] as [Double?] {
+        var touched = 0
+        for (k, s) in double.enumerated() {
+            let o = playAttack(s, .tool, at: toolAim(s).spot, jump: jump, seed: UInt64(k) &* 0xD6E8_FEB8_6659_FD93)
+            if let b = o.blocker {
+                touched += 1
+                // Theirs, not the hands that weren't there.
+                #expect(teammatesAtTheBall(s, within: 1.2).contains(b))
+            }
+        }
+        #expect(Double(touched) > 0.7 * Double(double.count), "\(touched) of \(double.count)")
+    }
+    let rate = scoreRate(double, toolAim)
+    print("\(game) human MISS with a teammate up beside them: \(rate)")
+    #expect((0.4...0.75).contains(rate))
+}
+
+// MARK: - Soft shots
+
+@Test(arguments: GameType.allCases) func softShotsAreWorthAThumb(game: GameType) {
+    // Against the medium AI, with nothing nudging it. PERFECT to the more open zone is a good play
+    // (40-55%), clearly better than to the covered one, and better than GOOD, which beats EARLY.
+    let states = setsInTheAir(game, count: 400, catchUp: false)
+    for shot in [Shot.tip, .roll] {
+        func rate(_ late: Double, open: Bool = true) -> Double {
+            scoreRate(states, rolls: 6, late: late) { let z = openZones($0, shot); return open ? z[0] : z.last! }
+        }
+        let open = rate(0), covered = rate(0, open: false), good = rate(-0.1), early = rate(-0.2)
+        print("\(game) \(shot): PERFECT open \(open), covered \(covered), GOOD open \(good), EARLY open \(early)")
+        #expect((0.40...0.55).contains(open))
+        #expect(covered < open - 0.12)
+        #expect(good < open - 0.08 && early < good - 0.08)
+    }
+    // No push is decent, not the best.
+    let auto = scoreRate(states, rolls: 6) { AutoAim.aim($0.pending!.id, .attack, .soft, $0)! }
+    print("\(game) soft with no push: \(auto)")
+    #expect(auto > 0.2 && auto < scoreRate(states, rolls: 6) { openZones($0, .tip)[0] })
+}
+
+@Test func softShotsStillLookSoft() {
+    // A PERFECT one is quicker than a bot's, but it goes up off the hand and is slower than any swing.
+    for game in GameType.allCases {
+        var seen = 0
+        for (k, state) in sets[game]!.prefix(40).enumerated() {
+            for (shot, d) in [(Shot.tip, PadDirection.left), (.roll, .upLeft)] {
+                var s = atContact(state)
+                s.rng = SeededRNG(seed: UInt64(k))
+                let c = s.pending!
+                let aim = AimPad.aim(.attack, .soft, d, side: .home, s)!
+                var events: [GameEvent] = []
+                for _ in 0..<3 where s.pending?.id == c.id {
+                    events += step(&s, inputs: s.tick == c.tick ? [PlayerInput(human: h1, tick: c.tick, action:
+                        .release(contact: c.id, aim: aim.spot, shot: shot))] : [])
+                }
+                guard events.contains(.shot(c.athlete!, shot)), let f = s.ball else { continue }
+                seen += 1
+                #expect(f.v0.y > 0.5, "\(game) \(shot) \(f.v0.y)")
+                #expect(f.duration > 0.6)
+            }
+        }
+        #expect(seen > 50)
+    }
 }
 
 @Test func missedToolSailsOut() {
@@ -161,6 +232,28 @@ private func dump(_ s: GameState, aim: Vec2?, late: Double = 0, seed: UInt64) ->
         }.count
     }
     #expect(errors(20) > errors(0))
+}
+
+@Test func aLateDumpIsStruckWhereTheBallIsDrawn() {
+    // Struck in the grace window, after the pass's flight is over, it isn't played from where the
+    // ball would have fallen to (under the tape, over the net), and never hangs in the air.
+    var checked = 0
+    for seed in stride(from: UInt64(1), through: 200, by: 40) {
+        let s = setComing(canDump: true, seed: seed)
+        let c = s.pending!, end = s.ball!.position(at: s.ball!.endTime)
+        for late in 1...5 {
+            var t = s
+            while t.tick < c.tick + late { _ = step(&t, inputs: []) }
+            guard t.pending?.id == c.id else { continue }
+            let events = step(&t, inputs: [PlayerInput(human: h1, tick: t.tick, action: .dump(contact: c.id, aim: Vec2(x: 2, z: 0)))])
+            guard events.contains(.setCall(c.athlete!, .dump)),
+                  !events.contains(where: { if case .erred = $0 { true } else { false } }) else { continue }
+            checked += 1
+            #expect((t.ball!.p0 - end).length < 0.01)
+            #expect(t.ball!.duration < 1.6)
+        }
+    }
+    #expect(checked > 8)
 }
 
 @Test func aDumpThatIsNotAllowedIsASet() {

@@ -322,7 +322,9 @@ enum Rally {
         s.notes.passQuality = 1
         s.notes.reads = [nil, nil]
         s.notes.tool = nil
-        let from = s.ball!.position(at: s.time)
+        // A human may strike late, after the flight is over: from where it
+        // ended, not from where the ball would have fallen to.
+        let from = s.ball!.position(at: play == nil ? s.time : min(s.time, s.ball!.endTime))
         let defending = team.other
         let aligned = blockersAligned(s, at: from, defending: defending)
         let r = touch(.attack, hitter, &s, src, quality: setQuality, power: 0, slack: 1, blockers: aligned, play: play)
@@ -330,6 +332,8 @@ enum Rally {
         let shot: Shot = call == .dump ? .tip : play?.shot ?? (r.tip ? .tip : .power)
         let soft = shot == .tip || shot == .roll
         let power = call == .dump ? Tuning.tipPower : r.power
+        // How a human's tip or roll fools the defense; nil for anything else.
+        let fooling = play.flatMap { soft && call != .dump ? Tuning.softShot($0.grade) : nil }
         var flight = switch shot {
         case .tip: Tuning.tipDuration
         case .roll: Tuning.rollDuration
@@ -338,7 +342,8 @@ enum Rally {
         }
         // An on-fire hitter's swing is faster.
         if !soft && OnFire.isOnFire(hitter, s) { flight /= Tuning.fireAttackSpeed }
-        let duration = flight * s.settings.tempo.flightScale * s.settings.gameType.paceScale
+        // A human's soft shot is as slow in every game.
+        let duration = flight * (fooling?.flight ?? s.settings.tempo.flightScale * s.settings.gameType.paceScale)
         if let e = r.error {
             events.append(.erred(.attack, hitter, e))
             if e == .net {
@@ -354,7 +359,8 @@ enum Rally {
         let spot = r.target?.xz ?? attackTarget(&s, hitter: hitter, from: from, quality: r.quality, soft: soft)
         let playable = 1 - r.quality
         var (ball, after) = aim(.dig, to: defending, spot: spot, from: from, duration: duration, dropReason: .kill,
-                                quality: shot == .tool ? max(playable, Tuning.toolPlayable) : playable, power: power, &s)
+                                quality: shot == .tool ? max(playable, Tuning.toolPlayable) : playable, power: power, &s,
+                                fooled: fooling.map { $0.fooled * Double(s.rng.float(in: 0.5...1.5)) })
         if shot == .tool {
             // Swung at the hands: if they aren't there it often sails out,
             // the same way but long.
@@ -413,7 +419,7 @@ enum Rally {
         return [Zone.z4, .z3, .z2].filter { z in
             guard let m = s.motion[lineup.occupant(z, isServing: s.isServing(defending))] else { return false }
             let p = LocalFrame.toLocal(m.pos, team: defending)
-            return p.d <= 1.2 && abs(p.l - l) <= 0.9
+            return p.d <= 1.2 && abs(p.l - l) <= Tuning.blockLinedUp
         }.count
     }
 
@@ -435,7 +441,8 @@ enum Rally {
         let at = ball.position(at: s.time)
         let atL = LocalFrame.toLocal(at.xz, team: defending).l
         let lineup = s.lineups[defending.rawValue]
-        // A tool is swung at the hands, however high it crosses.
+        // A tool is swung at the hands of anyone lined up, however high it
+        // crosses.
         let ballHeight = tool == nil ? at.y : min(at.y, s.settings.gameType.netHeight + Tuning.toolHeight)
         var covers: [(id: AthleteID, cover: Float)] = []
         for z in [Zone.z4, .z3, .z2] {
@@ -444,13 +451,15 @@ enum Rally {
             let p = LocalFrame.toLocal(m.pos, team: defending)
             guard p.d <= 1.2 else { continue }
             let jump = min(m.height(atTick: s.tick) / Tuning.blockJumpHeight, 1)
-            let cover = blockCover(s.rosters[defending.rawValue][id], ballHeight: ballHeight, lateral: abs(p.l - atL), jump: jump,
+            var lateral = abs(p.l - atL)
+            if tool != nil, lateral <= Tuning.blockLinedUp { lateral = min(lateral, Tuning.toolReach) }
+            let cover = blockCover(s.rosters[defending.rawValue][id], ballHeight: ballHeight, lateral: lateral, jump: jump,
                                    game: s.settings.gameType)
             if cover > 0 { covers.append((id, cover)) }
         }
         var chance = touchChance(covers.map(\.cover), attackQuality: 1 - c.quality, tip: c.power < 0.3)
         if tool != nil {
-            covers = toolBlock(covers, at: atL, c, s)
+            covers = toolBlock(covers, c, s)
             chance = covers.isEmpty ? 0 : 1
         }
         guard let primary = covers.max(by: { $0.cover < $1.cover }), s.rng.unit() < chance else {
@@ -484,19 +493,17 @@ enum Rally {
     }
 
     /// The hands a tool swing can find, of the `covers` up at the net: those
-    /// well up, and none at all when the human whose blocker is lined up on
-    /// the ball (at `l`) never jumped or jumped at the wrong time.
-    static func toolBlock(_ covers: [(id: AthleteID, cover: Float)], at l: Float, _ c: PendingContact,
+    /// well up, but not a human's who jumped at the wrong time.
+    static func toolBlock(_ covers: [(id: AthleteID, cover: Float)], _ c: PendingContact,
                           _ s: GameState) -> [(id: AthleteID, cover: Float)] {
-        if let w = s.notes.block, w.id == c.id, let m = s.motion[w.athlete] {
-            let p = LocalFrame.toLocal(m.pos, team: c.team)
-            let linedUp = p.d <= 1.2 && abs(p.l - l) <= Tuning.blockHands + Tuning.blockFade
+        let mistimed = s.notes.block.flatMap { w -> AthleteID? in
+            guard w.id == c.id else { return nil }
             switch w.grade {
-            case nil, .miss?, .wayEarly?, .wayLate?: if linedUp { return [] }
-            default: break
+            case nil, .miss?, .wayEarly?, .wayLate?: return w.athlete
+            default: return nil
             }
         }
-        return covers.filter { $0.cover >= Tuning.toolCover }
+        return covers.filter { $0.id != mistimed && $0.cover >= Tuning.toolCover }
     }
 
     /// A human's block jump, at once: it peaks half a block jump later, and
@@ -605,16 +612,19 @@ enum Rally {
 
     /// The flight down to `spot` and what happens at its end: `kind` by
     /// whoever can reach it, or the ball landing for `dropReason`. Two
-    /// passers who'd get there together sometimes leave it to each other.
+    /// passers who'd get there together sometimes leave it to each other. A ball
+    /// that `fooled` the defense has them that many seconds later to move, and
+    /// the setter in on it.
     static func aim(_ kind: TouchKind, to team: TeamSide, spot: Vec2, from: Vec3, duration: Double, dropReason: PointReason,
-                    quality: Float, power: Float, _ s: inout GameState) -> (Flight, PendingContact) {
+                    quality: Float, power: Float, _ s: inout GameState, fooled: Double? = nil) -> (Flight, PendingContact) {
         let clearance = s.settings.gameType.netHeight + Tuning.netClearanceMargin
         let reachable = Flight.makeClearing(from: from, to: spot.atHeight(Tuning.passContactHeight), duration: clamp(duration),
                                             startTime: s.time, netClearance: clearance)
         let tick = contactTick(s, reachable)
         let reach = kind == .receive ? Tuning.passReach : Tuning.digReach
-        let reaction = ticks(kind == .receive ? Tuning.receiveReaction : Tuning.digReaction)
-        if let (who, eta, runnerUp) = quickestToBall(s, team, spot, reach: reach, contactTick: tick - reaction) {
+        let reaction = ticks(kind == .receive ? Tuning.receiveReaction : Tuning.digReaction) + ticks(fooled ?? 0)
+        if let (who, eta, runnerUp) = quickestToBall(s, team, spot, reach: reach, contactTick: tick - reaction,
+                                                     setterToo: fooled != nil) {
             let confused = kind == .receive && runnerUp.map { $0 - eta <= ticks(Tuning.confusionWindow) } == true
                 && s.rng.unit() < Tuning.confusionChance
             if !confused {
@@ -631,10 +641,10 @@ enum Rally {
     /// The on-court player of `team` who can get within `reach` of `spot`
     /// soonest, if they make it by `contactTick` (with `reachGraceTicks` to
     /// spare), with their arrival in ticks from now and the next quickest's.
-    /// Never the setting setter, who saves themselves for the second ball,
-    /// and never the libero in front of the 3 m line.
+    /// Never the setting setter, who saves themselves for the second ball
+    /// (but for `setterToo`), and never the libero in front of the 3 m line.
     static func quickestToBall(_ s: GameState, _ team: TeamSide, _ spot: Vec2, reach: Float,
-                               contactTick: Int) -> (AthleteID, Int, Int?)? {
+                               contactTick: Int, setterToo: Bool = false) -> (AthleteID, Int, Int?)? {
         let lineup = s.lineups[team.rawValue]
         let serving = s.isServing(team)
         let setter = lineup.settingSetter(isServing: serving)
@@ -643,7 +653,7 @@ enum Rally {
         var second: Int?
         for z in Zone.allCases {
             let id = lineup.occupant(z, isServing: serving)
-            guard id != setter, let m = s.motion[id] else { continue }
+            guard id != setter || setterToo, let m = s.motion[id] else { continue }
             let point = Choreographer.reach(LocalFrame.toLocal(m.pos, team: team), target, reach)
             if id == lineup.libero && point.d < Choreographer.liberoMinDepth { continue }
             guard let eta = reachTicks(s, id, LocalFrame.toWorld(point, team: team)) else { continue }

@@ -160,6 +160,8 @@ extension Tuning {
     public static let blockHands: Float = 0.25
     /// …fading to nothing this much farther out.
     public static let blockFade: Float = 0.55
+    /// A blocker this close to the ball along the net is lined up on it.
+    public static let blockLinedUp: Float = 0.9
     /// Chance a fully covering blocker touches the ball.
     public static let blockTouch: Float = 0.5
     /// A tip mostly goes over or around the block.
@@ -173,6 +175,17 @@ extension Tuning {
     /// A roll shot: a little harder than a tip, and longer in the air.
     public static let rollPower: Float = 0.2
     public static let rollDuration: Double = 0.85
+    /// A human's tip or roll by how it was timed: the share of its usual
+    /// flight it takes, and how much longer the diggers take to read it, give
+    /// or take half. A dump and an AI's tip fool nobody.
+    public static func softShot(_ g: Grade) -> (flight: Double, fooled: Double) {
+        switch g {
+        case .perfect: (0.88, 0.33)
+        case .good: (0.88, 0.26)
+        case .early, .late: (1, 0.1)
+        case .wayEarly, .wayLate, .miss: (1, 0)
+        }
+    }
     /// A tool is swung this share as hard as a kill, flies this long, and is
     /// at least this playable if nobody's hands are there…
     public static let toolPower: Float = 0.4
@@ -180,9 +193,11 @@ extension Tuning {
     public static let toolPlayable: Float = 0.8
     /// …when it sails out this often.
     public static let toolSail: Float = 0.6
-    /// Hands this far above the net are high enough to swing at, and count
-    /// when they cover that much of the ball.
+    /// Hands this far above the net are high enough to swing at, lined-up ones
+    /// count as at most this far along it from the ball, and they count when
+    /// they cover that much of it.
     public static let toolHeight: Float = 0.35
+    public static let toolReach: Float = 0.5
     public static let toolCover: Float = 0.15
     /// The chance a tool comes off the hands for the point, on top of the
     /// block's own roll, by how it was timed…

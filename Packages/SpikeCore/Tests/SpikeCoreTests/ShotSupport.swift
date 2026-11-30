@@ -9,17 +9,21 @@ struct AttackOutcome {
     var lost = false
     /// What the block's touch made of it, if it touched.
     var block: BlockOutcome?
+    /// Who on the block touched it.
+    var blocker: AthleteID?
 }
 
 /// States as a set leaves home's setter for a human's front-row attack. With `blockedByHuman`,
 /// away's block is a human's too. Only those `wanted`.
-func setsInTheAir(_ game: GameType, count: Int, blockedByHuman: Bool = false,
+func setsInTheAir(_ game: GameType, count: Int, tempo: Tempo = .faster, catchUp: Bool = true, blockedByHuman: Bool = false,
                   where wanted: (GameState) -> Bool = { _ in true }) -> [GameState] {
     var out: [GameState] = []
     var seed: UInt64 = 500
-    while out.count < count {
+    while out.count < count && seed < 900 {
         var settings = MatchSettings()
         settings.gameType = game
+        settings.tempo = tempo
+        settings.catchUp = catchUp
         settings.seed = seed
         seed += 1
         var humans = [HumanSlot(id: h1, team: .home)]
@@ -74,7 +78,9 @@ func playAttack(_ state: GameState, _ shot: Shot, at aim: Vec2?, late: Double = 
             switch e {
             case .erred(.block, _, .tooled): out.block = .tool
             case .erred(.attack, _, .blockedStuff): out.block = .stuff
-            case .touched(.block, _, _): out.block = out.block ?? .soft
+            case .touched(.block, let id, _):
+                out.block = out.block ?? .soft
+                out.blocker = id
             case .touched(.dig, _, let q) where q > 0: return out
             case .point(let w, let reason):
                 out.scored = w == .home && reason == .kill
@@ -94,21 +100,23 @@ func scoreRate(_ states: [GameState], rolls: Int = 20, late: Double = 0, jump: D
     DispatchQueue.concurrentPerform(iterations: states.count) { k in
         let aim = choose(states[k])
         let n = (0..<rolls).filter {
-            playAttack(states[k], aim.shot, at: aim.spot, late: late, jump: jump, grounded: grounded, seed: UInt64(k * rolls + $0) &* 0xD6E8_FEB8_6659_FD93).scored
+            playAttack(states[k], aim.shot, at: aim.spot, late: late, jump: jump, grounded: grounded,
+                       seed: UInt64(k * rolls + $0) &* 0xD6E8_FEB8_6659_FD93).scored
         }.count
         scored.update { $0 += n }
     }
     return Double(scored.value) / Double(states.count * rolls)
 }
 
-/// The power zones of home's attack, emptiest first: by how far it is from each to the nearest
-/// defender off the net at contact.
-func openZones(_ state: GameState) -> [PadAim] {
+/// The zones of home's attack struck as `shot`, emptiest first: by how far it is from each to the
+/// nearest defender at contact. (For tips, the two pushed at; the third is the AI's spot.)
+func openZones(_ state: GameState, _ shot: Shot = .power) -> [PadAim] {
     let s = atContact(state)
     let lineup = s.lineups[1]
     let defenders = Zone.allCases.compactMap { s.motion[lineup.occupant($0, isServing: s.isServing(.away))]?.pos }
     func gap(_ a: PadAim) -> Float { defenders.map { ($0 - a.spot).length }.min()! }
-    return AimPad.zones(.attack, .power, side: .home, s).map(\.1).sorted { gap($0) > gap($1) }
+    return AimPad.zones(.attack, shot == .power ? .power : .soft, side: .home, s)
+        .filter { $0.1.shot == shot && ($0.0 != .up || shot == .power) }.map(\.1).sorted { gap($0) > gap($1) }
 }
 
 func toolAim(_ s: GameState) -> PadAim { AimPad.aim(.attack, .soft, .down, side: .home, s)! }
@@ -125,10 +133,13 @@ func linedUp(_ state: GameState) -> Int {
     return Rally.blockersAligned(s, at: s.ball!.position(at: s.ball!.endTime), defending: .away)
 }
 
-/// Whether the human's blocker is one of them, with a little to spare.
-func humanLinedUp(_ state: GameState) -> Bool {
-    let s = atContact(state)
-    guard let w = s.notes.block, let m = s.motion[w.athlete] else { return false }
-    let p = LocalFrame.toLocal(m.pos, team: .away)
-    return p.d <= 1.2 && abs(p.l - LocalFrame.toLocal(s.ball!.position(at: s.ball!.endTime).xz, team: .away).l) <= 0.6
+/// The human's blocker's front-row teammates within `reach` of the ball along the net at the attack.
+func teammatesAtTheBall(_ state: GameState, within reach: Float) -> [AthleteID] {
+    let s = atContact(state), lineup = s.lineups[1]
+    let l = LocalFrame.toLocal(s.ball!.position(at: s.ball!.endTime).xz, team: .away).l
+    return [Zone.z4, .z3, .z2].map { lineup.occupant($0, isServing: s.isServing(.away)) }.filter { id in
+        guard id != s.notes.block?.athlete, let m = s.motion[id] else { return false }
+        let p = LocalFrame.toLocal(m.pos, team: .away)
+        return p.d <= 1.2 && abs(p.l - l) <= reach
+    }
 }

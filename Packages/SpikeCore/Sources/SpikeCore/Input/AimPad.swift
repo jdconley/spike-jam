@@ -69,8 +69,8 @@ public enum AimPad {
         case (.attack, .soft):
             return switch d {
             case .up: AutoAim.tip(contact(.attack, side, s), side: side, s)
-            case .left, .right: at(1.6, 3 * x, .tip)
-            case .upLeft, .upRight: at(5, 2.8 * x, .roll)
+            case .left, .right: at(1.9, 2.75 * x, .tip)
+            case .upLeft, .upRight: at(4.7, 2.2 * x, .roll)
             case .down, .downLeft, .downRight: at(8.4, ballAcross(side, s), .tool)
             }
         case (.set, .soft):

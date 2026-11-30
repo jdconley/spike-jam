@@ -55,7 +55,7 @@ public enum AutoAim {
     static func tip(_ c: ContactID, side: TeamSide, _ s: GameState) -> PadAim {
         var rng = rng(c, s, salt: 3)
         let l = AimPad.ballAcross(side, s) + rng.float(in: -2.5...2.5)
-        return PadAim(spot: AimPad.over(rng.float(in: 1...2.6), min(max(l, -3.9), 3.9), side), shot: .tip)
+        return PadAim(spot: AimPad.over(rng.float(in: 0.8...1.8), min(max(l, -3.9), 3.9), side), shot: .tip)
     }
 
     /// A generator of its own for each contact and use.
