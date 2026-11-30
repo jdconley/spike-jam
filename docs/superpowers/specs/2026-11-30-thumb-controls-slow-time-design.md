@@ -79,7 +79,7 @@ around the court in real time. The same controls have to port to a gamepad and, 
   is worth learning. It stays put while you hold, unless it stops being possible **(my call)**.
 - **Holding early is allowed.** A thumb already down when a touch's window opens counts as the
   hold for that touch. This is how you aim a quick before the set goes up. It replaces today's
-    rule that a held finger never fires a new window. The exception is the serve: only a fresh press
+  rule that a held finger never fires a new window. The exception is the serve: only a fresh press
   tosses.
 - **Letting go much too early is safe** (more than 250 ms before the contact): nothing happens and
   you can press again **(my call)**. Nearer than that it's graded as today. Never letting go is a
@@ -134,7 +134,7 @@ zone must show where the ball will be aimed. Timing still decides how far it wan
 - A strike carries its **shot**: power, tip, roll or tool. Today a tip is only inferred from an aim
   near the net. AI hitters keep choosing as they do now.
 - **Tool:** against a block that is up and lined up, timing decides between off-the-hands for the
-    point, a soft touch, and a stuff. With no block up it's a weak swing that often sails out. A human
+  point, a soft touch, and a stuff. With no block up it's a weak swing that often sails out. A human
   blocker's timing counts too: a PERFECT jump makes a PERFECT tool about a coin flip, and a missed
   or badly timed jump is no block up **(my call)**.
   On average a PERFECT tool must be no better than a PERFECT kill to an open zone. It's the answer
