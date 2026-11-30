@@ -325,8 +325,10 @@ public final class ServerLoop {
         var s = stats[input.human, default: Stats()]
         defer { stats[input.human] = s }
         s.inputs += 1
-        // Far-future ticks are a broken clock.
-        guard input.tick <= state.tick + 60 * 10 else { return nil }
+        // Far-future ticks are a broken clock, and ones that were never in the match are nonsense:
+        // the arithmetic on them must not overflow.
+        let sensible = 0...(state.tick + 60 * 10)
+        guard sensible.contains(input.tick), item.seen.map(sensible.contains) ?? true else { return nil }
         guard input.contact != nil else {
             pending.append(item)
             return nil

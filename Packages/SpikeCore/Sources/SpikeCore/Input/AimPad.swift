@@ -69,8 +69,8 @@ public enum AimPad {
         case (.attack, .soft):
             return switch d {
             case .up: AutoAim.tip(contact(.attack, side, s), side: side, s)
-            case .left, .right: at(1.6, 3 * x, .tip)
-            case .upLeft, .upRight: at(5, 2.8 * x, .roll)
+            case .left, .right: at(1.9, 2.75 * x, .tip)
+            case .upLeft, .upRight: at(4.7, 2.2 * x, .roll)
             case .down, .downLeft, .downRight: at(8.4, ballAcross(side, s), .tool)
             }
         case (.set, .soft):
@@ -119,7 +119,9 @@ public enum AimPad {
     /// another hitter's approach ends nearer that side.
     public static func hitters(_ s: GameState, team: TeamSide) -> [PadDirection: AthleteID] {
         let t = TeamView(s, team)
-        let live = t.live(s).filter { $0.1 != .dump }
+        // Whoever is setting, bailing out the setter say, can't set themselves.
+        let setting = s.pending.flatMap { $0.kind == .set && $0.team == team ? $0.athlete : nil }
+        let live = t.live(s).filter { $0.1 != .dump && $0.0 != setting }
             .map { (id: $0.0, home: direction(PlayBook.spec($0.1).lane), l: t.takeoff($0.1, s).l) }
         var map: [PadDirection: AthleteID] = [:]
         var moved: [(id: AthleteID, home: PadDirection, l: Float)] = []

@@ -73,7 +73,8 @@ public func step(_ s: inout GameState, inputs: [PlayerInput], touches: (any Touc
 
 /// Takes one input: a touch input waits for its contact, a block jumps at
 /// once, and the rest act on the huddle, the switch or the read.
-func apply(_ input: PlayerInput, _ s: inout GameState, _ events: inout [GameEvent]) {
+func apply(_ raw: PlayerInput, _ s: inout GameState, _ events: inout [GameEvent]) {
+    let input = raw.sane
     // Never from the future, and only from someone playing.
     guard input.tick < s.tick, let slot = s.human(input.human) else { return }
     switch input.action {
