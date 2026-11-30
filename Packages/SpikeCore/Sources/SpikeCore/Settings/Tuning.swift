@@ -175,6 +175,9 @@ extension Tuning {
     /// A roll shot: a little harder than a tip, and longer in the air.
     public static let rollPower: Float = 0.2
     public static let rollDuration: Double = 0.85
+    /// The deepest a human's tip and roll land.
+    public static let tipDepth: Float = 3
+    public static let rollDepth: Float = 6
     /// A human's tip or roll by how it was timed: the share of its usual
     /// flight it takes, and how much longer the diggers take to read it, give
     /// or take half. A dump and an AI's tip fool nobody.

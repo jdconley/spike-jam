@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SpikeCore
 
@@ -254,6 +255,158 @@ private func dump(_ s: GameState, aim: Vec2?, late: Double = 0, seed: UInt64) ->
         }
     }
     #expect(checked > 8)
+}
+
+// MARK: - A hostile client
+
+private let badAims = [Vec2(x: .nan, z: 1), Vec2(x: 4, z: .nan), Vec2(x: .infinity, z: 0), Vec2(x: 3, z: -.infinity)]
+
+private func finite(_ f: Flight?) -> Bool {
+    f.map { [$0.p0.x, $0.p0.y, $0.p0.z, $0.v0.x, $0.v0.y, $0.v0.z].allSatisfy(\.isFinite) && $0.duration.isFinite } ?? true
+}
+
+@Test func aNonFiniteAimIsNoAim() {
+    for aim in badAims {
+        // A serve.
+        var settings = MatchSettings()
+        settings.firstServer = .home
+        for shot in [Shot.power, .tip] {
+            var s = GameState(settings: settings, humans: [HumanSlot(id: h1, team: .home)])
+            var served = false
+            for _ in 0..<3000 where !served {
+                var inputs: [PlayerInput] = []
+                if let c = s.pending, c.kind == .serve, c.owner == h1 {
+                    if s.serveToss == nil {
+                        inputs = [PlayerInput(human: h1, tick: s.tick, action: .press(contact: c.id))]
+                    } else if s.tick >= c.tick {
+                        inputs = [PlayerInput(human: h1, tick: s.tick, action: .release(contact: c.id, aim: aim, shot: shot))]
+                    }
+                }
+                served = step(&s, inputs: inputs).contains { if case .served = $0 { true } else { false } }
+                // Nor does it sit in the state, where NaN is never equal to itself.
+                #expect(s == s)
+            }
+            #expect(served && s.ball != nil && finite(s.ball))
+        }
+        // An attack.
+        for shot in [Shot.power, .tip, .roll, .tool] {
+            for (k, state) in sets[.mens]!.prefix(6).enumerated() {
+                var s = atContact(state)
+                s.rng = SeededRNG(seed: UInt64(k))
+                let c = s.pending!
+                for _ in 0..<3 {
+                    _ = step(&s, inputs: s.tick == c.tick ? [PlayerInput(human: h1, tick: c.tick, action:
+                        .release(contact: c.id, aim: aim, shot: shot))] : [])
+                    #expect(s == s)
+                }
+                #expect(s.lastTouch == c.athlete && finite(s.ball))
+            }
+        }
+        // A dump: still a dump.
+        let s = setComing(canDump: true)
+        let r = dump(s, aim: aim, seed: 3)
+        #expect(r.events.contains(.setCall(s.pending!.athlete!, .dump)))
+        #expect(r.landing.map { $0.x.isFinite && $0.z.isFinite } == true)
+        // And wherever a play is made of it.
+        #expect(HumanPlay(grade: .perfect, aim: aim).aim == nil)
+    }
+}
+
+@Test func aBadOffsetCannotCrash() throws {
+    for offset in [Float.nan, .infinity, -.infinity, 1e30, -1e30, .greatestFiniteMagnitude, -0.5, 0.5] {
+        var settings = MatchSettings()
+        settings.firstServer = .home
+        var s = GameState(settings: settings, humans: [HumanSlot(id: h1, team: .home)])
+        while s.pending?.kind != .serve { _ = step(&s, inputs: []) }
+        let c = s.pending!, tick = s.tick
+        let press = PlayerInput(human: h1, tick: tick, offset: offset, action: .press(contact: c.id))
+        _ = step(&s, inputs: [press])
+        // It's within the step it says it happened in, so the toss takes what a toss takes.
+        #expect(s.pending?.id == c.id && s.serveToss != nil)
+        #expect((tick + 59...tick + 62).contains(s.pending!.tick), "\(offset): \(s.pending!.tick - tick)")
+        #expect(s == s && s.inputBuffer.allSatisfy { $0.offset >= 0 && Double($0.offset) < Tuning.dt })
+        // Through the coder too.
+        let coder = JSONEncoder(), decoder = JSONDecoder()
+        coder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        let back = try decoder.decode(PlayerInput.self, from: try coder.encode(press))
+        #expect(back.offset >= 0 && Double(back.offset) < Tuning.dt && back.tick == press.tick && back.action == press.action)
+    }
+    // A block jump at a bad time.
+    var s = humanBlocks[.mens]![0]
+    let w = s.notes.block!
+    _ = step(&s, inputs: [PlayerInput(human: w.owner, tick: s.tick, offset: .nan, action: .block(contact: w.id))])
+    #expect(s.notes.block?.grade != nil && s == s)
+}
+
+@Test func shotsStayWithinTheirReach() {
+    // A custom client can't send a tip or a roll to the deep corner; a dump, a swing or a tool may.
+    let s = homeHuman()
+    var rng = SeededRNG(seed: 11)
+    let corner = LocalFrame.toWorld(LocalSpot(d: 8.4, l: 4), team: .away)
+    let hitter = s.rosters[0].ids(.outside)[0]
+    let context = Rally.context(.attack, hitter, s, timing: 1, quality: 0.8, power: 0, slack: 1, blockers: 0)
+    func depth(_ shot: Shot, dump: Bool = false) -> [Float] {
+        (0..<60).compactMap { _ in
+            let play = HumanPlay(grade: .perfect, aim: corner, shot: shot, dump: dump)
+            return HumanTouch.result(play, context, rng: &rng, settings: s.settings).target.map { LocalFrame.toLocal($0.xz, team: .away).d }
+        }
+    }
+    #expect(depth(.tip).allSatisfy { $0 <= Tuning.tipDepth })
+    #expect(depth(.roll).allSatisfy { $0 <= Tuning.rollDepth } && depth(.roll).allSatisfy { $0 > 4 })
+    #expect(depth(.power).allSatisfy { $0 > 7 } && depth(.tool).allSatisfy { $0 > 7 } && depth(.tip, dump: true).allSatisfy { $0 > 7 })
+    // Every zone the pad gives is within it.
+    for (_, aim) in AimPad.zones(.attack, .soft, side: .home, s) {
+        let d = LocalFrame.toLocal(aim.spot, team: .away).d
+        #expect(aim.shot != .tip || d < Tuning.tipDepth)
+        #expect(aim.shot != .roll || d < Tuning.rollDepth)
+    }
+}
+
+@Test func publicResolveCountsBlockersAtTheFlightsEnd() {
+    // Asked late, after the flight is over, it's the blockers where the ball was met.
+    var late = 0
+    for state in sets[.mens]!.prefix(40) {
+        let s = atContact(state)
+        let c = s.pending!
+        let inputs = [PlayerInput(human: h1, tick: c.tick, action: .release(contact: c.id, aim: Vec2(x: 6, z: 1), shot: .power))]
+        var onTime = s, after = s
+        onTime.tick = c.tick
+        after.tick = c.tick + 30
+        if HumanTouch.resolve(c, inputs: inputs, &onTime) == HumanTouch.resolve(c, inputs: inputs, &after) { late += 1 }
+    }
+    #expect(late == 40)
+}
+
+@Test func aPerfectJumpCountsBesideTheBlockToo() {
+    // The human's hands are there with the teammate's: whichever is nearer, their PERFECT jump makes
+    // a tool harder. Only the teammate's cover is the bigger one here.
+    let states = setsInTheAir(.mens, count: 40, blockedByHuman: true) { !teammatesAtTheBall($0, within: 0.85).isEmpty }
+    var beside = 0, perfect = 0, good = 0, n = 0
+    for (k, state) in states.enumerated() {
+        // Swap the two: the teammate right at the ball and the human's blocker beside them.
+        var s = atContact(state)
+        let w = s.notes.block!, mate = teammatesAtTheBall(state, within: 0.85)[0]
+        let a = s.motion[w.athlete]!.pos
+        s.motion[w.athlete]!.pos = s.motion[mate]!.pos
+        s.motion[mate]!.pos = a
+        for i in 0..<40 {
+            let seed = UInt64(k * 40 + i) &* 0xD6E8_FEB8_6659_FD93
+            s.notes.block!.grade = .perfect
+            s.motion[w.athlete]!.jump = Jump(startTick: w.attackTick - 18, durationTicks: 36, height: Tuning.blockJumpHeight)
+            let p = playAttack(s, .tool, at: toolAim(state).spot, seed: seed)
+            s.notes.block!.grade = .good
+            let g = playAttack(s, .tool, at: toolAim(state).spot, seed: seed)
+            guard p.blocker == mate, g.blocker == mate else { continue }
+            beside += 1
+            n += 1
+            if p.scored { perfect += 1 }
+            if g.scored { good += 1 }
+        }
+    }
+    print("teammate nearer: tool scores \(Double(perfect) / Double(n)) past a PERFECT jump, \(Double(good) / Double(n)) past a GOOD one")
+    #expect(beside > 100)
+    #expect(Double(perfect) < Double(good) - 0.03 * Double(n))
 }
 
 @Test func aDumpThatIsNotAllowedIsASet() {

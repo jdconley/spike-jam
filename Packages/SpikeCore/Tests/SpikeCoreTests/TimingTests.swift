@@ -120,8 +120,10 @@ private func attackContext(_ s: GameState, team: TeamSide = .home) -> TouchConte
                 #expect(r.tip == (shot == .tip || shot == .roll))
                 guard r.error == nil else { continue }
                 landed[shot, default: 0] += 1
-                // The ball goes about where it was aimed.
-                #expect((r.target!.xz - aim).length < 1.5)
+                // The ball goes about where it was aimed, as deep as the shot can.
+                let reach = shot == .tip ? Tuning.tipDepth : shot == .roll ? Tuning.rollDepth : 9
+                let reached = LocalFrame.toWorld(LocalSpot(d: min(d, reach), l: l), team: .away)
+                #expect((r.target!.xz - reached).length < 1.5)
                 switch shot {
                 case .power: #expect(r.power > 0.6)
                 case .tip: #expect(r.power == Tuning.tipPower)

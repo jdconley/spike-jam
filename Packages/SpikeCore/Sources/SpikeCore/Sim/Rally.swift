@@ -482,9 +482,10 @@ enum Rally {
         events.append(.touched(.block, primary.id, quality: r.quality))
         var result = outcome(of: r)
         // A tool swing comes off the hands more often the better it's timed,
-        // a little less off a human's PERFECT jump.
-        if let tool, result != .tool, s.rng.chance(Tuning.toolChance(tool) * (play?.grade == .perfect ? Tuning.toolOffPerfect : 1)) {
-            result = .tool
+        // a little less when a human's PERFECT jump is part of the block.
+        if let tool, result != .tool {
+            let perfect = s.notes.block.map { w in w.id == c.id && w.grade == .perfect && covers.contains { $0.id == w.athlete } } ?? false
+            if s.rng.chance(Tuning.toolChance(tool) * (perfect ? Tuning.toolOffPerfect : 1)) { result = .tool }
         }
         // An on-fire hitter is stuffed half as often: the ball comes off the
         // hands instead.

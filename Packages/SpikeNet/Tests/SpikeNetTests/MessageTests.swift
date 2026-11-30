@@ -99,6 +99,12 @@ func busyState(seed: UInt64 = 7) -> GameState {
         #expect(throws: (any Error).self) { try Wire.decode(Data([1, 2, 3])) }
         #expect(throws: (any Error).self) { try Wire.decode(Data([Wire.format, 200, 7])) }
         #expect(throws: (any Error).self) { try Wire.decode(Data()) }
+        // A shot that isn't one: the last byte of a release.
+        let release = Message.reliable(seq: 5, .release(contact: ContactID(raw: 7), aim: nil, shot: .tool))
+        var bad = try! Wire.encode(release)
+        #expect(bad.last == Shot.tool.rawValue)
+        bad[bad.count - 1] = 9
+        #expect(throws: (any Error).self) { try Wire.decode(bad) }
         // A truncated snapshot.
         let d = try! Wire.encode(.snapshot(Snapshot(tick: 1, dynamic: busyState().dynamic(), confirmedThrough: [],
                                                     confirmed: Confirmed(tick: 0, points: [0, 0], winner: nil, celebrations: []))))

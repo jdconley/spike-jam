@@ -125,6 +125,30 @@ private func front(_ p: Position, _ s: GameState, _ side: TeamSide = .home) -> A
     #expect(reads == [.right: oh, .up: mb, .left: opp, .down: pipe])
 }
 
+@Test func aBailOutSetterIsNotOnTheMap() {
+    // Each live hitter in turn sets for the setter, in every rotation: the map and the reads are
+    // the hitters the set can go to, never themselves.
+    var checked = 0
+    for side in TeamSide.allCases {
+        for r in 1...6 {
+            for (hitter, call) in liveCalls(settingState(side, rotation: r), team: side, passQuality: 1) where call != .dump {
+                var s = settingState(side, rotation: r)
+                s.notes.passQuality = Tuning.bailOutPassQuality
+                guard liveCalls(s, team: side, passQuality: s.notes.passQuality).contains(where: { $0.0 == hitter }) else { continue }
+                s.pending!.athlete = hitter
+                let can = Set(SetterAI.options(s, team: side, passQuality: s.notes.passQuality, setter: hitter)
+                    .filter { $0.call != .dump }.map(\.hitter))
+                let map = AimPad.hitters(s, team: side)
+                #expect(!can.contains(hitter) && Set(map.values) == can)
+                #expect(Set(AimPad.reads(s, against: side).values) == can)
+                for d in PadDirection.allCases { #expect(AimPad.pick(d, map) != hitter) }
+                checked += 1
+            }
+        }
+    }
+    #expect(checked > 20)
+}
+
 @Test func backRowMap() {
     // The A and the D are the down diagonals, and the block sees them crossed over.
     var sawA = false, sawD = false

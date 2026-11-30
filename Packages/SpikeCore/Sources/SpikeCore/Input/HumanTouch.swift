@@ -17,7 +17,7 @@ public struct HumanPlay: Equatable, Sendable {
                 dump: Bool = false) {
         self.grade = grade
         self.timing = timing ?? grade.quality
-        self.aim = aim
+        self.aim = HumanTouch.usable(aim)
         self.hitter = hitter
         self.shot = shot
         self.dump = dump
@@ -170,14 +170,25 @@ public enum HumanTouch {
             case .roll: Tuning.rollPower
             case .tool: swing * Tuning.toolPower
             }
+            // A tip or a roll only reaches so deep; a dump goes anywhere.
+            let deepest: Float = switch play.shot {
+            case .tip where !play.dump: Tuning.tipDepth
+            case .roll: Tuning.rollDepth
+            default: 8.6
+            }
             // Without an aim the rally picks the spot, as for the AI.
             guard r.error == nil, let aim = play.aim else { return r }
             r.target = aimed(aim, at: team.other, quality: r.quality, noise: Tuning.aimNoise * (1 - r.quality) * (r.tip ? 0.5 : 1),
-                             depth: 0.5...8.6, width: 4.3, rng: &rng).atHeight(0)
+                             depth: 0.5...deepest, width: 4.3, rng: &rng).atHeight(0)
         default:
             break
         }
         return r
+    }
+
+    /// `aim`, unless it isn't a place at all: a client can send anything.
+    static func usable(_ aim: Vec2?) -> Vec2? {
+        aim.flatMap { $0.x.isFinite && $0.z.isFinite ? $0 : nil }
     }
 
     /// `aim` kept on `team`'s court and wandering up to `noise` metres.
@@ -193,14 +204,17 @@ public enum HumanTouch {
 
     /// Contact `c` rolled as its owner's touch from `inputs`, as the rally
     /// rolls it: the ball coming in is the contact's, and an attack counts
-    /// the blockers lined up where the ball is now.
+    /// the blockers lined up where the ball is now (where its flight ended, once
+    /// it's over).
     public static func resolve(_ c: PendingContact, inputs: [PlayerInput], _ s: inout GameState) -> TouchResult {
         guard let kind = c.kind, let athlete = c.athlete else {
             return TouchResult(quality: 0, error: nil, power: 0, target: nil, tip: false)
         }
         let play = play(for: c, inputs: inputs)
         var blockers = 0
-        if kind == .attack, let ball = s.ball { blockers = Rally.blockersAligned(s, at: ball.position(at: s.time), defending: c.team.other) }
+        if kind == .attack, let ball = s.ball {
+            blockers = Rally.blockersAligned(s, at: ball.position(at: min(s.time, ball.endTime)), defending: c.team.other)
+        }
         let context = Rally.context(kind, athlete, s, timing: play.timing, quality: c.quality, power: c.power,
                                     slack: c.slack, blockers: blockers)
         return result(play, context, rng: &s.rng, settings: s.settings)

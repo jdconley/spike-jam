@@ -96,6 +96,29 @@ public struct PlayerInput: Codable, Equatable, Sendable {
         self.action = action
     }
 
+    /// The input with what no honest client sends put right: an offset is
+    /// within its step, and an aim that isn't a place is none.
+    var sane: PlayerInput {
+        var i = self
+        i.offset = offset.isFinite ? min(max(offset, 0), Float(Tuning.dt).nextDown) : 0
+        switch action {
+        case .release(let c, let aim, let shot): i.action = .release(contact: c, aim: HumanTouch.usable(aim), shot: shot)
+        case .dump(let c, let aim): i.action = .dump(contact: c, aim: HumanTouch.usable(aim))
+        default: break
+        }
+        return i
+    }
+
+    /// As it comes from a peer or a file: `sane`.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        human = try c.decode(HumanID.self, forKey: .human)
+        tick = try c.decode(Int.self, forKey: .tick)
+        offset = try c.decode(Float.self, forKey: .offset)
+        action = try c.decode(InputAction.self, forKey: .action)
+        self = sane
+    }
+
     /// Match time in seconds.
     public var time: Double { Double(tick) * Tuning.dt + Double(offset) }
 

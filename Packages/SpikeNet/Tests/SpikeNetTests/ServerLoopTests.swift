@@ -67,6 +67,13 @@ final class Scripted {
         end.send(try! Wire.encode(m), to: serverID)
     }
 
+    /// An input no honest client sends, in a packet with a sensible tick.
+    func send(_ tick: Int, seen: Int?, offset: Float, _ action: InputAction) {
+        let i = NetInput(PlayerInput(human: human, tick: tick, offset: offset, action: action), seen: seen)
+        end.send(try! Wire.encode(.inputs(tick: Int(now / Tuning.dt) + 2, ack: -1, first: seq, items: [i])), to: serverID)
+        seq += 1
+    }
+
     /// One 120 Hz frame.
     func frame() {
         // Something every frame, so the host never thinks the guest has gone.
@@ -96,6 +103,43 @@ final class Scripted {
         print("buffer in 1...2 for \(inRange) of \(samples) frames; slack \(rig.server.slack(of: g.human) ?? -1)")
         #expect(samples > 1000)
         #expect(Double(inRange) >= 0.95 * Double(samples))
+    }
+
+    /// A peer that sends nonsense can't crash the host, or put a ball nowhere.
+    @Test func hostileInputsAreHarmless() {
+        var settings = MatchSettings()
+        settings.firstServer = .home
+        let host = Scripted(settings: settings)
+        // Every combination, one a frame (packets sent at once can arrive in any order, and an
+        // older one is dropped).
+        var actions: [(Int, Int?, InputAction)] = []
+        func combinations(_ c: PendingContact, _ now: Int) -> [(Int, Int?, InputAction)] {
+            [Int.min, Int.min + 1, -1, now, Int.max - 1, Int.max].flatMap { tick in
+                ([nil, Int.min, Int.max, c.tick] as [Int?]).flatMap { seen in
+                    [InputAction.block(contact: c.id), .dump(contact: c.id, aim: Vec2(x: .nan, z: 0)), .press(contact: c.id),
+                     .release(contact: c.id, aim: Vec2(x: .nan, z: .infinity), shot: .tip)].map { (tick, seen, $0) }
+                }
+            }
+        }
+        var sent = 0
+        var served = false
+        for _ in 0..<(120 * 60) where !served {
+            host.frame()
+            let s = host.server.state
+            if let b = s.ball {
+                served = true
+                #expect(b.p0.x.isFinite && b.v0.x.isFinite && b.v0.z.isFinite && b.duration.isFinite)
+            }
+            guard let c = s.pending, c.kind == .serve, c.owner == host.human else { continue }
+            if sent == 0 { actions = combinations(c, s.tick) }
+            guard sent < actions.count else { continue }
+            let (tick, seen, action) = actions[sent]
+            host.send(tick, seen: seen, offset: [.nan, .infinity, -.infinity][sent % 3], action)
+            sent += 1
+        }
+        #expect(served && sent > 40)
+        #expect(host.server.stats[host.human]?.inputs == sent)
+        #expect(host.server.state == host.server.state)
     }
 
     /// Plays the reference's inputs to the host on time, except the pass's tap, which arrives
