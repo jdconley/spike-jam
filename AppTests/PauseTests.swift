@@ -6,7 +6,7 @@ import Testing
 
 /// Review Focus 5: the hosting phone leaves the screen (iOS doesn't let a host run in the
 /// background). The match stops on both phones, the guest shows "Host paused", and both pick up
-/// from the same tick.
+/// from the same step.
 @MainActor
 @Suite(.serialized) struct PauseTests {
     @Test func hostBackgroundPauses() async throws {
@@ -23,27 +23,27 @@ import Testing
         // The host's scene goes to the background: its game loop pauses the client loop.
         hostLoop.pause()
         rig.hostPaused = true
-        let hostTick = rig.server.state.tick
+        let hostStep = rig.server.state.step
         #expect(await rig.run(until: 0.5) { rig.guest.hostPaused })
-        let guestTick = client.predicted.tick
+        let guestStep = client.predicted.step
         await rig.run(seconds: 2)
         #expect(rig.guest.hostPaused)
-        #expect(client.predicted.tick == guestTick)
-        #expect(rig.server.state.tick == hostTick)
-        #expect(guestTick - hostTick <= 8)
+        #expect(client.predicted.step == guestStep)
+        #expect(rig.server.state.step == hostStep)
+        #expect(guestStep - hostStep <= 8)
 
-        // Back: on from the tick it stopped at, with nobody dropped and no reconnecting.
+        // Back: on from the step it stopped at, with nobody dropped and no reconnecting.
         rig.hostPaused = false
         hostLoop.resume(at: rig.now)
         #expect(await rig.run(until: 0.5) { !rig.guest.hostPaused })
-        #expect(rig.server.state.tick <= hostTick + 40)
-        #expect(client.predicted.tick <= guestTick + 40)
+        #expect(rig.server.state.step <= hostStep + 40)
+        #expect(client.predicted.step <= guestStep + 40)
         await rig.run(seconds: 5)
         #expect(rig.guestClient === client)
         #expect(rig.guest.reconnects == 0)
         #expect(rig.host.drops == 0)
         #expect(rig.server.connected.count == 2)
-        #expect(abs((client.snapshotTick ?? 0) - rig.server.state.tick) <= 6)
+        #expect(abs((client.snapshotStep ?? 0) - rig.server.state.step) <= 6)
     }
 
     /// A thumb lifted on the guest's phone while the host is paused, close to the contact, doesn't
@@ -67,8 +67,8 @@ import Testing
         let hitter = s.lineups[1].occupant(.z4, isServing: s.isServing(.away)), c = ContactID(raw: 900)
         s.phase = .rally
         s.pending = PendingContact(kind: .attack, team: .away, athlete: hitter, tick: s.tick + 6, id: c, owner: human)
-        match.ownership.observe([.window(c, .attack, owner: human, contactTick: s.tick + 6)], in: s)
-        pad.update(s, now: 50)
+        match.ownership.observe([.window(c, .attack, owner: human, contactStep: s.step + 6)], in: s)
+        pad.update(s, time: s.realTime, now: 50)
         let p = CGPoint(x: 800, y: 300)
         sticks.began(p, t: 49.8, touch: 1)
         match.freeze()
@@ -113,7 +113,7 @@ import Testing
 
         rig.hostPaused = false
         hostLoop.resume(at: rig.now)
-        #expect(await rig.run(until: 3) { !rig.guest.hostPaused && rig.guestClient?.snapshotTick != nil && rig.server.connected.count == 2 })
+        #expect(await rig.run(until: 3) { !rig.guest.hostPaused && rig.guestClient?.snapshotStep != nil && rig.server.connected.count == 2 })
         #expect(rig.guestClient?.human == h)
         #expect(rig.server.state.human(h)?.team == .home)
         await rig.run(seconds: 3)

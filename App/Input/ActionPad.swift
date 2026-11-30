@@ -18,7 +18,8 @@ import SpikeCore
 /// A release more than `earlyLine` before the contact does nothing. A window gets one action. With
 /// both thumbs down the newest one counts; lifting the older one does nothing.
 ///
-/// Times are seconds on the touch clock (`UITouch.timestamp`, the client loop's clock).
+/// Times are seconds on the touch clock (`UITouch.timestamp`, the client loop's clock), and every
+/// deadline is in the player's own time: slow time never moves them.
 @MainActor
 final class ActionPad {
     /// What a release would do now, or for a window already played, what it did: the lit zone or
@@ -75,12 +76,13 @@ final class ActionPad {
     private var holds: [PadThumb: Hold] = [:]
     /// The thumbs down, oldest press first.
     private var order: [PadThumb] = []
-    /// The newest live state, and the touch time it stands for.
+    /// The newest live state, and the real match time it was at which touch time.
     private var state: GameState?
-    private var stateTime = 0.0
+    private var realTime = 0.0
+    private var touchTime = 0.0
     /// What this human did with the windows they've played.
     private var played: [ContactID: Choice] = [:]
-    /// Serves this human tossed, by the match time of the press.
+    /// Serves this human tossed, by the real match time of the press.
     private var tossed: [ContactID: Double] = [:]
     /// The read sent this possession.
     private var lastRead: AthleteID?
@@ -137,11 +139,12 @@ final class ActionPad {
         for t in order { cancel(t) }
     }
 
-    /// Takes the newest live state, after `ownership` observed its events; `now` is the touch time
-    /// it stands for.
-    func update(_ s: GameState, now: Double) {
+    /// Takes the newest live state, after `ownership` observed its events: the match is at real time
+    /// `time` (`ClientLoop.realTime`) at touch time `now`.
+    func update(_ s: GameState, time: Double, now: Double) {
         state = s
-        stateTime = now
+        realTime = time
+        touchTime = now
         played = played.filter { ownership.window($0.key) != nil }
         tossed = tossed.filter { ownership.isOpen($0.key) }
         if !isTheirs(s) { lastRead = nil }
@@ -182,8 +185,8 @@ final class ActionPad {
     /// window.
     private func isPlayed(_ w: OwnedWindow) -> Bool { played[w.id]?.kind == w.kind }
 
-    /// The match time of touch time `t`.
-    private func matchTime(_ t: Double) -> Double { (state?.time ?? 0) + (t - stateTime) }
+    /// The real match time of touch time `t`: what touches are judged in, however slow play time runs.
+    private func matchTime(_ t: Double) -> Double { realTime + (t - touchTime) }
 
     private func isTossed(_ w: OwnedWindow) -> Bool { w.tossed || tossed[w.id] != nil }
 

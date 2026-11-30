@@ -29,6 +29,10 @@ What you're choosing is lit. With no push, the AI's choice is, more faintly, and
 choice. Letting go much too early does nothing, and putting the other thumb down changes the shot: a
 fake. Between rallies, tap your players to pick who you play and their calls.
 
+Time slows as the ball comes to you, so you can decide: by a second at Easy, half a second at Medium and
+not at all at Hard. The last 0.3 seconds are at full speed, and the ring and the grades run on your own
+time, so it never makes the timing easier. The edges of the screen darken a little while it's on.
+
 On a gamepad, the right trigger or A is the right thumb, the left trigger or X the left one, and the
 left stick or d-pad pushes.
 
@@ -51,7 +55,9 @@ scripts/device.sh --demo assist    # launch arguments: -demo autoplay | solo | a
 ```
 
 `-demo autoplay` plays bots against bots, `-demo solo` skips the start screen into a solo match, and
-`-demo assist` is a solo match whose touches robot thumbs play through the real touch path.
+`-demo assist` is a solo match whose touches robot thumbs play through the real touch path. `-level easy`
+(or `medium`, `hard`) and `-tempo fast` (or `faster`, `stupidFast`) pick a `-demo solo` or `assist` match's level
+and speed: time slows most at Easy and not at all at Hard.
 For art screenshots, `-cam px,py,pz,tx,ty,tz,fov` pins the match camera, `-settings` opens the
 start screen with the settings sheet up, and `-seed <n>` starts `-demo autoplay` from match seed n
 (seed 14 argues a call with the referee about 30 seconds in and ends on a yellow card).
@@ -65,6 +71,8 @@ Two phones on two simulators (see `LaunchOptions` in `App/SpikeJamApp.swift`):
 xcrun simctl launch <host>  com.conleychaos.spikejam -together host -auto -robot -port 47123
 xcrun simctl launch <guest> com.conleychaos.spikejam -together join -auto -robot -port 47123
 ```
+
+The host's level is the start screen's; `-start.difficulty easy` on the host picks another.
 
 `-port` makes the guest connect over 127.0.0.1 after finding the host with Bonjour: the Mac's firewall
 turns away UDP from one simulator app to another at the Mac's network address. Real phones don't need it.

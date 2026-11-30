@@ -45,6 +45,17 @@ struct LaunchOptions: Equatable {
     var settings = false
     /// `-seed <n>`: the first autoplay match's seed.
     var seed: UInt64?
+    /// `-level <easy|medium|hard>` and `-tempo <fast|faster|stupidFast>`: a `-demo` match's settings.
+    var level: Difficulty?
+    var tempo: Tempo?
+
+    /// A `-demo solo` or `-demo assist` match's settings.
+    var demoSettings: MatchSettings {
+        var c = StartChoices()
+        c.difficulty = level ?? c.difficulty
+        c.tempo = tempo ?? c.tempo
+        return c.matchSettings(seed: 1)
+    }
 
     init(arguments: [String]) {
         if let i = arguments.firstIndex(of: "-port"), i + 1 < arguments.count { port = UInt16(arguments[i + 1]) }
@@ -58,6 +69,8 @@ struct LaunchOptions: Equatable {
             let v = arguments[i + 1].split(separator: ",").compactMap { Float($0) }
             if v.count == 7 { camera = CameraShot(position: [v[0], v[1], v[2]], target: [v[3], v[4], v[5]], fov: v[6]) }
         }
+        if let i = arguments.firstIndex(of: "-level"), i + 1 < arguments.count { level = Difficulty(rawValue: arguments[i + 1]) }
+        if let i = arguments.firstIndex(of: "-tempo"), i + 1 < arguments.count { tempo = Tempo(rawValue: arguments[i + 1]) }
         settings = arguments.contains("-settings")
         if let i = arguments.firstIndex(of: "-seed"), i + 1 < arguments.count { seed = UInt64(arguments[i + 1]) }
         auto = arguments.contains("-auto")
@@ -82,8 +95,8 @@ struct RootView: View {
         _together = State(initialValue: launch.together != nil)
         let mode: MatchMode? = switch launch.demo {
         case .autoplay: .autoplay
-        case .solo: .solo(StartChoices().matchSettings(seed: 1))
-        case .assist: .assist(StartChoices().matchSettings(seed: 1))
+        case .solo: .solo(launch.demoSettings)
+        case .assist: .assist(launch.demoSettings)
         case nil: nil
         }
         _match = State(initialValue: mode.map { Match(mode: $0) })

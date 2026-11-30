@@ -549,7 +549,7 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
             let before = prev ?? s
             prev = s
             sent += events
-            let f = p.frame(prev: before, cur: s, alpha: 0, events: events)
+            let f = p.frame(prev: before, cur: s, alpha: 0, realTime: s.realTime, events: events)
             released += f.events.map(\.event)
             if p.isSlow { sawSlow = true }
             maxLag = max(maxLag, p.lag)
@@ -620,7 +620,7 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
         #expect(!rig.ownership.owns(rig.home(.z1), in: rig.s))
         rig.closeAll()
         #expect(rig.ownership.next == nil)
-        #expect(rig.ownership.window(w.id)?.closedTick == rig.s.tick)
+        #expect(rig.ownership.window(w.id)?.closedStep == rig.s.step)
         #expect(rig.ownership.owns(a, in: rig.s))
         rig.wait(Int(HumanOwnership.recentSeconds * 60) + 2)
         #expect(!rig.ownership.owns(a, in: rig.s))
@@ -628,11 +628,12 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
         let serve = rig.open(.serve, 5, athlete: rig.s.lineups[0].server(), inTicks: 300)
         #expect(!serve.tossed)
         #expect(rig.ownership.aimWindow(in: rig.s) == .serve)
-        rig.ownership.observe([.window(serve.id, .serve, owner: soloHuman, contactTick: rig.s.tick + 33)], in: rig.s)
+        rig.s.pending!.tick = rig.s.tick + 33
+        rig.ownership.observe([.window(serve.id, .serve, owner: soloHuman, contactStep: rig.s.tick + 33)], in: rig.s)
         #expect(rig.ownership.window(serve.id)?.tossed == true)
-        #expect(rig.ownership.window(serve.id)?.contactTick == rig.s.tick + 33)
+        #expect(rig.ownership.window(serve.id)?.contactStep == rig.s.tick + 33)
         // Someone else's window isn't ours.
-        rig.ownership.observe([.window(ContactID(raw: 77), .dig, owner: HumanID(raw: 2), contactTick: 0)], in: rig.s)
+        rig.ownership.observe([.window(ContactID(raw: 77), .dig, owner: HumanID(raw: 2), contactStep: 0)], in: rig.s)
         #expect(rig.ownership.window(ContactID(raw: 77)) == nil)
     }
 

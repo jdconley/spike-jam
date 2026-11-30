@@ -89,6 +89,8 @@ struct MatchView: View {
         let layout = hud.layout
         return ZStack(alignment: .topLeading) {
             MatchARView(host: host)
+            SlowTimeVignette(model: hud)
+                .allowsHitTesting(false)
             ThumbOverlay(model: hud, layout: layout)
                 .allowsHitTesting(false)
             HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, menu: leave)
@@ -123,6 +125,19 @@ struct MatchView: View {
     private func leave() {
         host.stop()
         exit()
+    }
+}
+
+/// Slow time (`SlowLook`): the edges of the court darken, faintly; the middle never does.
+private struct SlowTimeVignette: View {
+    /// Read here, so that its change every frame redraws only this.
+    let model: HUDModel
+
+    var body: some View {
+        EllipticalGradient(stops: [.init(color: .clear, location: 0.55), .init(color: Color(red: 0.02, green: 0.05, blue: 0.2), location: 1)],
+                           center: .center, startRadiusFraction: 0, endRadiusFraction: 0.72)
+            .opacity(model.slow * SlowLook.opacity)
+            .accessibilityHidden(true)
     }
 }
 
@@ -367,7 +382,7 @@ final class MatchHost {
         loop?.resume()
         freeze()
         // A thumb can come down before the next frame: the paused time isn't match time.
-        if let client = loop?.client { pad?.update(client.current, now: CACurrentMediaTime() - client.alpha * Tuning.dt) }
+        if let client = loop?.client { pad?.update(client.current, time: client.realTime, now: CACurrentMediaTime()) }
     }
 
     /// While the match stands still, here or because the host paused it, the thumbs let go and don't
@@ -473,12 +488,14 @@ final class MatchHost {
         let live = client.current
         let clock = CACurrentMediaTime()
         ownership.observe(events, in: live)
-        pad?.update(live, now: clock - client.alpha * Tuning.dt)
+        pad?.update(live, time: client.realTime, now: clock)
 
-        let f = presentation.frame(prev: client.previous, cur: live, alpha: client.alpha, events: events)
+        let realTime = client.realTime
+        let rate = live.slow.rate(atStep: realTime / Tuning.dt)
+        let f = presentation.frame(prev: client.previous, cur: live, alpha: client.alpha, realTime: realTime, events: events)
         let (scenePlay, argumentCues) = arguing.frame(f.cur, at: f.time)
         scene.overrides = scenePlay?.players ?? [:]
-        scene.update(prev: f.prev, cur: f.cur, alpha: f.alpha)
+        scene.update(prev: f.prev, cur: f.cur, alpha: f.alpha, realTime: f.realTime)
         if let v = arView, v.bounds.height > 0 {
             director.aspect = Float(v.bounds.width / v.bounds.height)
             if v.bounds.size != viewSize || hud.layout.insets == EdgeInsets() && v.window != nil { viewSize = v.bounds.size }
@@ -488,20 +505,21 @@ final class MatchHost {
         scene.apply(shot)
         let view = ScreenProjector(shot: shot, size: viewSize)
 
-        // The live match time: the clock touches are stamped and judged on.
-        let now = live.time + client.alpha * Tuning.dt
+        // Touches are stamped and judged in real time.
         controller?.frame()
-        demo?.frame(live, time: now, clock: clock)
+        demo?.frame(live, time: realTime, clock: clock)
         logDemo(events)
 
-        var frame = HUDModel.Frame(live: live, events: events, time: now, view: view, choice: pad?.choice)
+        var frame = HUDModel.Frame(live: live, events: events, time: realTime, view: view, choice: pad?.choice)
         frame.drawnPrev = f.prev
         frame.drawn = f.cur
         frame.alpha = f.alpha
+        frame.rate = rate
         frame.shownEvents = f.events.map(\.event)
         frame.sticks = sticks?.sticks ?? [:]
         hud.update(frame)
-        let lit = pad.map { glow.frame(live: live, drawn: f.cur, ownership: ownership, choice: $0.choice, time: now) }
+        let shown = SceneMapping.interpolated(prev: f.prev, cur: f.cur, alpha: f.alpha)
+        let lit = pad.map { glow.frame(live: live, drawn: shown, ownership: ownership, choice: $0.choice, time: realTime) }
         glowView.update(lit ?? GlowState(), view: view)
         let canSkip = human != nil && scenePlay.map { skipped != $0.dispute.startTick } == true
         argument.update(scenePlay, drawn: f.cur, view: view, canSkip: canSkip)
@@ -518,7 +536,7 @@ final class MatchHost {
         for s in squeaks.detect(prev: f.prev, cur: f.cur, events: f.events, local: ownership.controlled(in: f.cur)) {
             cues.append(.squeak(volume: Squeaks.volume(strength: s.strength, distance: simd_distance(s.position, shot.position))))
         }
-        sounds.play(cues)
+        sounds.play(cues, rate: rate)
 
         let s = f.cur
         guard s.phase == .matchOver else {

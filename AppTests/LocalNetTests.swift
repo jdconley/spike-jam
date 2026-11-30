@@ -115,7 +115,7 @@ final class Locked: @unchecked Sendable {
         #expect(room.host == "Pancake Otter")
 
         #expect(rig.start() != nil)
-        #expect(await rig.run(until: 3) { rig.guest.phase == .playing && rig.guestClient?.snapshotTick != nil })
+        #expect(await rig.run(until: 3) { rig.guest.phase == .playing && rig.guestClient?.snapshotStep != nil })
         let guestHuman = try #require(rig.guestClient?.human)
         #expect(guestHuman != rig.host.hostHuman)
         #expect(rig.server.state.human(guestHuman)?.team == .away)
@@ -131,8 +131,8 @@ final class Locked: @unchecked Sendable {
         #expect((rig.server.stats[guestHuman]?.touchInputs ?? 0) > 0)
         let client = try #require(rig.guestClient)
         let stats = rig.server.stats[guestHuman]
-        print("loopback match: \(rig.server.state.tick) ticks, score \(rig.server.state.score.points), guest touches \(stats?.touchInputs ?? 0), rewound \(stats?.rewound ?? 0), too late \(stats?.tooLate ?? 0), corrections \(client.corrections), clock jumps \(client.clockJumps)")
-        #expect(client.state(at: rig.server.state.tick) == rig.server.state)
+        print("loopback match: \(rig.server.state.step) steps, score \(rig.server.state.score.points), guest touches \(stats?.touchInputs ?? 0), rewound \(stats?.rewound ?? 0), too late \(stats?.tooLate ?? 0), corrections \(client.corrections), clock jumps \(client.clockJumps)")
+        #expect(client.state(at: rig.server.state.step) == rig.server.state)
         #expect(client.confirmedEvents == rig.hostLoop?.own.confirmedEvents)
     }
 
@@ -147,7 +147,7 @@ final class Locked: @unchecked Sendable {
         defer { rig.close() }
         #expect(await rig.lobby())
         #expect(rig.start() != nil)
-        #expect(await rig.run(until: 3) { rig.guestClient?.snapshotTick != nil })
+        #expect(await rig.run(until: 3) { rig.guestClient?.snapshotStep != nil })
         let h = try #require(rig.guestClient?.human)
         // Past the first huddle: the guest picked its athlete.
         #expect(await rig.run(until: 15) { rig.server.state.human(h)?.pick == pick })
@@ -162,7 +162,7 @@ final class Locked: @unchecked Sendable {
         await rig.run(seconds: 0.8)
 
         rig.guest.reconnect(now: rig.now)
-        #expect(await rig.run(until: 3) { rig.guestClient !== firstClient && rig.guestClient?.snapshotTick != nil })
+        #expect(await rig.run(until: 3) { rig.guestClient !== firstClient && rig.guestClient?.snapshotStep != nil })
         #expect(rig.guestClient?.human == h)
         let slot = try #require(rig.server.state.human(h))
         #expect(slot.team == .home)

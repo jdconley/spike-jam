@@ -800,7 +800,7 @@ import Testing
             let rig = WindowRig()
             let w = rig.open(kind, 9, athlete: rig.home(.z4))
             rig.s.pending = nil
-            rig.s.notes.afterBlock = PendingContact(kind: kind, team: .home, athlete: rig.home(.z4), tick: w.contactTick, id: w.id,
+            rig.s.notes.afterBlock = PendingContact(kind: kind, team: .home, athlete: rig.home(.z4), tick: w.contactStep, id: w.id,
                                                     owner: soloHuman)
             rig.ownership.observe([], in: rig.s)
             rig.update()

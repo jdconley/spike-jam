@@ -94,7 +94,7 @@ struct AimGlow {
     nonisolated static let flashSeconds = 0.7
     nonisolated static let fadeSeconds = 0.25
 
-    /// How a piece is lit at match time `time`.
+    /// How a piece is lit at real time `time`.
     nonisolated static func light(_ lit: Lit, time: Double, faint: Float = AimGlow.faint, pop: Float = 0) -> Light {
         switch lit {
         case .no: Light(lit: .no, alpha: faint, edge: 0)
@@ -202,7 +202,7 @@ struct AimGlow {
     }
 
     /// The glow for this frame. `live` (the touch clock's state) decides the windows; the lanes and
-    /// the hands follow the players as `drawn`. `choice` is the pad's; `time` is the live match time.
+    /// the hands follow the players as `drawn`. `choice` is the pad's; `time` is the real match time.
     mutating func frame(live s: GameState, drawn: GameState? = nil, ownership: HumanOwnership,
                         choice: ActionPad.Choice?, time: Double) -> GlowState {
         guard let side = ownership.localSide, s.phase == .rally else {
@@ -302,6 +302,8 @@ struct AimGlow {
     /// The flash `t` seconds in; nil when it's over.
     private static func fade(_ f: Flash, _ t: Double, _ at: GameState) -> GlowState? {
         guard t <= flashSeconds else { return nil }
+        // A guest's clock can slip back.
+        let t = max(t, 0)
         let flashing = Float(1 - t / flashSeconds), fading = Float(max(0, 1 - t / fadeSeconds))
         /// What was sent pops and goes; the rest are gone sooner.
         func faded(_ lit: Lit, _ faint: Float) -> Light {

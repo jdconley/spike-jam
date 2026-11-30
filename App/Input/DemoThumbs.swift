@@ -40,7 +40,7 @@ final class DemoThumbs {
         rng = SeededRNG(seed: seed)
     }
 
-    /// Once a frame, with the live state, the live match time and the touch clock's now.
+    /// Once a frame, with the live state, the match's real time and the touch clock's now.
     func frame(_ s: GameState, time: Double, clock: Double) {
         if let w = ownership.next { plan(w, s, time) } else { planRead(s, time) }
         while let step = queue.first, step.time <= time {

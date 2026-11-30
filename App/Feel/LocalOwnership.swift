@@ -28,20 +28,20 @@ extension LocalOwnership {
 struct OwnedWindow: Equatable, Sendable {
     var id: ContactID
     var kind: TouchKind
-    /// The contact's tick: the serve clock, then the toss's top once tossed; the attack's for a
-    /// block.
-    var contactTick: Int
+    /// The contact's real step, as the state has it now: the serve clock, then the toss's top once
+    /// tossed; the attack's for a block.
+    var contactStep: Int
     /// Who makes the touch: the contact's athlete, or the block window's blocker.
     var athlete: AthleteID?
-    /// The tick the window first opened on.
-    var openedTick: Int
+    /// The real step the window first opened on.
+    var openedStep: Int
     /// A serve whose toss is up (its window came again with the toss's top).
     var tossed = false
-    /// The tick it closed on; nil while open.
-    var closedTick: Int?
+    /// The real step it closed on; nil while open.
+    var closedStep: Int?
 
-    var contactTime: Double { Double(contactTick) * Tuning.dt }
-    var openedTime: Double { Double(openedTick) * Tuning.dt }
+    var contactTime: Double { Double(contactStep) * Tuning.dt }
+    var openedTime: Double { Double(openedStep) * Tuning.dt }
 
     /// When the thumb should act for the touch to be on time: the contact itself, except a block,
     /// whose jump peaks half a jump after the tap.
@@ -80,14 +80,14 @@ final class HumanOwnership: LocalOwnership {
         guard let human else { return }
         for e in events {
             switch e {
-            case .window(let id, let kind, let owner, let tick) where owner == human:
+            case .window(let id, let kind, let owner, let step) where owner == human:
                 if var w = open[id], w.kind == kind {
-                    w.tossed = w.tossed || (kind == .serve && tick != w.contactTick)
-                    w.contactTick = tick
+                    w.tossed = w.tossed || (kind == .serve && step != w.contactStep)
+                    w.contactStep = step
                     open[id] = w
                 } else {
-                    open[id] = OwnedWindow(id: id, kind: kind, contactTick: tick, athlete: Self.athlete(for: id, s),
-                                           openedTick: s.tick)
+                    open[id] = OwnedWindow(id: id, kind: kind, contactStep: step, athlete: Self.athlete(for: id, s),
+                                           openedStep: s.step)
                 }
             case .judged(let id, let grade) where open[id] != nil || recent.contains(where: { $0.id == id }):
                 grades[id] = grade
@@ -95,17 +95,40 @@ final class HumanOwnership: LocalOwnership {
                 break
             }
         }
+        reopen(in: s, human)
+        // A slow-down moves what's still to come.
+        for id in open.keys {
+            if let step = s.contactStep(of: id) { open[id]!.contactStep = step }
+        }
         let live = Self.openContacts(s)
         for (id, w) in open where !live.contains(id) {
             var closed = w
-            closed.closedTick = s.tick
+            closed.closedStep = s.step
             recent.append(closed)
             open[id] = nil
         }
-        let keep = s.tick - Int(Self.recentSeconds * Double(Tuning.stepsPerSecond))
-        recent.removeAll { ($0.closedTick ?? s.tick) < keep || $0.closedTick! > s.tick }
+        let keep = s.step - Int(Self.recentSeconds * Double(Tuning.stepsPerSecond))
+        // A guest's step can slip back a few; a new match's starts over.
+        recent.removeAll { ($0.closedStep ?? s.step) < keep || $0.closedStep! > s.step + Tuning.stepsPerSecond }
         let known = Set(open.keys).union(recent.map(\.id))
         grades = grades.filter { known.contains($0.key) }
+    }
+
+    /// Opens the windows `s` says are this human's and no event opened. A teammate's guessed
+    /// touch opens a window, the host takes it back, and when it opens again the networked loop doesn't
+    /// always have the event.
+    private func reopen(in s: GameState, _ human: HumanID) {
+        var theirs: [(id: ContactID, kind: TouchKind, step: Int)] = []
+        if let c = s.pending, let kind = c.kind, kind != .block, c.owner == human, s.phase == .rally {
+            theirs.append((c.id, kind, s.contactStep(c)))
+        }
+        if let w = s.notes.block, w.owner == human { theirs.append((w.id, .block, s.slow.realStep(ofTick: w.attackTick))) }
+        for t in theirs where t.id != .none && open[t.id]?.kind != t.kind {
+            let before = recent.last { $0.id == t.id && $0.kind == t.kind }
+            recent.removeAll { $0.id == t.id }
+            open[t.id] = OwnedWindow(id: t.id, kind: t.kind, contactStep: t.step, athlete: Self.athlete(for: t.id, s),
+                                     openedStep: before?.openedStep ?? s.step, tossed: t.kind == .serve && s.serveToss != nil)
+        }
     }
 
     /// Forgets everything, as at the start of a new match.

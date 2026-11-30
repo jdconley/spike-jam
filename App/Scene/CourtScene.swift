@@ -83,8 +83,9 @@ final class CourtScene {
         camera.look(at: shot.target, from: shot.position, relativeTo: nil)
     }
 
-    /// Draws the match `alpha` of the way from `prev` to `cur`.
-    func update(prev: GameState, cur: GameState, alpha: Double) {
+    /// Draws the match `alpha` of the way from `prev` to `cur`, at real time `realTime` (the serve
+    /// toss's clock; `cur`'s without it). Everyone and the ball move in play time.
+    func update(prev: GameState, cur: GameState, alpha: Double, realTime: Double? = nil) {
         if cur.rosters != builtRosters { buildRigs(cur) }
         let netHeight = SceneMapping.netHeight(cur.settings)
         if court.netHeight != netHeight { court.netHeight = netHeight }
@@ -92,7 +93,9 @@ final class CourtScene {
         let t = SceneMapping.renderTime(prev: prev, cur: cur, alpha: alpha)
         let frameDt = Float(min(max(t - (lastRenderTime ?? t), 0), 0.1))
         lastRenderTime = t
-        let a = Float(min(max(alpha, 0), 1))
+        // Not clamped to 1: in slow time it draws a little past the newest tick.
+        let a = Float(max(alpha, 0))
+        let drawnTick = t / Tuning.dt
         if cur.tick != fireTick {
             onFire = SceneMapping.onFire(in: cur)
             fireTick = cur.tick
@@ -108,7 +111,7 @@ final class CourtScene {
             let before = prev.motion[id] ?? m
             let pos = SceneMapping.lerp(before.pos, m.pos, a)
             let lift = SceneMapping.lerp(before.height(atTick: prev.tick), m.height(atTick: cur.tick), a)
-            rig.entity.position = [pos.x, lift, pos.z]
+            rig.entity.position = [pos.x, max(lift, 0), pos.z]
 
             let override = overrides[id].flatMap { SceneMapping.lerp(before.vel, m.vel, a).length < 0.8 ? $0 : nil }
             let target = override == nil ? SceneMapping.facingYaw(team: id.team, gait: m.gait, velocity: m.vel)
@@ -119,8 +122,8 @@ final class CourtScene {
 
             var choice = SceneMapping.pose(
                 gait: m.gait, velocity: m.vel, jump: m.jump, tick: cur.tick,
-                contact: SceneMapping.contact(for: id, in: cur), inRally: inRally,
-                nearNet: abs(m.pos.x) < 1.4, arriveByTick: m.arriveByTick)
+                contact: SceneMapping.contact(for: id, in: cur, drawnTick: drawnTick), inRally: inRally,
+                nearNet: abs(m.pos.x) < 1.4, arriveByTick: m.arriveByTick, drawnTick: drawnTick)
             if let override { choice = override }
             if choice.pose == .passPlatform || choice.pose == .setHands {
                 holds[id] = (choice, t + 0.25)
@@ -142,17 +145,18 @@ final class CourtScene {
             }
             if rig.isOnFire != onFire.contains(id) { rig.setOnFire(onFire.contains(id)) }
         }
-        drawBall(cur, at: t)
+        // A step behind the clock, like everything drawn.
+        drawBall(cur, at: t, realTime: (realTime ?? cur.realTime) - Tuning.dt)
     }
 
-    private func drawBall(_ cur: GameState, at t: Double) {
+    private func drawBall(_ cur: GameState, at t: Double, realTime: Double) {
         var p: SIMD3<Float>?
         var flying = false
         if let toss = cur.serveToss, let m = cur.motion[toss.server] {
             // A human's toss: up to the contact point as the timing ring closes on it.
             let heightM = cur.rosters[toss.server.team.rawValue][toss.server].heightM
             p = SceneMapping.tossBall(m.pos, team: toss.server.team, heightM: heightM, game: cur.settings.gameType,
-                                      pressTime: toss.toss.start.time, contactTime: toss.toss.contactTime, at: t)
+                                      pressTime: toss.toss.start.time, contactTime: toss.toss.contactTime, at: realTime)
         } else if Self.isServeWaiting(cur), let rig = rigs[cur.lineups[cur.score.serving.rawValue].server()], rig.entity.isEnabled {
             // In the server's hand, waiting (for a human, until the toss).
             let server = cur.lineups[cur.score.serving.rawValue].server()

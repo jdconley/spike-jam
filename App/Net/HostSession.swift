@@ -239,7 +239,7 @@ final class HostSession {
         server.onHello = { [weak self] peer, nickname, version in self?.hello(peer, nickname: nickname, version: version) }
         server.onDrop = { [weak self] h in self?.drop(h) }
         let own = PredictingClientLoop(transport: ownEnd, server: serverEnd.id, human: me,
-                                       settings: server.state.settings, startTick: server.state.tick)
+                                       settings: server.state.settings, startStep: server.state.step)
         own.ignoresHostPause = true
         self.server = server
         hostHuman = me
@@ -352,6 +352,7 @@ final class HostClientLoop: ClientLoop {
     var previous: GameState { own.previous }
     var current: GameState { own.current }
     var alpha: Double { own.alpha }
+    var realTime: Double { own.realTime }
 
     func send(_ input: PlayerInput, at time: Double) {
         own.send(input, at: time)
