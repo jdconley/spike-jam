@@ -62,7 +62,7 @@ final class Scripted {
     let serverID: PeerID
 
     func send(_ i: PlayerInput, seen: Int? = nil) {
-        let m = Message.inputs(tick: i.tick + 2, ack: -1, first: seq, items: [NetInput(i, seen: seen)])
+        let m = Message.inputs(step: i.tick + 2, ack: -1, first: seq, items: [NetInput(i, seen: seen)])
         seq += 1
         end.send(try! Wire.encode(m), to: serverID)
     }
@@ -70,7 +70,7 @@ final class Scripted {
     /// An input no honest client sends, in a packet with a sensible tick.
     func send(_ tick: Int, seen: Int?, offset: Float, _ action: InputAction) {
         let i = NetInput(PlayerInput(human: human, tick: tick, offset: offset, action: action), seen: seen)
-        end.send(try! Wire.encode(.inputs(tick: Int(now / Tuning.dt) + 2, ack: -1, first: seq, items: [i])), to: serverID)
+        end.send(try! Wire.encode(.inputs(step: Int(now / Tuning.dt) + 2, ack: -1, first: seq, items: [i])), to: serverID)
         seq += 1
     }
 
@@ -78,7 +78,7 @@ final class Scripted {
     func frame() {
         // Something every frame, so the host never thinks the guest has gone.
         let tick = Int(now / Tuning.dt) + 2
-        end.send(try! Wire.encode(.inputs(tick: tick, ack: -1, first: seq, items: [])), to: serverID)
+        end.send(try! Wire.encode(.inputs(step: tick, ack: -1, first: seq, items: [])), to: serverID)
         now += 1.0 / 120
         net.advance(to: now)
         server.tick(now: now)

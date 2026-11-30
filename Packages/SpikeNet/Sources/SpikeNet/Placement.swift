@@ -33,7 +33,7 @@ public enum Placement {
         guard let id = i.input.contact, let seen = i.seen else { return i.input }
         guard let now = contactStep(id, s) else { return nil }
         var p = i.input
-        p.tick += min(max(now - seen, -ServerLoop.capTicks), ServerLoop.capTicks)
+        p.tick += min(max(now - seen, -ServerLoop.capSteps), ServerLoop.capSteps)
         return p
     }
 
@@ -46,7 +46,7 @@ public enum Placement {
         for w in waiting {
             if let p = placed(w, s) {
                 if p.tick <= s.step { due.append(p) } else { keep.append(w) }
-            } else if s.step > w.input.tick + ServerLoop.capTicks {
+            } else if s.step > w.input.tick + ServerLoop.capSteps {
                 due.append(w.input)
             } else {
                 keep.append(w)

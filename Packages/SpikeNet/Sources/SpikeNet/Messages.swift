@@ -11,14 +11,14 @@ public enum Message: Codable, Equatable, Sendable {
     /// Guest → host, until welcomed. The nickname is generated, never typed (spec §5.6).
     case hello(nickname: String, version: Int)
     /// Host → guest, resent until the guest's first inputs arrive: who they are, the match, and
-    /// the host's tick as it was sent. The rosters follow from the settings, so they aren't sent
+    /// the host's real step as it was sent. The rosters follow from the settings, so they aren't sent
     /// (`GameState(settings:)` makes them, on both ends).
-    case welcome(human: HumanID, settings: MatchSettings, startTick: Int)
-    /// Guest → host every step: the guest's current tick, the newest snapshot it has, and its
+    case welcome(human: HumanID, settings: MatchSettings, startStep: Int)
+    /// Guest → host every step: the guest's current real step, the newest snapshot it has, and its
     /// unconfirmed inputs, numbered from `first`, so each goes again in every packet until a
     /// snapshot confirms it (spec §5.3: redundant and unreliable). A touch carries the contact's
-    /// tick as the guest saw it, which the host judges it against.
-    case inputs(tick: Int, ack: Int, first: UInt32, items: [NetInput])
+    /// real step as the guest saw it, which the host judges it against.
+    case inputs(step: Int, ack: Int, first: UInt32, items: [NetInput])
     /// Host → guest, every second step.
     case snapshot(Snapshot)
     /// Host → guest: run this many parts per million faster (or, negative, slower), so the host's
@@ -30,9 +30,9 @@ public enum Message: Codable, Equatable, Sendable {
     case ack(seq: UInt32)
     /// Either way: leaving.
     case bye
-    /// Host → guest, a few copies at once: the host stopped at `tick` (its app left the screen,
-    /// and iOS doesn't let a host run in the background). A snapshot after `tick` means it's back.
-    case paused(tick: Int)
+    /// Host → guest, a few copies at once: the host stopped at `step` (its app left the screen,
+    /// and iOS doesn't let a host run in the background). A snapshot after `step` means it's back.
+    case paused(step: Int)
 }
 
 /// The wire format (plan 6): a format byte, then the message in `BinaryEncoder`'s encoding.
@@ -44,7 +44,8 @@ public enum Wire {
     /// The protocol version guests say hello with.
     /// 2: disputes with the referee (`Phase.dispute`, `DynamicState.disputes`).
     /// 3: shots and the dump (`InputAction.release`, `.dump`), and `RallyNotes.tool`.
-    public static let version = 3
+    /// 4: slow time (`DynamicState.step`, `.slow`); inputs and packets count real steps.
+    public static let version = 4
 
     public static func encode(_ m: Message) throws -> Data {
         Data([format] + (try BinaryEncoder().encode(m)))

@@ -24,7 +24,7 @@ import SpikeCore
 public final class ServerLoop {
     public static let rewindCap: Double = 0.150
     /// `rewindCap` in steps.
-    public static let capTicks = Int((rewindCap * Double(Tuning.stepsPerSecond)).rounded())
+    public static let capSteps = Int((rewindCap * Double(Tuning.stepsPerSecond)).rounded())
     public static let snapshotEvery = 2
     public static let ringSize = 60
     public static let dropAfter: Double = 1.0
@@ -32,7 +32,7 @@ public final class ServerLoop {
     static let stallGap: Double = 0.25
     /// The slack the time hints aim for: how many steps before it's needed a guest's newest input
     /// arrives, measured when the host takes the packet. 1.5 keeps the whole steps of input
-    /// waiting beyond the host's tick (`buffer(of:)`) at 1–2.
+    /// waiting beyond the host's step (`buffer(of:)`) at 1–2.
     public static let targetSlack: Double = 1.5
     /// A change in a guest's slack this big at once is its clock jumping, not drift.
     static let slackJump: Double = 4
@@ -64,9 +64,9 @@ public final class ServerLoop {
         var inputSeq: UInt32 = 0
         var reliableSeq: UInt32 = 0
         var heldReliable: [UInt32: InputAction] = [:]
-        var packetTick = -1
+        var packetStep = -1
         /// The newest packet's ack (the guest's newest snapshot), which orders its packets: a
-        /// guest whose clock jumped back sends lower ticks, but never a lower ack.
+        /// guest whose clock jumped back sends lower steps, but never a lower ack.
         var packetAck = Int.min
         var slack: Double?
         var integral: Double = 0
@@ -84,7 +84,7 @@ public final class ServerLoop {
     public private(set) var state: GameState
     public private(set) var stats: [HumanID: Stats] = [:]
     /// Each step as it's taken, and again if a rewind takes it again (`replayed`).
-    public var onStep: ((_ tick: Int, _ events: [GameEvent], _ replayed: Bool) -> Void)?
+    public var onStep: ((_ step: Int, _ events: [GameEvent], _ replayed: Bool) -> Void)?
     /// A guest that isn't playing said hello: the host's session decides whether to admit them.
     public var onHello: ((_ peer: PeerID, _ nickname: String, _ version: Int) -> Void)?
     /// A guest went silent and the AI took over.
@@ -103,15 +103,15 @@ public final class ServerLoop {
     private var pending: [NetInput] = []
     private var lastSnapshot = Int.min
     private var lastHint = Int.min
-    /// Steps through this tick are final.
-    private var finalTick: Int
+    /// Steps through this one are final.
+    private var finalStep: Int
     private var finalScore: Score
     private var celebrations: [Celebration] = []
     private var nextCelebration: UInt32 = 1
 
     public init(settings: MatchSettings, transport: any Transport) {
         state = GameState(settings: settings)
-        finalTick = state.step
+        finalStep = state.step
         finalScore = state.score
         self.transport = transport
         let inbox = inbox
@@ -168,8 +168,8 @@ public final class ServerLoop {
         return true
     }
 
-    /// The host's tick for the clock's `now`, with the fraction since it.
-    func clockTick(_ now: Double) -> Double {
+    /// The host's real step for the clock's `now`, with the fraction since it.
+    func clockStep(_ now: Double) -> Double {
         guard let startTime else { return Double(state.step) }
         return (now - startTime) / Tuning.dt
     }
@@ -191,7 +191,7 @@ public final class ServerLoop {
             for k in peers.keys { peers[k]!.lastHeard = now }
         }
         receive()
-        let target = Int((clockTick(now) + 1e-9).rounded(.down))
+        let target = Int((clockStep(now) + 1e-9).rounded(.down))
         var steps = 0
         while state.step < target && steps < Self.maxStepsPerTick {
             stepOnce()
@@ -225,11 +225,11 @@ public final class ServerLoop {
         isPaused = true
         guard startTime != nil else { return }
         for p in peers.keys {
-            for _ in 0..<Self.pausedCopies { send(.paused(tick: state.step), to: p) }
+            for _ in 0..<Self.pausedCopies { send(.paused(step: state.step), to: p) }
         }
     }
 
-    /// Starts again from the tick it stopped at, `now`: the paused time is never stepped, and no
+    /// Starts again from the step it stopped at, `now`: the paused time is never stepped, and no
     /// guest counts as silent for it. The next snapshot tells the guests.
     public func resume(now: Double) {
         guard isPaused else { return }
@@ -240,11 +240,11 @@ public final class ServerLoop {
         for k in peers.keys { peers[k]!.lastHeard = now }
     }
 
-    /// How many whole steps of `human`'s input the host holds beyond its current tick: 1–2 when
+    /// How many whole steps of `human`'s input the host holds beyond its current step: 1–2 when
     /// the time hints are doing their job.
     public func buffer(of human: HumanID) -> Int? {
-        guard let p = peers.values.first(where: { $0.human == human }), p.packetTick >= 0 else { return nil }
-        return p.packetTick - state.step
+        guard let p = peers.values.first(where: { $0.human == human }), p.packetStep >= 0 else { return nil }
+        return p.packetStep - state.step
     }
 
     /// The smoothed slack of `human`'s inputs (`targetSlack`).
@@ -252,10 +252,10 @@ public final class ServerLoop {
         peers.values.first { $0.human == human }?.slack
     }
 
-    /// The state at `tick` if the ring still has it.
-    public func state(at tick: Int) -> GameState? {
-        if tick == state.step { return state }
-        return ring.first { $0.before.step == tick }?.before
+    /// The state at real step `step` if the ring still has it.
+    public func state(at step: Int) -> GameState? {
+        if step == state.step { return state }
+        return ring.first { $0.before.step == step }?.before
     }
 
     // MARK: - Receiving
@@ -271,16 +271,16 @@ public final class ServerLoop {
                 } else {
                     welcome(from)
                 }
-            case .inputs(let tick, let ack, let first, let items):
+            case .inputs(let step, let ack, let first, let items):
                 guard var p = peers[from] else { continue }
                 p.lastHeard = now
                 p.welcomed = true
-                // The newest packet: by its ack, then its tick (a clock that jumped back sends
-                // lower ticks after a newer snapshot).
-                if ack > p.packetAck || (ack == p.packetAck && tick > p.packetTick) {
+                // The newest packet: by its ack, then its step (a clock that jumped back sends
+                // lower steps after a newer snapshot).
+                if ack > p.packetAck || (ack == p.packetAck && step > p.packetStep) {
                     p.packetAck = ack
-                    p.packetTick = tick
-                    let slack = Double(tick) - clockTick(now)
+                    p.packetStep = step
+                    let slack = Double(step) - clockStep(now)
                     if let old = p.slack, abs(slack - old) < Self.slackJump {
                         p.slack = old + 0.1 * (slack - old)
                     } else {
@@ -319,13 +319,13 @@ public final class ServerLoop {
     }
 
     /// Takes one new input. A touch for a step already taken, within the cap, goes into that step
-    /// (placed by `Placement`) and returns its tick to rewind from; the rest wait for their step.
+    /// (placed by `Placement`) and returns that step to rewind from; the rest wait for their step.
     func take(_ item: NetInput) -> Int? {
         let input = item.input
         var s = stats[input.human, default: Stats()]
         defer { stats[input.human] = s }
         s.inputs += 1
-        // Far-future ticks are a broken clock, and ones that were never in the match are nonsense:
+        // Far-future steps are a broken clock, and ones that were never in the match are nonsense:
         // the arithmetic on them must not overflow.
         let sensible = 0...(state.step + 60 * 10)
         guard sensible.contains(input.tick), item.seen.map(sensible.contains) ?? true else { return nil }
@@ -341,7 +341,7 @@ public final class ServerLoop {
             pending.append(item)
             return nil
         }
-        if state.step - placed.tick <= Self.capTicks, let i = ring.firstIndex(where: { $0.before.step == placed.tick }) {
+        if state.step - placed.tick <= Self.capSteps, let i = ring.firstIndex(where: { $0.before.step == placed.tick }) {
             s.rewound += 1
             ring[i].inputs.append(placed)
             return placed.tick
@@ -361,12 +361,12 @@ public final class ServerLoop {
         ring.append(Frame(before: before, inputs: due, events: events, score: state.score))
         if ring.count > Self.ringSize { ring.removeFirst(ring.count - Self.ringSize) }
         onStep?(state.step, events, false)
-        finalize(through: state.step - Self.capTicks)
+        finalize(through: state.step - Self.capSteps)
     }
 
-    /// Steps again from `tick` to now, with the inputs added since.
-    func rewind(from tick: Int) {
-        guard let i = ring.firstIndex(where: { $0.before.step == tick }) else { return }
+    /// Steps again from real step `first` to now, with the inputs added since.
+    func rewind(from first: Int) {
+        guard let i = ring.firstIndex(where: { $0.before.step == first }) else { return }
         var s = ring[i].before
         for j in i..<ring.count {
             ring[j].before = s
@@ -378,19 +378,19 @@ public final class ServerLoop {
         state = s
     }
 
-    /// Confirms the steps through `tick`: their celebrations go out, and nothing rewinds them.
-    func finalize(through tick: Int) {
-        guard tick > finalTick else { return }
-        for f in ring where f.before.step + 1 > finalTick && f.before.step + 1 <= tick {
+    /// Confirms the steps through `step`: their celebrations go out, and nothing rewinds them.
+    func finalize(through step: Int) {
+        guard step > finalStep else { return }
+        for f in ring where f.before.step + 1 > finalStep && f.before.step + 1 <= step {
             for e in f.events {
                 guard let kind = Celebration.kind(of: e) else { continue }
-                celebrations.append(Celebration(seq: nextCelebration, tick: f.before.step + 1, kind: kind))
+                celebrations.append(Celebration(seq: nextCelebration, step: f.before.step + 1, kind: kind))
                 nextCelebration += 1
             }
             finalScore = f.score
         }
         if celebrations.count > Self.celebrationsPerSnapshot { celebrations.removeFirst(celebrations.count - Self.celebrationsPerSnapshot) }
-        finalTick = tick
+        finalStep = step
     }
 
     /// Before changing the state outside a step (a human joins or leaves), confirms everything:
@@ -427,16 +427,16 @@ public final class ServerLoop {
     func welcome(_ peer: PeerID) {
         guard let p = peers[peer] else { return }
         peers[peer]!.lastWelcome = now
-        send(.welcome(human: p.human, settings: state.settings, startTick: state.step), to: peer)
+        send(.welcome(human: p.human, settings: state.settings, startStep: state.step), to: peer)
     }
 
     func snapshot() -> Snapshot {
         Snapshot(
-            tick: state.step, dynamic: state.dynamic(), pending: pending,
+            step: state.step, dynamic: state.dynamic(), pending: pending,
             confirmedThrough: peers.values.sorted { $0.human.raw < $1.human.raw }.map {
-                Confirmation(human: $0.human, input: $0.inputSeq, reliable: $0.reliableSeq, packetTick: $0.packetTick)
+                Confirmation(human: $0.human, input: $0.inputSeq, reliable: $0.reliableSeq, packetStep: $0.packetStep)
             },
-            confirmed: Confirmed(tick: finalTick, points: finalScore.points, winner: finalScore.winner, celebrations: celebrations))
+            confirmed: Confirmed(step: finalStep, points: finalScore.points, winner: finalScore.winner, celebrations: celebrations))
     }
 
     func sendSnapshot() {

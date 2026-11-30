@@ -50,13 +50,13 @@ import Testing
         rig.run(seconds: 3)
         let loop = try! #require(g.loop)
         var bad = rig.server.snapshot()
-        bad.tick += 100
+        bad.step += 100
         rig.serverEnd.send(try! Wire.encode(.snapshot(bad)), to: g.end.id)
         bad = rig.server.snapshot()
         bad.dynamic.step += 500
         rig.serverEnd.send(try! Wire.encode(.snapshot(bad)), to: g.end.id)
         rig.run(seconds: 0.5)
-        #expect(loop.snapshotTick! <= rig.server.state.step)
+        #expect(loop.snapshotStep! <= rig.server.state.step)
         #expect(abs(loop.predicted.step - rig.server.state.step) <= 8)
         #expect(loop.clockJumps <= 1)
     }
@@ -69,7 +69,7 @@ import Testing
         let g = rig.join(team: .home, link: .init(oneWayDelay: 0.010), skill: 0.85)
         rig.run(seconds: 3)
         let loop = try! #require(g.loop)
-        let old = try! Wire.encode(.paused(tick: rig.server.state.step - 30))
+        let old = try! Wire.encode(.paused(step: rig.server.state.step - 30))
         rig.serverEnd.send(old, to: g.end.id)
         rig.run(seconds: 0.3)
         #expect(!loop.hostPaused)

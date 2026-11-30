@@ -115,20 +115,20 @@ public struct Confirmation: Codable, Equatable, Sendable {
     public var input: UInt32
     /// The newest reliable action the host took from them; 0 for none.
     public var reliable: UInt32
-    /// The `tick` of the newest input packet the host has from them, -1 for none: the guest's
+    /// The `step` of the newest input packet the host has from them, -1 for none: the guest's
     /// lead over the host, as the host sees it.
-    public var packetTick: Int
+    public var packetStep: Int
 
-    public init(human: HumanID, input: UInt32, reliable: UInt32, packetTick: Int) {
+    public init(human: HumanID, input: UInt32, reliable: UInt32, packetStep: Int) {
         self.human = human
         self.input = input
         self.reliable = reliable
-        self.packetTick = packetTick
+        self.packetStep = packetStep
     }
 }
 
 /// An event the guests show only once the host confirms it (spec §5.3): the score, points, kill
-/// banners and fire. The host confirms an event once its tick is older than the rewind cap, so a
+/// banners and fire. The host confirms an event once its step is older than the rewind cap, so a
 /// late touch can never take it back.
 public struct Celebration: Codable, Equatable, Sendable {
     public enum Kind: Codable, Equatable, Sendable {
@@ -141,12 +141,12 @@ public struct Celebration: Codable, Equatable, Sendable {
     /// Numbered from 1 in the order the host confirmed them.
     public var seq: UInt32
     /// The real step it happened in.
-    public var tick: Int
+    public var step: Int
     public var kind: Kind
 
-    public init(seq: UInt32, tick: Int, kind: Kind) {
+    public init(seq: UInt32, step: Int, kind: Kind) {
         self.seq = seq
-        self.tick = tick
+        self.step = step
         self.kind = kind
     }
 
@@ -171,26 +171,26 @@ public struct Celebration: Codable, Equatable, Sendable {
     }
 }
 
-/// What the host has confirmed for good: the score and the celebrations, as of `tick`, which is
+/// What the host has confirmed for good: the score and the celebrations, as of `step`, which is
 /// the rewind cap behind the snapshot.
 public struct Confirmed: Codable, Equatable, Sendable {
-    public var tick: Int
+    public var step: Int
     public var points: [Int]
     public var winner: TeamSide?
     /// The newest few, so a lost snapshot loses none.
     public var celebrations: [Celebration]
 
-    public init(tick: Int, points: [Int], winner: TeamSide?, celebrations: [Celebration]) {
-        self.tick = tick
+    public init(step: Int, points: [Int], winner: TeamSide?, celebrations: [Celebration]) {
+        self.step = step
         self.points = points
         self.winner = winner
         self.celebrations = celebrations
     }
 }
 
-/// The host's state after real step `tick` (spec §5.3), about 30 times a second.
+/// The host's state after real step `step` (spec §5.3), about 30 times a second.
 public struct Snapshot: Codable, Equatable, Sendable {
-    public var tick: Int
+    public var step: Int
     public var dynamic: DynamicState
     /// Inputs the host has that it hasn't played yet, every human's, in arrival order: early ones
     /// and touches waiting for their contact (`Placement`). A guest predicts with them too.
@@ -199,8 +199,8 @@ public struct Snapshot: Codable, Equatable, Sendable {
     public var confirmedThrough: [Confirmation]
     public var confirmed: Confirmed
 
-    public init(tick: Int, dynamic: DynamicState, pending: [NetInput] = [], confirmedThrough: [Confirmation], confirmed: Confirmed) {
-        self.tick = tick
+    public init(step: Int, dynamic: DynamicState, pending: [NetInput] = [], confirmedThrough: [Confirmation], confirmed: Confirmed) {
+        self.step = step
         self.dynamic = dynamic
         self.pending = pending
         self.confirmedThrough = confirmedThrough
