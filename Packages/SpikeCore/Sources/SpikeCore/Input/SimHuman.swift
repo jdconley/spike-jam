@@ -2,9 +2,10 @@
 /// through real `PlayerInput`s, exactly as a person's would arrive. It
 /// watches for the touches it owns (each `window`, from the state) and plans
 /// the right gesture for each, mistimed by a normal-ish error whose spread
-/// falls with `skill` (`spread(skill:)`). It aims serves and attacks at
-/// random legal spots, sometimes tips, sets a hitter the way the setter's
-/// odds lean, sometimes makes the defensive read, and picks `pick` in the
+/// falls with `skill` (`spread(skill:)`). It pushes serves and attacks in a
+/// random direction of the pad (`AimPad`), jump serves and floats, swings,
+/// tips, rolls and tools, sets a hitter the way the setter's odds lean,
+/// sometimes dumps, sometimes makes the defensive read, and picks `pick` in the
 /// huddle, then taps GO after `huddleBeat`. Its randomness is its own, never the game's.
 public struct SimHuman: Sendable {
     public var id: HumanID
@@ -80,13 +81,19 @@ public struct SimHuman: Sendable {
             let press = s.time + Double(rng.float(in: 0.2...0.7))
             planned.append(at(press, .press(contact: c.id), s))
             let release = HumanTouch.apexTime(pressTime: press) + error()
-            planned.append(at(max(release, press + Tuning.floatTap + 0.01), .release(contact: c.id, aim: aim(tip: false)), s))
+            planned.append(at(release, strike(c.id, .serve, rng.chance(0.3) ? .soft : .power, s), s))
         case .receive, .dig:
             planned.append(at(contact + error(), .tap(contact: c.id), s))
         case .set:
+            if AimPad.canDump(s, contact: c.id), rng.chance(0.05) {
+                let aim = push(c.id, .set, .soft, s)
+                planned.append(at(contact + error(), .dump(contact: c.id, aim: aim?.spot), s))
+                return
+            }
             var hitter: AthleteID?
             if let setter = c.athlete {
                 let options = SetterAI.options(s, team: team, passQuality: s.notes.passQuality, setter: setter)
+                    .filter { $0.call != .dump }
                 var r = rng.unit()
                 for o in options where hitter == nil {
                     r -= o.chance
@@ -97,7 +104,7 @@ public struct SimHuman: Sendable {
             let action: InputAction = hitter.map { .setTo(contact: c.id, hitter: $0) } ?? .tap(contact: c.id)
             planned.append(at(contact + error(), action, s))
         case .attack:
-            planned.append(at(contact + error(), .release(contact: c.id, aim: aim(tip: rng.chance(0.08))), s))
+            planned.append(at(contact + error(), strike(c.id, .attack, rng.chance(0.25) ? .soft : .power, s), s))
         case .block:
             break
         }
@@ -115,12 +122,17 @@ public struct SimHuman: Sendable {
         return Double(z) * SimHuman.spread(skill: skill)
     }
 
-    /// A random legal spot on the other court: short for a tip, else deep
-    /// enough to swing.
-    mutating func aim(tip: Bool) -> Vec2 {
-        let spot = tip ? LocalSpot(d: rng.float(in: 0.8...2.2), l: rng.float(in: -3.8...3.8))
-            : LocalSpot(d: rng.float(in: 3...8.2), l: rng.float(in: -3.8...3.8))
-        return LocalFrame.toWorld(spot, team: team.other)
+    /// The pad's answer to a push in a random direction, or sometimes none.
+    mutating func push(_ id: ContactID, _ kind: TouchKind, _ thumb: PadThumb, _ s: GameState) -> PadAim? {
+        let i = rng.int(in: 0..<PadDirection.allCases.count + 1)
+        guard i > 0 else { return AutoAim.aim(id, kind, thumb, s) }
+        return AimPad.aim(kind, thumb, PadDirection.allCases[i - 1], side: team, s)
+    }
+
+    /// A serve or attack struck with `thumb`, pushed somewhere.
+    mutating func strike(_ id: ContactID, _ kind: TouchKind, _ thumb: PadThumb, _ s: GameState) -> InputAction {
+        let aim = push(id, kind, thumb, s)
+        return .release(contact: id, aim: aim?.spot, shot: aim?.shot ?? .power)
     }
 
     func input(_ tick: Int, _ a: InputAction) -> PlayerInput {

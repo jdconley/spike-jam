@@ -17,11 +17,11 @@ struct SpikeJamApp: App {
 
 /// What the launch arguments ask for. `-demo autoplay` opens straight into an all-bot match,
 /// `-demo solo` straight into a solo match with the default picks, skipping the start screen, and
-/// `-demo assist` into a solo match a robot finger plays through the touch path.
+/// `-demo assist` into a solo match robot thumbs play through the touch path.
 ///
 /// For two-phone checks on simulators: `-together host` or `-together join` opens "Play together"
 /// on that tab; with `-auto` the host opens the room and starts a few seconds after a guest is in,
-/// and the guest joins the first host it finds; `-robot` lets the robot finger play this phone's
+/// and the guest joins the first host it finds; `-robot` lets robot thumbs play this phone's
 /// touches in the match. `-port <n>` makes the host listen on port n, and a guest that found a
 /// host with Bonjour connect to 127.0.0.1 on port n instead: two simulators on one Mac whose
 /// firewall turns away UDP to the Mac's own network address.
@@ -29,6 +29,9 @@ struct SpikeJamApp: App {
 /// For art screenshots, `-cam px,py,pz,tx,ty,tz,fov` pins the match camera at (px, py, pz) looking at
 /// (tx, ty, tz) with a vertical field of view of `fov` degrees, and `-seed <n>` starts `-demo autoplay`
 /// from match seed n.
+///
+/// A simulator, a test run and a `-demo` or `-cam` launch are silent unless `-sound` is given
+/// (`FeelSettings.effectiveVolume`).
 struct LaunchOptions: Equatable {
     enum Demo: String { case autoplay, solo, assist }
 

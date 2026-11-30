@@ -147,6 +147,7 @@ final class Sounds {
             engine.attach(bed)
             engine.connect(bed, to: engine.mainMixerNode, format: format)
         }
+        engine.mainMixerNode.outputVolume = FeelSettings.effectiveVolume()
         do {
             try engine.start()
         } catch {
@@ -173,7 +174,7 @@ final class Sounds {
     func play(_ cues: [Cue]) {
         guard isRunning else { return }
         let enabled = FeelSettings.enabled()
-        let volume = FeelSettings.volume()
+        let volume = FeelSettings.effectiveVolume()
         if engine.mainMixerNode.outputVolume != volume { engine.mainMixerNode.outputVolume = volume }
         let hum: Float = enabled.contains(.crowd) ? 0.35 : 0
         if bed.volume != hum { bed.volume = hum }

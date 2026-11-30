@@ -1,12 +1,13 @@
 import SwiftUI
 
 /// Settings, from the gear on the start screen: each group of sounds on or off, the master volume,
-/// and haptics. Stored on this phone only (`FeelSettings`), and read live by `Sounds` and
-/// `Haptics`.
+/// haptics, and which thumb is which. Stored on this phone only (`FeelSettings`), and read live by `Sounds`,
+/// `Haptics` and `ThumbSticks`.
 struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(FeelSettings.volumeKey) private var volume = 1.0
     @AppStorage(FeelSettings.hapticsKey) private var haptics = true
+    @AppStorage(FeelSettings.swapThumbsKey) private var swapThumbs = false
 
     var body: some View {
         ZStack {
@@ -51,6 +52,12 @@ struct SettingsSheet: View {
                             }
                             section("FEEL") {
                                 row("Haptics", isOn: $haptics, id: "feel.haptics")
+                            }
+                            section("CONTROLS") {
+                                row("Swap thumbs", isOn: $swapThumbs, id: FeelSettings.swapThumbsKey)
+                                Text(swapThumbs ? "Left is power, right is soft." : "Right is power, left is soft.")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.6))
                             }
                         }
                     }

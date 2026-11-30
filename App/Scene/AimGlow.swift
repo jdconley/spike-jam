@@ -1,159 +1,375 @@
 import Foundation
 import SpikeCore
 
-/// What the floor glow shows this frame (`AimGlow` decides it, `AimGlowView` draws it).
-struct GlowState: Equatable {
-    /// Their court, lit while you aim a serve or an attack.
-    struct Court: Equatable {
-        /// The court that glows: the other team's.
-        var side: TeamSide
-        /// `.serve` or `.attack`.
-        var kind: TouchKind
-        /// 1, or `AimGlow.offCourtDim` while the finger is off their court (no aim: the AI picks).
-        var level: Float
-        /// The aim under the finger, on their court.
-        var spot: Vec2?
+/// How a choice is lit: not, the AI's (no push yet), or your push's.
+enum Lit: Equatable { case no, auto, pushed }
 
-        /// The tip strip along the net shows for an attack.
-        var tip: Bool { kind == .attack }
+/// How one piece is lit.
+struct Light: Equatable {
+    var lit: Lit
+    /// Its fill's opacity.
+    var alpha: Float
+    /// Its crisp edge's opacity; 0 for none.
+    var edge: Float
+    /// 1 as it's picked, gone in `AimGlow.popSeconds`: it's bigger and bolder for a moment.
+    var pop: Float = 0
+}
+
+/// What the glow shows this frame (`AimGlow` decides it, `AimGlowView` draws it).
+struct GlowState: Equatable {
+    /// A patch of their floor a push aims at.
+    struct Zone: Equatable {
+        var direction: PadDirection
+        /// Where a release would aim: inside the patch.
+        var aim: PadAim
+        var area: AimGlow.Area
+        var light: Light
+        var lit: Lit { light.lit }
     }
 
-    /// A set lane: from the setter's feet to a live hitter's, with a disc under the hitter.
+    /// A blocker's hands, for a tool.
+    struct Blocker: Equatable {
+        var athlete: AthleteID
+        var hands: Vec3
+        var light: Light
+        var lit: Lit { light.lit }
+    }
+
+    /// A set lane: from the setter's feet to a live hitter's, with a disc under the hitter; for a
+    /// read, the disc alone under one of theirs (`from` is `to`).
     struct Lane: Equatable {
         var hitter: AthleteID
         var from: Vec2
         var to: Vec2
-        /// 1 at rest, `AimGlow.lit` where the compass points; after the set the chosen lane
-        /// flashes and the rest fade to 0.
-        var level: Float
-        var lit: Bool
+        var light: Light
+        var lit: Lit { light.lit }
     }
 
-    var court: Court?
+    /// The court the zones are on: the other team's.
+    var side: TeamSide?
+    var zones: [Zone] = []
+    var blockers: [Blocker] = []
     var lanes: [Lane] = []
 
-    var isEmpty: Bool { court == nil && lanes.isEmpty }
+    var isEmpty: Bool { zones.isEmpty && blockers.isEmpty && lanes.isEmpty }
 }
 
-/// The floor shows how to aim, every time (JD: "can you make the court glow or something like
-/// that? faint highlight for the zones? so it's obvious every time"):
-/// - your attack or serve (a float included): their court glows, a slow faint pulse; an attack
-///   adds the tip strip along the net; a soft spot follows the finger, and the glow dims while
-///   the finger is off their court;
-/// - your set: lanes from the setter to each live hitter, the one the compass points at lit, and
-///   after the set the chosen lane flashes as the rest fade.
+/// The floor shows what you're about to do (thumb controls spec §1, "What you see"; JD: "faint
+/// highlight for the zones? so it's obvious every time"):
+/// - your serve, attack or dump: the zones the thumb that's down can push to (the power thumb's
+///   with none down), the one you're choosing lit; a tool lights the blockers' hands instead;
+/// - your set: lanes from the setter to each live hitter, the one it's going to lit;
+/// - their pass and set: discs under their hitters, the one you read lit.
+///
+/// What you push is unmistakable, with a crisp bright edge, a full fill and a quick pop as it's
+/// picked. Without a push the AI's choice is lit, dimmer and slowly breathing: pushing does
+/// something. After the strike, what was sent flashes as the rest fade.
 ///
 /// Only this phone's own windows (`HumanOwnership`), only in a rally: local and visual, nothing
-/// sent. Faint by design: never brighter than the ball or the timing ring.
+/// sent. Only the ball is brighter.
 @MainActor
 struct AimGlow {
-    // MARK: Looks
-
-    /// The court glow's opacity, pulsing `pulse` either side.
-    static let courtOpacity: Float = 0.2
-    static let pulse: Float = 0.04
-    static let pulsePeriod = 1.8
-    /// The tip strip's tint, over the court glow.
-    static let tipOpacity: Float = 0.14
-    /// The soft spot under the finger, at its center.
-    static let spotOpacity: Float = 0.16
-    /// The glow while the finger is off their court.
-    static let offCourtDim: Float = 0.35
-    /// A lane and its hitter's disc at rest; `lit` times that where the compass points.
-    static let laneOpacity: Float = 0.09
-    static let discOpacity: Float = 0.11
-    static let lit: Float = 2.2
-    /// After the set: the chosen lane's flash, and how fast the others go.
-    static let flashSeconds = 0.7
-    static let flashBoost: Float = 1.25
-    static let fadeSeconds = 0.25
-
-    /// The tip strip's depth from the net: an attack aimed closer than this is a tip
-    /// (`HumanTouch`: `LocalFrame.toLocal(aim, team: defending).d < Tuning.tipZone`).
-    static let tipDepth = Tuning.tipZone
-
-    /// Whether an attack aimed at `v` on `side`'s court is a tip, as SpikeCore decides it.
-    static func isTip(_ v: Vec2, defending side: TeamSide) -> Bool {
-        LocalFrame.toLocal(v, team: side).d < tipDepth
+    /// A patch of floor, along the court's axes.
+    struct Area: Equatable {
+        var center: Vec2
+        var depth: Float
+        var across: Float
     }
 
-    /// The court glow's opacity at match time `time`.
-    static func courtAlpha(level: Float, time: Double) -> Float {
-        let wave = Float(sin(time * 2 * .pi / pulsePeriod))
-        return (courtOpacity + pulse * wave) * level
+    // MARK: Looks
+
+    /// A zone's opacity when it's not the choice, and a lane's and its disc's, which are smaller.
+    nonisolated static let faint: Float = 0.06
+    nonisolated static let laneFaint: Float = 0.08
+    /// The AI's choice, breathing `breath` either side, and yours, steady: fill and edge.
+    nonisolated static let autoAlpha: Float = 0.2
+    nonisolated static let breath: Float = 0.04
+    nonisolated static let breathPeriod = 1.6
+    nonisolated static let autoEdge: Float = 0.3
+    nonisolated static let pushedAlpha: Float = 0.4
+    nonisolated static let pushedEdge: Float = 0.75
+    /// How long a new choice pops.
+    nonisolated static let popSeconds = 0.2
+    /// After the strike: what was sent flashes, and how fast the others go.
+    nonisolated static let flashSeconds = 0.7
+    nonisolated static let fadeSeconds = 0.25
+
+    /// How a piece is lit at match time `time`.
+    nonisolated static func light(_ lit: Lit, time: Double, faint: Float = AimGlow.faint, pop: Float = 0) -> Light {
+        switch lit {
+        case .no: Light(lit: .no, alpha: faint, edge: 0)
+        case .auto: Light(lit: .auto, alpha: autoAlpha + breath * Float(sin(time * 2 * .pi / breathPeriod)), edge: autoEdge)
+        case .pushed: Light(lit: .pushed, alpha: pushedAlpha, edge: pushedEdge, pop: pop)
+        }
+    }
+
+    /// The pop `t` seconds after a piece was picked.
+    nonisolated static func pop(after t: Double) -> Float {
+        let left = Float(max(0, 1 - max(t, 0) / popSeconds))
+        return left * left
+    }
+
+    // MARK: Zones
+
+    /// The patch of `side`'s opponents' floor that stands for zone `d`: the power zones tile the
+    /// court in three columns, deep and short; the soft ones are patches round their spots.
+    nonisolated static func area(_ kind: TouchKind, _ thumb: PadThumb, _ d: PadDirection, _ aim: PadAim, side: TeamSide) -> Area {
+        let x: Float = switch d {
+        case .upLeft, .left, .downLeft: -1
+        case .up, .down: 0
+        case .upRight, .right, .downRight: 1
+        }
+        /// From `d0` to `d1` deep, `l0` to `l1` out on this column's side.
+        func column(_ d0: Float, _ d1: Float, _ l0: Float, _ l1: Float) -> Area {
+            let l = x * (l0 + l1) / 2, depth = (d0 + d1) / 2
+            return Area(center: LocalFrame.toWorld(LocalSpot(d: -depth, l: l), team: side), depth: d1 - d0,
+                        across: x == 0 ? 2 * l1 : l1 - l0)
+        }
+        let edge: Float = 1.5, gap: Float = 0.06
+        let deep = { x == 0 ? column(6.1, 9, 0, edge - gap) : column(6.1, 9, edge + gap, Court.halfWidth) }
+        /// The AI's own spot, kept on the court.
+        func spot() -> Area {
+            let p = LocalFrame.toLocal(aim.spot, team: side.other)
+            let depth = min(1.4, 2 * p.d, 2 * (Court.halfLength - p.d)), across = min(1.8, 2 * (Court.halfWidth - abs(p.l)))
+            return Area(center: aim.spot, depth: max(depth, 1.2), across: max(across, 1.2))
+        }
+        switch (kind, thumb, d) {
+        case (.serve, _, .upLeft), (.serve, _, .up), (.serve, _, .upRight), (.attack, .power, .upLeft), (.attack, .power, .up),
+             (.attack, .power, .upRight), (.set, _, .upLeft), (.set, _, .upRight):
+            return deep()
+        case (.serve, _, .down), (.attack, .power, .down):
+            return column(3.3, 6, 0, edge - gap)
+        case (.serve, _, _), (.attack, .power, _):
+            return column(2, 6, edge + gap, Court.halfWidth)
+        case (.attack, _, .upLeft), (.attack, _, .upRight):
+            return column(3.3, 6.1, 0.4, 4)
+        case (.attack, _, .left), (.attack, _, .right):
+            return column(0.6, 3.2, 1.3, 4.3)
+        case (.set, _, .left), (.set, _, .right), (.set, _, .downLeft), (.set, _, .downRight):
+            return column(0.5, 3.1, edge + gap, Court.halfWidth)
+        case (.set, _, .up):
+            return column(0.5, 3.1, 0, edge - gap)
+        default:
+            return spot()
+        }
     }
 
     // MARK: State
 
-    /// The open set's lanes, kept for the flash once it's played.
-    private var setLanes: (contact: ContactID, lanes: [GlowState.Lane])?
-    private var flash: (lanes: [GlowState.Lane], chosen: AthleteID?, start: Double)?
+    /// What's shown for a window, kept for the flash once it's played.
+    private struct Shown {
+        var contact: ContactID
+        var kind: TouchKind
+        /// Your side.
+        var side: TeamSide
+        var glow: GlowState
+    }
+
+    /// What a push picked.
+    private struct Pick: Equatable {
+        var contact: ContactID
+        var kind: TouchKind
+        var aim: PadAim?
+        var hitter: AthleteID?
+    }
+
+    private struct Flash {
+        var glow: GlowState
+        var chosen: AthleteID?
+        var start: Double
+    }
+
+    /// The last strike the pad sent.
+    private var strike: (contact: ContactID, aim: PadAim?)?
+    private var shown: Shown?
+    private var flash: Flash?
+    private var pick: (pick: Pick, since: Double)?
 
     mutating func reset() {
-        setLanes = nil
+        pick = nil
+        strike = nil
+        shown = nil
         flash = nil
     }
 
-    /// The glow for this frame. `live` (the touch clock's state) decides the windows; the lanes
-    /// sit under the players as `drawn`. `aim` and `setAim` are the translator's; `time` is the
-    /// live match time.
+    /// The pad sent `a`: what flashes once the touch is made.
+    mutating func sent(_ a: InputAction) {
+        switch a {
+        case .release(let c, let aim, let shot): strike = (c, aim.map { PadAim(spot: $0, shot: shot) })
+        case .dump(let c, let aim): strike = (c, aim.map { PadAim(spot: $0, shot: .tip) })
+        default: break
+        }
+    }
+
+    /// The glow for this frame. `live` (the touch clock's state) decides the windows; the lanes and
+    /// the hands follow the players as `drawn`. `choice` is the pad's; `time` is the live match time.
     mutating func frame(live s: GameState, drawn: GameState? = nil, ownership: HumanOwnership,
-                        aim: TouchTranslator.Aim?, setAim: TouchTranslator.SetAim?, time: Double) -> GlowState {
+                        choice: ActionPad.Choice?, time: Double) -> GlowState {
         guard let side = ownership.localSide, s.phase == .rally else {
             reset()
             return GlowState()
         }
+        let at = drawn ?? s
         if let f = flash, time < f.start - 1 { flash = nil }
-        let windows = ownership.open.values.sorted { $0.id < $1.id }
-        var out = GlowState()
-
-        if let w = windows.first(where: { $0.kind == .serve || $0.kind == .attack }) {
-            let mine = aim?.contact == w.id ? aim : nil
-            let level = mine != nil && mine?.floor == nil ? Self.offCourtDim : 1
-            out.court = GlowState.Court(side: side.other, kind: w.kind, level: level, spot: mine?.floor)
-        }
-
-        if let w = windows.first(where: { $0.kind == .set }) {
-            let at = drawn ?? s
-            func floor(_ id: AthleteID) -> Vec2? { at.motion[id]?.pos ?? s.motion[id]?.pos }
-            let pointed = setAim?.contact == w.id ? setAim?.hitter : nil
-            var lanes: [GlowState.Lane] = []
-            if let setter = w.athlete, let from = floor(setter) {
-                for (id, _) in liveCalls(s, team: side, passQuality: s.notes.passQuality) {
-                    guard let to = floor(id) else { continue }
-                    let on = id == pointed
-                    lanes.append(GlowState.Lane(hitter: id, from: from, to: to, level: on ? Self.lit : 1, lit: on))
-                }
-            }
-            setLanes = (w.id, lanes)
-            flash = nil
-            out.lanes = lanes
-        } else if let played = setLanes {
-            // The set is away: who it went to is the attack coming next on your side.
-            setLanes = nil
+        let window = ownership.open.values.sorted { $0.id < $1.id }.first { [.serve, .attack, .set].contains($0.kind) }
+        let pop = popped(choice, time)
+        let mine = choice.flatMap { c in c.contact == window?.id && c.kind == window?.kind ? c : nil }
+        let now = window.map { Self.show($0, s, at, mine, side, time, pop) }
+        if let shown, shown.contact != now?.contact || shown.kind != now?.kind {
+            // Played (or the rally ended): a set's flash is who it went to, the attack coming next
+            // on your side.
             let chosen = s.pending.flatMap { $0.kind == .attack && $0.team == side ? $0.athlete : nil }
-            flash = (played.lanes, chosen, time)
+            let aim = strike?.contact == shown.contact ? strike?.aim : nil
+            flash = Flash(glow: Self.struck(shown, aim), chosen: chosen, start: time)
         }
+        shown = now
 
+        var out = now?.glow ?? GlowState()
         if let f = flash {
-            let t = time - f.start
-            if t > Self.flashSeconds {
-                flash = nil
-            } else {
-                out.lanes = f.lanes.compactMap { l in
-                    var l = l
-                    if l.hitter == f.chosen {
-                        l.level = Self.lit * Self.flashBoost * Float(1 - t / Self.flashSeconds)
-                        l.lit = true
-                    } else {
-                        l.level = Float(max(0, 1 - t / Self.fadeSeconds)) * (l.lit ? Self.lit : 1)
-                        l.lit = false
-                        if l.level <= 0 { return nil }
-                    }
-                    return l
+            if let faded = Self.fade(f, time - f.start, at) {
+                if out.zones.isEmpty {
+                    out.side = out.side ?? faded.side
+                    out.zones = faded.zones
                 }
+                if out.blockers.isEmpty { out.blockers = faded.blockers }
+                if out.lanes.isEmpty { out.lanes = faded.lanes }
+            } else {
+                flash = nil
+            }
+        }
+        if window == nil, out.lanes.isEmpty { out.lanes = Self.reads(s, at, ownership, choice, time, pop) }
+        return out
+    }
+
+    /// How much the choice still pops.
+    private mutating func popped(_ choice: ActionPad.Choice?, _ time: Double) -> Float {
+        guard let c = choice, c.pushed else {
+            pick = nil
+            return 0
+        }
+        let new = Pick(contact: c.contact, kind: c.kind, aim: c.aim, hitter: c.hitter)
+        if pick?.pick != new { pick = (new, time) }
+        return pick.map { Self.pop(after: time - $0.since) } ?? 0
+    }
+
+    /// The window's zones, hands or lanes, what `c` chooses lit.
+    private static func show(_ w: OwnedWindow, _ s: GameState, _ at: GameState, _ c: ActionPad.Choice?, _ side: TeamSide,
+                             _ time: Double, _ pop: Float) -> Shown {
+        let thumb = c?.thumb ?? .power
+        let on: Lit = c?.pushed == true ? .pushed : .auto
+        var out = Shown(contact: w.id, kind: w.kind, side: side, glow: GlowState())
+        if w.kind == .set, c?.dump != true {
+            guard let setter = w.athlete, let from = floor(setter, at, s) else { return out }
+            for id in hitters(AimPad.hitters(s, team: side)) {
+                guard let to = floor(id, at, s) else { continue }
+                let lit = id == c?.hitter ? on : .no
+                out.glow.lanes.append(GlowState.Lane(hitter: id, from: from, to: to,
+                                                     light: light(lit, time: time, faint: laneFaint, pop: pop)))
+            }
+            return out
+        }
+        out.glow.side = side.other
+        let zoneThumb: PadThumb = w.kind == .set ? .soft : thumb
+        for (d, aim) in AimPad.zones(w.kind, zoneThumb, side: side, s) {
+            if aim.shot == .tool {
+                let lit = c?.aim?.shot == .tool ? on : .no
+                out.glow.blockers = blockers(against: side, s, at).map {
+                    GlowState.Blocker(athlete: $0, hands: hands($0, at), light: light(lit, time: time, pop: pop))
+                }
+            } else {
+                let lit = aim == c?.aim ? on : .no
+                out.glow.zones.append(GlowState.Zone(direction: d, aim: aim, area: area(w.kind, zoneThumb, d, aim, side: side),
+                                                     light: light(lit, time: time, pop: pop)))
             }
         }
         return out
+    }
+
+    /// `shown` with what was sent (`aim`; nil for nothing) lit and nothing else.
+    private static func struck(_ shown: Shown, _ aim: PadAim?) -> GlowState {
+        var g = shown.glow
+        for i in g.zones.indices { g.zones[i].light.lit = g.zones[i].aim == aim ? .pushed : .no }
+        for i in g.blockers.indices { g.blockers[i].light.lit = aim?.shot == .tool ? .pushed : .no }
+        // The other thumb struck before its zones were ever drawn: the spot itself.
+        if let aim, aim.shot != .tool, !g.zones.contains(where: { $0.aim == aim }) {
+            let spot = area(.attack, .soft, .up, aim, side: shown.side)
+            g.side = shown.side.other
+            g.zones = [GlowState.Zone(direction: .up, aim: aim, area: spot, light: light(.pushed, time: 0))]
+        }
+        return g
+    }
+
+    /// The flash `t` seconds in; nil when it's over.
+    private static func fade(_ f: Flash, _ t: Double, _ at: GameState) -> GlowState? {
+        guard t <= flashSeconds else { return nil }
+        let flashing = Float(1 - t / flashSeconds), fading = Float(max(0, 1 - t / fadeSeconds))
+        /// What was sent pops and goes; the rest are gone sooner.
+        func faded(_ lit: Lit, _ faint: Float) -> Light {
+            lit == .pushed ? Light(lit: .pushed, alpha: pushedAlpha * flashing, edge: pushedEdge * flashing, pop: pop(after: t))
+                : Light(lit: .no, alpha: faint * fading, edge: 0)
+        }
+        var g = f.glow
+        for i in g.zones.indices { g.zones[i].light = faded(g.zones[i].lit, faint) }
+        for i in g.blockers.indices {
+            g.blockers[i].light = faded(g.blockers[i].lit, faint)
+            g.blockers[i].hands = hands(g.blockers[i].athlete, at)
+        }
+        for i in g.lanes.indices {
+            g.lanes[i].light = g.lanes[i].hitter == f.chosen ? faded(.pushed, 0) : faded(.no, g.lanes[i].light.alpha)
+        }
+        g.zones.removeAll { $0.light.alpha <= 0 }
+        g.blockers.removeAll { $0.light.alpha <= 0 }
+        g.lanes.removeAll { $0.light.alpha <= 0 }
+        return g
+    }
+
+    /// Discs under their hitters while a read can still change, or is being played.
+    private static func reads(_ s: GameState, _ at: GameState, _ ownership: HumanOwnership, _ choice: ActionPad.Choice?,
+                              _ time: Double, _ pop: Float) -> [GlowState.Lane] {
+        guard let side = ownership.localSide, let c = s.pending, c.team == side.other, let kind = c.kind else { return [] }
+        let blocking = ownership.open.values.contains { $0.kind == .block }
+        guard [.receive, .dig, .set].contains(kind) || kind == .attack && blocking else { return [] }
+        let pointed = choice?.kind == .block ? choice : nil
+        return hitters(AimPad.reads(s, against: c.team)).compactMap { id in
+            guard let p = floor(id, at, s) else { return nil }
+            let lit: Lit = id == pointed?.hitter ? .pushed : .no
+            return GlowState.Lane(hitter: id, from: p, to: p, light: light(lit, time: time, faint: laneFaint, pop: pop))
+        }
+    }
+
+    // MARK: Players
+
+    /// In a fixed order, so each keeps its drawing.
+    private static func hitters(_ map: [PadDirection: AthleteID]) -> [AthleteID] {
+        PadDirection.allCases.compactMap { map[$0] }
+    }
+
+    private static func floor(_ id: AthleteID, _ at: GameState, _ s: GameState) -> Vec2? {
+        at.motion[id]?.pos ?? s.motion[id]?.pos
+    }
+
+    /// Their front-row players a tool from `side` goes off: all who are lined up with where the ball
+    /// will be met or on their way there, or the nearest one when nobody is.
+    private static func blockers(against side: TeamSide, _ s: GameState, _ at: GameState) -> [AthleteID] {
+        let team = side.other, lineup = at.lineups[team.rawValue]
+        let l = s.ball.map { LocalFrame.toLocal($0.position(at: $0.endTime).xz, team: team).l } ?? 0
+        let front = [Zone.z4, .z3, .z2].map { lineup.occupant($0, isServing: at.isServing(team)) }
+            .compactMap { id in at.motion[id].map { (id: id, m: $0) } }
+        func off(_ p: Vec2) -> Float { abs(LocalFrame.toLocal(p, team: team).l - l) }
+        func isLinedUp(_ p: Vec2) -> Bool {
+            LocalFrame.toLocal(p, team: team).d <= blockDepth && off(p) <= Tuning.blockLinedUp + 0.05
+        }
+        let up = front.filter { isLinedUp($0.m.pos) || isLinedUp($0.m.goal) }
+        return up.isEmpty ? front.min { off($0.m.pos) < off($1.m.pos) }.map { [$0.id] } ?? [] : up.map(\.id)
+    }
+
+    /// How far off the net SpikeCore still counts a blocker.
+    private static let blockDepth: Float = 1.2
+
+    /// Where a blocker's hands are when they're up, right over their head.
+    private static func hands(_ id: AthleteID, _ at: GameState) -> Vec3 {
+        guard let m = at.motion[id] else { return Vec3(x: 0, y: 0, z: 0) }
+        let head = at.rosters[id.team.rawValue][id].heightM + m.height(atTick: at.tick)
+        return Vec3(x: m.pos.x, y: head + 0.2, z: m.pos.z)
     }
 }

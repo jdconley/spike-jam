@@ -3,22 +3,28 @@ public struct HumanPlay: Equatable, Sendable {
     public var grade: Grade
     /// The timing the touch plays with (`TouchContext.timing`).
     public var timing: Float
-    /// Where a serve or attack is aimed: a world point on the other court's
-    /// floor.
+    /// Where a serve, attack or dump is aimed: a world point on the other
+    /// court's floor.
     public var aim: Vec2?
     /// The hitter a set goes to; nil leaves the choice to the AI setter.
     public var hitter: AthleteID?
-    /// A float serve (a quick tap tossed it): softer, and it moves, so it's
-    /// tougher to pass.
-    public var float: Bool
+    /// How a serve or attack is struck.
+    public var shot: Shot
+    /// The setter dumps instead of setting.
+    public var dump: Bool
 
-    public init(grade: Grade, timing: Float? = nil, aim: Vec2? = nil, hitter: AthleteID? = nil, float: Bool = false) {
+    public init(grade: Grade, timing: Float? = nil, aim: Vec2? = nil, hitter: AthleteID? = nil, shot: Shot = .power,
+                dump: Bool = false) {
         self.grade = grade
         self.timing = timing ?? grade.quality
-        self.aim = aim
+        self.aim = HumanTouch.usable(aim)
         self.hitter = hitter
-        self.float = float
+        self.shot = shot
+        self.dump = dump
     }
+
+    /// On a serve, a float: softer, and it moves, so it's tougher to pass.
+    public var float: Bool { shot != .power }
 }
 
 /// A human's touch (spec §4.2): their inputs graded by `TimingJudge`, then
@@ -26,15 +32,13 @@ public struct HumanPlay: Equatable, Sendable {
 /// athlete's traits still count but the difficulty and the catch-up never do.
 /// Each kind reads its own gesture:
 /// - serve: the press starts the toss; the release is judged against the
-///   toss's contact moment (`Tuning.tossSeconds` after the press) and aims
-///   the serve. A release within `floatTap` of the press (or a tap) tosses a
-///   float instead: the next release (the second tap, on their court) is the
-///   contact, judged the same way and aimed where it lands. A toss nobody
+///   toss's contact moment (`Tuning.tossSeconds` after the press), aims the
+///   serve, and its shot makes it a jump serve or a float. A toss nobody
 ///   strikes in time is WAY LATE.
 /// - pass and dig: the tap.
-/// - set: the `setTo` hitter (or a tap, for the AI's choice) and its timing.
-/// - attack: the release's timing and aim; an aim within `tipZone` of the
-///   net is a tip.
+/// - set: the `setTo` hitter (or a tap, for the AI's choice) and its timing,
+///   or the dump's timing and aim.
+/// - attack: the release's timing, aim and shot.
 /// - block: the jump starts at the input and its peak is judged against
 ///   the attack (`Rally` does this as the input arrives).
 /// A miss (no input in time) always errs.
@@ -56,7 +60,7 @@ public enum HumanTouch {
         case .set?:
             return inputs.first {
                 switch $0.action {
-                case .setTo, .tap: true
+                case .setTo, .tap, .dump: true
                 default: false
                 }
             }
@@ -72,40 +76,28 @@ public enum HumanTouch {
         }
     }
 
-    /// A serve toss read from its owner's inputs: when it went up, whether
-    /// it's a float, and the input that strikes it, if any yet.
+    /// A serve toss read from its owner's inputs: when it went up, and the
+    /// input that strikes it, if any yet.
     public struct Toss: Equatable, Sendable {
-        /// The press (or tap) that tossed it.
+        /// The press that tossed it.
         public var start: PlayerInput
-        public var float: Bool
         public var strike: PlayerInput?
 
         /// When the ball reaches the contact point.
         public var contactTime: Double { HumanTouch.apexTime(pressTime: start.time) }
     }
 
-    /// The serve toss in `inputs`, if it's up. A tap, or a press let go
-    /// within `floatTap`, tosses a float, which the next release strikes; a
-    /// held press is struck by its release.
+    /// The serve toss in `inputs`, if it's up: the press tosses it and the
+    /// first release after that strikes it.
     public static func toss(_ inputs: [PlayerInput]) -> Toss? {
         guard let start = press(inputs) else { return nil }
-        let releases = inputs.filter { if case .release = $0.action { $0.time >= start.time } else { false } }
-        if case .tap = start.action { return Toss(start: start, float: true, strike: releases.first) }
-        guard let first = releases.first else { return Toss(start: start, float: false, strike: nil) }
-        if first.time - start.time < Tuning.floatTap {
-            return Toss(start: start, float: true, strike: releases.dropFirst().first)
-        }
-        return Toss(start: start, float: false, strike: first)
+        let strike = inputs.first { if case .release = $0.action { $0.time >= start.time } else { false } }
+        return Toss(start: start, strike: strike)
     }
 
-    /// The serve toss's first press (or tap).
+    /// The serve toss's press.
     static func press(_ inputs: [PlayerInput]) -> PlayerInput? {
-        inputs.first {
-            switch $0.action {
-            case .press, .tap: true
-            default: false
-            }
-        }
+        inputs.first { if case .press = $0.action { true } else { false } }
     }
 
     /// When the serve toss reaches the contact point for a press at
@@ -125,24 +117,24 @@ public enum HumanTouch {
     /// input, except a serve toss nobody struck, which is WAY LATE.
     public static func play(for c: PendingContact, inputs: [PlayerInput]) -> HumanPlay {
         if c.kind == .serve, let toss = toss(inputs) {
-            guard let hit = toss.strike else { return HumanPlay(grade: .wayLate, float: toss.float) }
-            let grade = TimingJudge.grade(inputTime: hit.time, contactTime: toss.contactTime)
-            var aim: Vec2?
-            if case .release(_, let a) = hit.action { aim = a }
-            return HumanPlay(grade: grade, aim: aim, float: toss.float)
+            guard let hit = toss.strike, case .release(_, let aim, let shot) = hit.action else {
+                return HumanPlay(grade: .wayLate)
+            }
+            return HumanPlay(grade: TimingJudge.grade(inputTime: hit.time, contactTime: toss.contactTime), aim: aim, shot: shot)
         }
         guard let hit = striking(c, inputs: inputs) else { return HumanPlay(grade: .miss) }
         let grade = TimingJudge.grade(inputTime: hit.time, contactTime: contactTime(c, inputs: inputs))
         switch hit.action {
-        case .release(_, let aim): return HumanPlay(grade: grade, aim: aim)
+        case .release(_, let aim, let shot): return HumanPlay(grade: grade, aim: aim, shot: shot)
         case .setTo(_, let hitter): return HumanPlay(grade: grade, hitter: hitter)
+        case .dump(_, let aim): return HumanPlay(grade: grade, aim: aim, shot: .tip, dump: true)
         default: return HumanPlay(grade: grade)
         }
     }
 
     /// Rolls a human's touch: the touch model with the play's timing, then
     /// the gesture's own rules (a miss errs, a float is safe, the aim and
-    /// the tip are the human's).
+    /// the shot are the human's).
     public static func result(_ play: HumanPlay, _ c: TouchContext, rng: inout SeededRNG, settings: MatchSettings) -> TouchResult {
         var context = c
         context.timing = play.timing
@@ -170,22 +162,33 @@ public enum HumanTouch {
                 r.target = TouchModel.serveTarget(quality: r.quality, receiving: team.other, rng: &rng)
             }
         case .attack:
-            guard let aim = play.aim else {
-                // Struck without an aim (a tap): a swing, never a tip.
-                r.tip = false
-                if r.error == nil { r.power = TouchModel.attackPower(quality: r.quality, game: game, onFire: c.onFire) }
-                return r
+            let swing = TouchModel.attackPower(quality: r.quality, game: game, onFire: c.onFire)
+            r.tip = play.shot == .tip || play.shot == .roll
+            r.power = switch play.shot {
+            case .power: swing
+            case .tip: Tuning.tipPower
+            case .roll: Tuning.rollPower
+            case .tool: swing * Tuning.toolPower
             }
-            let defending = team.other
-            r.tip = LocalFrame.toLocal(aim, team: defending).d < Tuning.tipZone
-            r.power = r.tip ? Tuning.tipPower : TouchModel.attackPower(quality: r.quality, game: game, onFire: c.onFire)
-            guard r.error == nil else { return r }
-            r.target = aimed(aim, at: defending, quality: r.quality, noise: Tuning.aimNoise * (1 - r.quality) * (r.tip ? 0.5 : 1),
-                             depth: 0.5...8.6, width: 4.3, rng: &rng).atHeight(0)
+            // A tip or a roll only reaches so deep; a dump goes anywhere.
+            let deepest: Float = switch play.shot {
+            case .tip where !play.dump: Tuning.tipDepth
+            case .roll: Tuning.rollDepth
+            default: 8.6
+            }
+            // Without an aim the rally picks the spot, as for the AI.
+            guard r.error == nil, let aim = play.aim else { return r }
+            r.target = aimed(aim, at: team.other, quality: r.quality, noise: Tuning.aimNoise * (1 - r.quality) * (r.tip ? 0.5 : 1),
+                             depth: 0.5...deepest, width: 4.3, rng: &rng).atHeight(0)
         default:
             break
         }
         return r
+    }
+
+    /// `aim`, unless it isn't a place at all: a client can send anything.
+    static func usable(_ aim: Vec2?) -> Vec2? {
+        aim.flatMap { $0.x.isFinite && $0.z.isFinite ? $0 : nil }
     }
 
     /// `aim` kept on `team`'s court and wandering up to `noise` metres.
@@ -201,14 +204,17 @@ public enum HumanTouch {
 
     /// Contact `c` rolled as its owner's touch from `inputs`, as the rally
     /// rolls it: the ball coming in is the contact's, and an attack counts
-    /// the blockers lined up where the ball is now.
+    /// the blockers lined up where the ball is now (where its flight ended, once
+    /// it's over).
     public static func resolve(_ c: PendingContact, inputs: [PlayerInput], _ s: inout GameState) -> TouchResult {
         guard let kind = c.kind, let athlete = c.athlete else {
             return TouchResult(quality: 0, error: nil, power: 0, target: nil, tip: false)
         }
         let play = play(for: c, inputs: inputs)
         var blockers = 0
-        if kind == .attack, let ball = s.ball { blockers = Rally.blockersAligned(s, at: ball.position(at: s.time), defending: c.team.other) }
+        if kind == .attack, let ball = s.ball {
+            blockers = Rally.blockersAligned(s, at: ball.position(at: min(s.time, ball.endTime)), defending: c.team.other)
+        }
         let context = Rally.context(kind, athlete, s, timing: play.timing, quality: c.quality, power: c.power,
                                     slack: c.slack, blockers: blockers)
         return result(play, context, rng: &s.rng, settings: s.settings)

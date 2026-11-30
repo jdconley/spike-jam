@@ -43,7 +43,8 @@ public enum Wire {
     public static let maxPacket = 1200
     /// The protocol version guests say hello with.
     /// 2: disputes with the referee (`Phase.dispute`, `DynamicState.disputes`).
-    public static let version = 2
+    /// 3: shots and the dump (`InputAction.release`, `.dump`), and `RallyNotes.tool`.
+    public static let version = 3
 
     public static func encode(_ m: Message) throws -> Data {
         Data([format] + (try BinaryEncoder().encode(m)))

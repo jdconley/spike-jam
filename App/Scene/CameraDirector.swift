@@ -55,12 +55,14 @@ struct CameraShot: Equatable, Sendable {
     }
 }
 
-/// Picks and moves the camera (spec §4.4): behind the server for your own team's serve, behind
-/// your own back line when the other team serves (the serve comes at you, until your pass),
-/// swooping on attacks, a wide sideline shot otherwise, and a punch-in on the last moments of a
-/// kill or a stuff. With nobody playing (`-demo autoplay`) every serve is from behind the server.
-/// During the local player's aimed touches (`LocalOwnership.aimWindow`) the other team's court
-/// stays in view, because that's where you aim.
+/// Picks and moves the camera (thumb controls design §2). In a match a person plays it's behind
+/// their team for everything: their serve, the other team's serve coming at them, and the whole
+/// rally whoever has the ball. Those shots are one family, all looking exactly the same way and
+/// only sliding and closing in with the play, so "up" on screen always means over the net. The
+/// last moments of a kill or a stuff get a punch-in, and the huddle and an argument their own shots.
+///
+/// With nobody playing (`-demo autoplay`) it's the TV look (spec §4.4): behind the server,
+/// swooping on attacks, and a wide sideline shot otherwise.
 ///
 /// `shot(for:events:)` is the shot a state calls for; `frame(for:events:dt:)` eases the camera
 /// toward it, cuts to the serve, and shakes it on kills. The slow motion itself is the
@@ -68,7 +70,7 @@ struct CameraShot: Equatable, Sendable {
 @MainActor
 final class CameraDirector {
     enum Kind: Equatable, Sendable {
-        case wide, serve, receive, swoop, killFinish, huddle, dispute
+        case wide, serve, receive, behind, swoop, killFinish, huddle, dispute
     }
 
     /// The whole court from high on the near sideline, home on the left.
@@ -77,14 +79,16 @@ final class CameraDirector {
     var ownership: any LocalOwnership
     /// The viewport's width over height. Landscape phones run from 1.78 (SE) to 2.17 (17 Pro).
     var aspect: Float = 2.17
-    /// Where the HUD leaves the court clear during the local player's aimed touches, as the
-    /// highest and lowest NDC y their court may reach (Review Focus 5). `HUDLayout` sets them for
-    /// the view's size.
+    /// Where the HUD leaves the court clear. `HUDLayout` sets them for the view's size.
     var aimBands = AimBands()
 
     struct AimBands: Equatable, Sendable {
+        /// The highest NDC y the court you aim on may reach, under the top band.
         var top: Float = 0.92
+        /// How far below the view's middle it may reach, above the corner hints.
         var bottom: Float = 0.78
+        /// How far below the middle your server may reach, above the thumbs' room.
+        var thumbs: Float = 0.78
     }
     /// The shot drawn last frame.
     private(set) var current: CameraShot = CameraDirector.wideSideline
@@ -125,29 +129,10 @@ final class CameraDirector {
                 return (.killFinish, shot)
             }
             finish = nil
-            if let p = s.pending, p.kind == .serve {
-                // A human's serve clock: the line-ups are set and the server waits for the toss.
-                return serveOrReceive(s)
-            }
-            if let p = s.pending, p.kind == .attack {
-                return (.swoop, swoopShot(attacking: p.team, contact: landingSpot(s) ?? contactGuess(p, s),
-                                          aiming: ownership.aimWindow(in: s) == .attack))
-            }
-            if let hitter = s.lastTouch, isAttackInFlight(s), let from = s.ball?.p0 {
-                // The block and the dig, still from behind the hitter.
-                return (.swoop, swoopShot(attacking: hitter.team, contact: [from.x, from.y, from.z]))
-            }
-            if isServeFlight(s), let local = ownership.localSide, local != s.score.serving {
-                // Their serve coming at you, until your pass.
-                return (.receive, receiveShot(s, local: local))
-            }
-            if isServeApproaching(s) {
-                return (.serve, serveShot(s))
-            }
-            return (.wide, Self.wideSideline)
+            return ownership.localSide.map { playedRally(s, local: $0) } ?? watchedRally(s)
         case .deadBall:
             if let finish { return (.killFinish, finish) }
-            return (.wide, Self.wideSideline)
+            return betweenPlays(s)
         case .huddle:
             finish = nil
             // The huddle on the court: looking down over your own half, where you tap a player.
@@ -157,11 +142,43 @@ final class CameraDirector {
             finish = nil
             // A player arguing with the first referee: the two of them, close.
             if let d = s.disputes.current { return (.dispute, disputeShot(s, d)) }
-            return (.wide, Self.wideSideline)
+            return betweenPlays(s)
         default:
             finish = nil
-            return (.wide, Self.wideSideline)
+            return betweenPlays(s)
         }
+    }
+
+    /// A rally `local` plays in: the serve until it's over the net, theirs until your pass, then
+    /// behind your team whoever has the ball.
+    private func playedRally(_ s: GameState, local: TeamSide) -> (kind: Kind, shot: CameraShot) {
+        if s.pending?.kind == .serve { return serveOrReceive(s) }
+        let focus = landingSpot(s)
+        let mine = s.score.serving == local
+        if isServeFlight(s), !mine || isServeApproaching(s) {
+            return (mine ? .serve : .receive, behindShot(s, local: local, focus: focus))
+        }
+        return (.behind, behindShot(s, local: local, focus: focus))
+    }
+
+    /// A rally nobody plays in.
+    private func watchedRally(_ s: GameState) -> (kind: Kind, shot: CameraShot) {
+        if let p = s.pending, p.kind == .serve { return serveOrReceive(s) }
+        if let p = s.pending, p.kind == .attack {
+            return (.swoop, swoopShot(attacking: p.team, contact: landingSpot(s) ?? contactGuess(p, s)))
+        }
+        if let hitter = s.lastTouch, isAttackInFlight(s), let from = s.ball?.p0 {
+            // The block and the dig, still from behind the hitter.
+            return (.swoop, swoopShot(attacking: hitter.team, contact: [from.x, from.y, from.z]))
+        }
+        if isServeApproaching(s) { return (.serve, serveShot(s)) }
+        return (.wide, Self.wideSideline)
+    }
+
+    /// Between rallies, and after the last one.
+    private func betweenPlays(_ s: GameState) -> (kind: Kind, shot: CameraShot) {
+        guard let local = ownership.localSide else { return (.wide, Self.wideSideline) }
+        return (.behind, behindShot(s, local: local, focus: nil))
     }
 
     /// The argument: a two-shot from the arguer's side of the court, low and close, of them and
@@ -182,12 +199,110 @@ final class CameraDirector {
                             aspect: aspect, edge: 0.8, top: 0.75, bottom: 0.85)
     }
 
-    /// The serve as the local player sees it: from behind the server when it's their own team's
-    /// (or nobody plays), from behind their own back line when the other team serves.
-    private func serveOrReceive(_ s: GameState) -> (kind: Kind, shot: CameraShot) {
-        if let local = ownership.localSide, local != s.score.serving { return (.receive, receiveShot(s, local: local)) }
-        return (.serve, serveShot(s))
+    // MARK: Behind your team
+
+    /// How steeply the camera behind your team looks down, in degrees: high enough to see their
+    /// floor over the net, low enough that a high set stays on screen.
+    static let behindPitch: Float = 36
+    /// How far it stands from the spot it looks at. Far, with a long lens, so the court's lines
+    /// hardly lean and their side isn't small.
+    static let behindDistance: Float = 30
+    /// How much of the play's distance off the middle the camera slides along, and at most.
+    static let behindSlide: Float = 0.14
+    static let behindSlideLimit: Float = 0.6
+    /// Your back line's usual depth and a usual set's height, always kept in view, so the shot only
+    /// moves for something further out.
+    static let behindDepth: Float = 7.6
+    static let behindLoft: Float = 4.2
+    /// Where your six's feet and the ball may reach, in NDC y: just inside the bottom and the top.
+    static let behindFeet: Float = 0.95
+    static let behindBall: Float = 0.94
+
+    /// The camera behind `local`'s team: their court over the net, under the top band and above the
+    /// corner hints; all six of `local`'s players; and the ball's whole flight. It always looks the
+    /// same way (straight over the net, `behindPitch` down) and only slides toward `focus`, the spot
+    /// the play is going to, and comes closer when everyone is.
+    func behindShot(_ s: GameState, local: TeamSide, focus: SIMD3<Float>?) -> CameraShot {
+        let dir = local.dir
+        /// A point, and how far above (+) or below (−) the middle of the view it may land.
+        var limits: [(p: SIMD3<Float>, up: Float, down: Float)] = []
+        func keep(_ p: SIMD3<Float>, up: Float = CameraDirector.behindBall, down: Float = CameraDirector.behindFeet) {
+            limits.append((p, up, down))
+        }
+        for c in Self.courtCorners(local.other) {
+            keep(c, up: min(aimBands.top, Self.behindBall), down: min(aimBands.bottom, Self.behindFeet))
+        }
+        keep([-dir * Self.behindDepth, 0, 0])
+        keep([-dir, Self.behindLoft, 0])
+        // Your six, feet to head (and up, when they jump).
+        for (_, id) in s.lineups[local.rawValue].onCourt(isServing: s.isServing(local)) {
+            guard let m = s.motion[id] else { continue }
+            let feet = m.height(atTick: s.tick)
+            keep([m.pos.x, feet, m.pos.z])
+            keep([m.pos.x, feet + s.rosters[local.rawValue][id].heightM, m.pos.z])
+        }
+        // The server and the toss, before it's struck. Your own stands clear of your thumbs.
+        if isServeComing(s) {
+            let (p, side) = server(s)
+            let toss = SceneMapping.tossContact(p, team: side, game: s.settings.gameType) + [0, 0.3, 0]
+            keep(toss)
+            if side == local { keep([p.x, 0.7, p.z], down: min(aimBands.thumbs, Self.behindFeet)) }
+        }
+        // The ball's flight, so the shot is ready for its top before it gets there, and as far past
+        // its end as a late touch lets it go. A ball shanked far off the court is let go.
+        if let f = s.ball, s.phase == .rally {
+            let span = f.endTime + Tuning.graceWindow - f.startTime
+            for k in 0...8 {
+                let p = f.position(at: f.startTime + span * Double(k) / 8)
+                keep([min(max(p.x, -11), 11), min(max(p.y, 0), 7), min(max(p.z, -6.5), 6.5)], down: 1)
+            }
+        }
+        let slide = min(max((focus?.z ?? 0) * Self.behindSlide, -Self.behindSlideLimit), Self.behindSlideLimit)
+        return Self.behind(dir: dir, slide: slide, limits: limits, aspect: aspect)
     }
+
+    /// The shot from behind the team facing `dir`, closest in, that keeps each point within its
+    /// limits. Its direction is fixed: what it finds is how far up the court it looks, where the
+    /// highest and the lowest points need the same width of view, and that width.
+    private static func behind(dir: Float, slide: Float, limits: [(p: SIMD3<Float>, up: Float, down: Float)],
+                               aspect: Float) -> CameraShot {
+        let pitch = behindPitch * .pi / 180
+        let back = SIMD3<Float>(-dir * cosf(pitch), sinf(pitch), 0) * behindDistance
+        /// The view half-width (a tangent) the top, the bottom and the sides need, looking at `x`.
+        func needs(_ x: Float) -> (shot: CameraShot, up: Float, down: Float, side: Float) {
+            let target = SIMD3<Float>(x * dir, 0, slide)
+            let shot = CameraShot(position: target + back, target: target, fov: 90)
+            let b = shot.basis
+            var up: Float = 0, down: Float = 0, side: Float = 0
+            for l in limits {
+                let d = l.p - shot.position
+                let z = max(simd_dot(d, b.forward), 1)
+                let y = simd_dot(d, b.up) / z
+                up = max(up, y / l.up)
+                down = max(down, -y / l.down)
+                side = max(side, abs(simd_dot(d, b.right)) / (z * aspect * 0.95))
+            }
+            return (shot, up, down, side)
+        }
+        var lo: Float = -8, hi: Float = 8
+        for _ in 0..<20 {
+            let mid = (lo + hi) / 2
+            let n = needs(mid)
+            if n.up > n.down { lo = mid } else { hi = mid }
+        }
+        let n = needs((lo + hi) / 2)
+        var shot = n.shot
+        shot.fov = min(2 * atanf(max(n.up, n.down, n.side)) * 180 / .pi, 60)
+        return shot
+    }
+
+    /// The serve: from behind your team, whoever serves, or behind the server when nobody plays.
+    private func serveOrReceive(_ s: GameState) -> (kind: Kind, shot: CameraShot) {
+        guard let local = ownership.localSide else { return (.serve, serveShot(s)) }
+        return (local == s.score.serving ? .serve : .receive, behindShot(s, local: local, focus: nil))
+    }
+
+    // MARK: The other shots
 
     /// The serving side's server: where they stand, and their side.
     private func server(_ s: GameState) -> (pos: Vec2, side: TeamSide) {
@@ -196,32 +311,14 @@ final class CameraDirector {
         return (s.motion[server]?.pos ?? LocalFrame.toWorld(Formations.serverSpot, team: side), side)
     }
 
-    /// High behind the server, over their shoulder, at the other court: the server from about the
-    /// knees up and the toss's contact point stay on screen (above the switch strip), and
-    /// their court opens up over the net, where you aim.
+    /// With nobody playing: high behind the server, over their shoulder, at the other court.
     func serveShot(_ s: GameState) -> CameraShot {
         let (p, side) = server(s)
         let dir = side.dir
         let shot = CameraShot(position: [p.x - dir * 8, 8, p.z * 0.6], target: [-dir * 1, 0, p.z * 0.15], fov: 30)
         let toss = SceneMapping.tossContact(p, team: side, game: s.settings.gameType)
         let body: [SIMD3<Float>] = [[p.x, 0.7, p.z], toss + [0, 0.3, 0]]
-        // Your own serve keeps clear of the HUD from the line-ups on, so the server is never under
-        // the switch strip.
-        let yours = ownership.localSide == side
-        return fit(shot, Self.courtCorners(side.other) + body, aiming: yours || ownership.aimWindow(in: s) == .serve)
-    }
-
-    /// Their serve, from high behind `local`'s back line, looking across the net at the server:
-    /// the serve flies at you. Your passers' half of the court and the server with their toss
-    /// stay on screen.
-    func receiveShot(_ s: GameState, local: TeamSide) -> CameraShot {
-        let (p, side) = server(s)
-        let dir = local.dir
-        let shot = CameraShot(position: [-dir * 16, 7.5, p.z * 0.3], target: [dir * 2, 0, p.z * 0.4], fov: 34)
-        let toss = SceneMapping.tossContact(p, team: side, game: s.settings.gameType)
-        let mine: [SIMD3<Float>] = [[-dir * 6, 0, -Court.halfWidth], [-dir * 6, 0, Court.halfWidth],
-                                    [0, 0, -Court.halfWidth], [0, 0, Court.halfWidth]]
-        return shot.fitting(mine + [[p.x, 0, p.z], toss + [0, 0.3, 0]], aspect: aspect)
+        return shot.fitting(Self.courtCorners(side.other) + body, aspect: aspect)
     }
 
     /// The huddle (radial huddle design): a high three-quarter view over `local`'s half from
@@ -240,19 +337,13 @@ final class CameraDirector {
         return shot.fitting(points, aspect: aspect, edge: 0.9, top: min(aimBands.top, 0.92) - 0.06, bottom: 0.88)
     }
 
-    /// Low behind the hitter on their side, toward the near sideline, looking over the net at the
-    /// court they hit into, with the contact point in view.
-    func swoopShot(attacking side: TeamSide, contact: SIMD3<Float>, aiming: Bool = false) -> CameraShot {
+    /// With nobody playing: low behind the hitter on their side, toward the near sideline, looking
+    /// over the net at the court they hit into, with the contact point in view.
+    func swoopShot(attacking side: TeamSide, contact: SIMD3<Float>) -> CameraShot {
         let dir = side.dir
         let shot = CameraShot(position: [contact.x - dir * 7.0, 4.6, contact.z * 0.45 + 3.2],
                               target: [dir * 3.8, 0.8, contact.z * 0.25], fov: 44)
-        return fit(shot, Self.courtCorners(side.other) + [contact], aiming: aiming)
-    }
-
-    /// `shot` widened to show `points`; while the local player aims, clear of the HUD's bands.
-    private func fit(_ shot: CameraShot, _ points: [SIMD3<Float>], aiming: Bool) -> CameraShot {
-        guard aiming else { return shot.fitting(points, aspect: aspect) }
-        return shot.fitting(points, aspect: aspect, top: min(aimBands.top, 0.92), bottom: min(aimBands.bottom, 0.78))
+        return shot.fitting(Self.courtCorners(side.other) + [contact], aspect: aspect)
     }
 
     /// The punch-in on where a kill or a stuff comes down, from the hitter's side.
@@ -288,6 +379,12 @@ final class CameraDirector {
         return !isServeFlight(s)
     }
 
+    /// The server has the ball, or has tossed it.
+    private func isServeComing(_ s: GameState) -> Bool {
+        if case .preServe = s.phase { return true }
+        return s.phase == .rally && s.pending?.kind == .serve
+    }
+
     /// The serve is in the air and hasn't crossed the net yet.
     private func isServeApproaching(_ s: GameState) -> Bool {
         guard isServeFlight(s), let f = s.ball else { return false }
@@ -301,9 +398,31 @@ final class CameraDirector {
 
     // MARK: Moving the camera
 
+    /// The most a shot may turn the view and still be eased to, in degrees. Past it, the camera
+    /// would swing round through nothing, so it cuts.
+    static let easedTurn: Float = 40
+
+    /// Whether going from the drawn shot to `want`, of kind `next`, is a cut.
+    private func cuts(to next: Kind, _ want: CameraShot) -> Bool {
+        guard next != kind else { return false }
+        switch next {
+        case .dispute:
+            return true
+        case .serve, .receive, .behind:
+            // Within the family it glides. From anywhere else it's behind you at once, so you're
+            // never asked to aim while it moves.
+            return ownership.localSide == nil || ![.serve, .receive, .behind].contains(kind)
+        case .killFinish, .huddle:
+            // Your own kill is a glide ahead; theirs is seen from their side.
+            return ownership.localSide != nil && simd_dot(current.basis.forward, want.basis.forward) < cosf(Self.easedTurn * .pi / 180)
+        case .swoop, .wide:
+            return false
+        }
+    }
+
     /// The camera for this frame: eased toward `shot(for:events:)` by `dt` seconds of
-    /// presentation time (so slow motion slows it too), cut straight to the serve, and shaken on
-    /// a kill or a stuff.
+    /// presentation time (so slow motion slows it too), cut where easing would swing it, and shaken
+    /// on a kill or a stuff.
     func frame(for s: GameState, events: [GameEvent], dt: Double) -> CameraShot {
         clock += dt
         for e in events {
@@ -312,13 +431,14 @@ final class CameraDirector {
             }
         }
         let (next, want) = pick(s, events)
-        if (next == .serve || next == .receive || next == .dispute) && kind != next {
+        if cuts(to: next, want) {
             current = want
         } else {
             let rate: Double = switch next {
             case .swoop: 4.5
             case .killFinish: 5
             case .serve, .receive: 4
+            case .behind: 3.6
             case .wide: 2.4
             case .huddle: 2.2
             case .dispute: 3

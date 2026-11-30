@@ -105,56 +105,69 @@ private func attackContext(_ s: GameState, team: TeamSide = .home) -> TouchConte
     return Rally.context(.attack, hitter, s, timing: 1, quality: 0.8, power: 0, slack: 1, blockers: 1)
 }
 
-@Test func tipNearNet() {
+@Test func shotIsTheThumbs() {
+    // The shot decides what an attack is, wherever it's aimed.
     let s = homeHuman()
     var rng = SeededRNG(seed: 5)
-    var tips = 0, swings = 0
+    var landed: [Shot: Int] = [:]
     for i in 0..<100 {
         let l = Float(i % 9) - 4
-        let near = LocalFrame.toWorld(LocalSpot(d: 1.4, l: l), team: .away)
-        let deep = LocalFrame.toWorld(LocalSpot(d: 6.5, l: l), team: .away)
-        let t = HumanTouch.result(HumanPlay(grade: .perfect, aim: near), attackContext(s), rng: &rng, settings: s.settings)
-        let d = HumanTouch.result(HumanPlay(grade: .perfect, aim: deep), attackContext(s), rng: &rng, settings: s.settings)
-        #expect(t.tip && !d.tip)
-        #expect(abs(near.x) < 2.4)
-        if t.error == nil { tips += 1; #expect(t.power == Tuning.tipPower) }
-        if d.error == nil { swings += 1; #expect(d.power > Tuning.tipPower) }
-        // The ball goes about where it was aimed.
-        if let target = d.target { #expect((target.xz - deep).length < 1.5) }
+        for d: Float in [1.4, 6.5] {
+            let aim = LocalFrame.toWorld(LocalSpot(d: d, l: l), team: .away)
+            for shot in [Shot.power, .tip, .roll, .tool] {
+                let r = HumanTouch.result(HumanPlay(grade: .perfect, aim: aim, shot: shot), attackContext(s), rng: &rng,
+                                          settings: s.settings)
+                #expect(r.tip == (shot == .tip || shot == .roll))
+                guard r.error == nil else { continue }
+                landed[shot, default: 0] += 1
+                // The ball goes about where it was aimed, as deep as the shot can.
+                let reach = shot == .tip ? Tuning.tipDepth : shot == .roll ? Tuning.rollDepth : 9
+                let reached = LocalFrame.toWorld(LocalSpot(d: min(d, reach), l: l), team: .away)
+                #expect((r.target!.xz - reached).length < 1.5)
+                switch shot {
+                case .power: #expect(r.power > 0.6)
+                case .tip: #expect(r.power == Tuning.tipPower)
+                case .roll: #expect(r.power == Tuning.rollPower && r.power > Tuning.tipPower)
+                case .tool: #expect(r.power > Tuning.rollPower && r.power < 0.6)
+                }
+            }
+        }
     }
-    #expect(tips > 80 && swings > 80)
+    for shot in [Shot.power, .tip, .roll, .tool] { #expect(landed[shot]! > 160, "\(shot)") }
 }
 
-@Test func floatTossThenTap() {
+@Test func floatIsTheReleasesShot() {
     let s = homeHuman()
     let server = s.lineups[TeamSide.home.rawValue].server()
     let c = PendingContact(kind: .serve, team: .home, athlete: server, tick: 1000, id: ContactID(raw: 9), owner: h1)
     func input(_ tick: Int, _ a: InputAction) -> PlayerInput { PlayerInput(human: h1, tick: tick, offset: 0.002, action: a) }
     let contactTick = 700 + Int(Tuning.tossSeconds * 60)
     let spot = LocalFrame.toWorld(LocalSpot(d: 6, l: -2), team: .away)
-    // A press and a release 0.1 s later tosses a float; nothing strikes it yet.
-    let tossed = [input(700, .press(contact: c.id)), input(706, .release(contact: c.id, aim: nil))]
+    // A press tosses it, and nothing strikes it yet. A tap isn't a toss.
+    let tossed = [input(700, .press(contact: c.id))]
+    #expect(HumanTouch.toss(tossed)?.strike == nil && HumanTouch.toss(tossed) != nil)
     #expect(HumanTouch.striking(c, inputs: tossed) == nil)
-    #expect(HumanTouch.toss(tossed)?.float == true)
-    // The second tap on their court is the contact: judged like any serve, and aimed.
-    let float = HumanTouch.play(for: c, inputs: tossed + [input(contactTick, .release(contact: c.id, aim: spot))])
-    #expect(float.float && float.grade == .perfect && float.aim == spot)
-    let early = HumanTouch.play(for: c, inputs: tossed + [input(contactTick - 12, .release(contact: c.id, aim: spot))])
-    #expect(early.float && early.grade == .early)
-    // A tap tosses a float too.
-    #expect(HumanTouch.play(for: c, inputs: [input(700, .tap(contact: c.id)),
-                                             input(contactTick, .release(contact: c.id, aim: spot))]).grade == .perfect)
-    // No second tap: as late as can be.
-    #expect(HumanTouch.play(for: c, inputs: tossed) == HumanPlay(grade: .wayLate, float: true))
-    // Held to the contact: a timed serve.
-    let timed = HumanTouch.play(for: c, inputs: [input(700, .press(contact: c.id)), input(contactTick, .release(contact: c.id, aim: spot))])
-    #expect(!timed.float && timed.grade == .perfect)
+    #expect(HumanTouch.toss([input(700, .tap(contact: c.id))]) == nil)
+    // Any shot but power is a float; power is a jump serve. Each is judged and aimed.
+    func serve(_ tick: Int, _ shot: Shot) -> HumanPlay {
+        HumanTouch.play(for: c, inputs: tossed + [input(tick, .release(contact: c.id, aim: spot, shot: shot))])
+    }
+    for shot in [Shot.tip, .roll, .tool] {
+        #expect(serve(contactTick, shot).float && serve(contactTick, shot).grade == .perfect && serve(contactTick, shot).aim == spot)
+    }
+    let float = serve(contactTick, .tip), jump = serve(contactTick, .power)
+    #expect(serve(contactTick - 12, .tip).float && serve(contactTick - 12, .tip).grade == .early)
+    #expect(!jump.float && jump.grade == .perfect && jump.aim == spot)
+    // A quick release is the strike too, as early as can be: there's no second tap.
+    #expect(serve(706, .tip).grade == .wayEarly)
+    // Nobody strikes it: as late as can be.
+    #expect(HumanTouch.play(for: c, inputs: tossed) == HumanPlay(grade: .wayLate))
 
     let context = Rally.context(.serve, server, s, timing: 0, quality: 1, power: 0, slack: 1, blockers: 0)
     var rng = SeededRNG(seed: 8)
-    var floatPower: Float = 0, timedPower: Float = 0
+    var floatPower: Float = 0, jumpPower: Float = 0
     var floatErrors = 0, lateErrors = 0
-    let late = HumanPlay(grade: .wayLate, float: true)
+    let late = HumanPlay(grade: .wayLate, shot: .tip)
     for _ in 0..<400 {
         let f = HumanTouch.result(float, context, rng: &rng, settings: s.settings)
         if let target = f.target, f.error == nil {
@@ -165,48 +178,44 @@ private func attackContext(_ s: GameState, team: TeamSide = .home) -> TouchConte
             floatErrors += 1
         }
         floatPower += f.power
-        timedPower += HumanTouch.result(timed, context, rng: &rng, settings: s.settings).power
+        jumpPower += HumanTouch.result(jump, context, rng: &rng, settings: s.settings).power
         if HumanTouch.result(late, context, rng: &rng, settings: s.settings).error != nil { lateErrors += 1 }
     }
-    #expect(floatPower < timedPower)
+    #expect(floatPower < jumpPower)
     // A float can err, and a badly timed one errs more.
     #expect(lateErrors > floatErrors)
 }
 
-@Test func floatServeInAMatch() {
-    // Home serves a float: quick tap, then a tap on their court as the toss
-    // reaches the contact point. It's judged, and it goes where it was aimed.
+/// Home serves in a match: pressed at once, released at the toss's top as `shot`.
+private func serveInAMatch(_ shot: Shot, seed: UInt64) -> (flight: Double, landing: Vec2, grade: Grade?)? {
     var settings = MatchSettings()
+    settings.seed = seed
     settings.firstServer = .home
     var s = GameState(settings: settings, humans: [HumanSlot(id: h1, team: .home)])
     let spot = LocalFrame.toWorld(LocalSpot(d: 5, l: 2), team: .away)
-    var serve: (id: ContactID, tick: Int)?
-    var tossTick: Int?
-    var landing: Vec3?
-    var erred = false
     let events = play(&s, inputs: { s in
-        guard let w = serve else { return [] }
-        guard let t = tossTick else {
-            return s.tick % 2 == 0 ? [PlayerInput(human: h1, tick: s.tick, action: .press(contact: w.id))] : []
-        }
-        if s.tick == t + 6 { return [PlayerInput(human: h1, tick: s.tick, action: .release(contact: w.id, aim: nil))] }
-        if s.tick == w.tick { return [PlayerInput(human: h1, tick: s.tick, action: .release(contact: w.id, aim: spot))] }
-        return []
-    }, until: { s, events in
-        for w in windows(events) where w.kind == .serve {
-            if serve != nil, tossTick == nil { tossTick = s.tick - 1 }
-            serve = (w.id, w.tick)
-        }
-        if events.contains(where: { if case .erred = $0 { true } else { false } }) { erred = true }
-        if events.contains(where: { if case .served = $0 { true } else { false } }), let f = s.ball {
-            landing = f.position(at: f.endTime)
-            return true
-        }
-        return false
-    })
-    guard let w = serve, let landing else { Issue.record("no float served"); return }
-    #expect(events.contains(.judged(w.id, .perfect)))
-    if !erred { #expect((landing.xz - spot).length < 2.5) }
+        guard let c = s.pending, c.kind == .serve, c.owner == h1 else { return [] }
+        if s.serveToss == nil { return [PlayerInput(human: h1, tick: s.tick, action: .press(contact: c.id))] }
+        guard s.tick == c.tick else { return [] }
+        return [PlayerInput(human: h1, tick: s.tick, action: .release(contact: c.id, aim: spot, shot: shot))]
+    }, until: { _, events in events.contains { if case .served = $0 { true } else { false } } })
+    guard !events.contains(where: { if case .erred = $0 { true } else { false } }), let f = s.ball else { return nil }
+    let grade = events.compactMap { if case .judged(_, let g) = $0 { g } else { nil } }.first
+    return (f.duration, f.position(at: f.endTime).xz, grade)
+}
+
+@Test func floatAndJumpServesInAMatch() {
+    // Each is judged and goes where it was aimed, and the jump serve is faster.
+    let spot = LocalFrame.toWorld(LocalSpot(d: 5, l: 2), team: .away)
+    var served = 0
+    for seed in UInt64(1)...6 {
+        guard let float = serveInAMatch(.tip, seed: seed), let jump = serveInAMatch(.power, seed: seed) else { continue }
+        served += 1
+        #expect(float.grade == .perfect && jump.grade == .perfect)
+        #expect((float.landing - spot).length < 2.5 && (jump.landing - spot).length < 2.5)
+        #expect(jump.flight < float.flight)
+    }
+    #expect(served >= 3)
 }
 
 @Test func heldTossIsWayLate() {
@@ -248,8 +257,8 @@ private func attackContext(_ s: GameState, team: TeamSide = .home) -> TouchConte
                                id: id, owner: h1)
         for tap in [480, 497, 500, 503] {
             let action: InputAction = switch kind {
-            case .serve: .tap(contact: id)
-            case .attack: .release(contact: id, aim: Vec2(x: 6, z: 1))
+            case .serve: .press(contact: id)
+            case .attack: .release(contact: id, aim: Vec2(x: 6, z: 1), shot: .power)
             case .set: .setTo(contact: id, hitter: roster.ids(.outside)[1])
             default: .tap(contact: id)
             }
@@ -275,7 +284,7 @@ private func attackContext(_ s: GameState, team: TeamSide = .home) -> TouchConte
         guard let w = serve else { return [] }
         if !pressed { return [PlayerInput(human: h1, tick: s.tick, action: .press(contact: w.id))] }
         guard s.tick == w.tick else { return [] }
-        return [PlayerInput(human: h1, tick: s.tick, action: .release(contact: w.id, aim: Vec2(x: 6, z: 2)))]
+        return [PlayerInput(human: h1, tick: s.tick, action: .release(contact: w.id, aim: Vec2(x: 6, z: 2), shot: .power))]
     }, until: { _, events in
         for w in windows(events) where w.kind == .serve {
             if serve != nil { pressed = true }

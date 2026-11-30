@@ -11,6 +11,31 @@ Made by Conley Chaos LLC. Open source under the MIT license.
 - `Packages/SpikeArt` is the placeholder cel-shaded look (RealityKit).
 - `Packages/SpikeNet` is the network protocol, the host's server loop and the guests' prediction. It builds for Apple platforms and Linux. `App/Net/` puts it on the local Wi-Fi (Bonjour and UDP) for "Play together".
 
+## Playing
+
+Hold the phone like a controller. Every touch is one move: hold a thumb, push to aim, let go as the
+ring closes. A thumb can land anywhere in its half of the screen; the right one is power and the left
+one soft (the settings can swap them). The camera is behind your team, so up is always over the net.
+
+| Touch | Right thumb | Left thumb |
+|---|---|---|
+| Serve | Press to toss, push to aim, let go on the ring: a jump serve | A float serve |
+| Pass, dig | Tap on the ring | Same |
+| Set | Push toward a hitter, let go on the ring | Dump it over (your front-row setter, off a good pass) |
+| Hit | Kill to the lit zone | Tip (left, right, up), roll over the block (up-left, up-right), or push down to tool it off the block's hands |
+| Block | While they pass and set, push toward the hitter you expect; let go to jump | Same |
+
+What you're choosing is lit. With no push, the AI's choice is, more faintly, and that's always a fine
+choice. Letting go much too early does nothing, and putting the other thumb down changes the shot: a
+fake. Between rallies, tap your players to pick who you play and their calls.
+
+On a gamepad, the right trigger or A is the right thumb, the left trigger or X the left one, and the
+left stick or d-pad pushes.
+
+![Aiming a kill](docs/art/thumb-hit.png)
+![Choosing a hitter for the set](docs/art/thumb-set.png)
+![Tooling the block](docs/art/thumb-tool.png)
+
 ## Building
 
 ```sh
@@ -26,10 +51,13 @@ scripts/device.sh --demo assist    # launch arguments: -demo autoplay | solo | a
 ```
 
 `-demo autoplay` plays bots against bots, `-demo solo` skips the start screen into a solo match, and
-`-demo assist` is a solo match whose touches a robot finger plays through the real touch path.
+`-demo assist` is a solo match whose touches robot thumbs play through the real touch path.
 For art screenshots, `-cam px,py,pz,tx,ty,tz,fov` pins the match camera, `-settings` opens the
 start screen with the settings sheet up, and `-seed <n>` starts `-demo autoplay` from match seed n
 (seed 14 argues a call with the referee about 30 seconds in and ends on a yellow card).
+
+Simulators, test runs and launches with `-demo` or `-cam` are silent; add `-sound` (`--sound` for
+`scripts/device.sh`) to hear them. The saved volume doesn't change.
 
 Two phones on two simulators (see `LaunchOptions` in `App/SpikeJamApp.swift`):
 

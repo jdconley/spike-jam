@@ -16,7 +16,7 @@ final class GameLoop {
     private(set) var client: any ClientLoop
     var onFrame: FrameHandler?
     /// Where the court's touches go while the match runs.
-    var touches: TouchTranslator?
+    var touches: ThumbSticks?
     private(set) var isPaused = false
     private(set) var isRunning = false
 

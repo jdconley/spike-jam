@@ -73,7 +73,8 @@ public func step(_ s: inout GameState, inputs: [PlayerInput], touches: (any Touc
 
 /// Takes one input: a touch input waits for its contact, a block jumps at
 /// once, and the rest act on the huddle, the switch or the read.
-func apply(_ input: PlayerInput, _ s: inout GameState, _ events: inout [GameEvent]) {
+func apply(_ raw: PlayerInput, _ s: inout GameState, _ events: inout [GameEvent]) {
+    let input = raw.sane
     // Never from the future, and only from someone playing.
     guard input.tick < s.tick, let slot = s.human(input.human) else { return }
     switch input.action {
@@ -108,8 +109,8 @@ func apply(_ input: PlayerInput, _ s: inout GameState, _ events: inout [GameEven
     let open = [s.pending, s.notes.afterBlock].compactMap { $0 }.first { $0.id == id && $0.owner == input.human }
     guard let c = open else { return }
     if c.kind == .serve, HumanTouch.press([input]) != nil, HumanTouch.press(s.inputs(for: c)) == nil, s.pending?.id == id {
-        // The toss goes up (a press, or a tap for a float): the serve is now
-        // judged against the moment it reaches the contact point.
+        // The toss goes up: the serve is now judged against the moment it
+        // reaches the contact point.
         let apex = HumanTouch.apexTime(pressTime: input.time)
         let tick = max(s.tick, Int((apex * Double(Tuning.stepsPerSecond) - 1e-9).rounded(.up)))
         s.pending!.tick = tick

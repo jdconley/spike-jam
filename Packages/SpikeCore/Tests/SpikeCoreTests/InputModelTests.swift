@@ -70,7 +70,9 @@ private let noHumansSeed17 = "AHHHHHAHHHAHAHHAHAHAHAH"
     let c = ContactID(raw: 7)
     let a = AthleteID(team: .away, index: 3)
     let actions: [InputAction] = [
-        .press(contact: c), .release(contact: c, aim: Vec2(x: 4.5, z: -1.25)), .release(contact: c, aim: nil),
+        .press(contact: c), .release(contact: c, aim: Vec2(x: 4.5, z: -1.25), shot: .power),
+        .release(contact: c, aim: nil, shot: .tip), .release(contact: c, aim: nil, shot: .roll),
+        .release(contact: c, aim: nil, shot: .tool), .dump(contact: c, aim: Vec2(x: 2, z: 1)), .dump(contact: c, aim: nil),
         .tap(contact: c), .setTo(contact: c, hitter: a), .block(contact: c), .read(hitter: a),
         .pick(.ball), .pick(.athlete(a)), .call(a, .slide), .combo(.slideRed), .switchTo(.athlete(a)), .switchTo(.ball),
         .ready, .teamSettings(TeamSettings(system: .sixTwo, startingRotation: 4)),
@@ -79,6 +81,7 @@ private let noHumansSeed17 = "AHHHHHAHHHAHAHHAHAHAHAH"
         let input = PlayerInput(human: HumanID(raw: 2), tick: 1000 + i, offset: 0.004, action: action)
         let back = try JSONDecoder().decode(PlayerInput.self, from: try JSONEncoder().encode(input))
         #expect(back == input)
+        if case .dump = action { #expect(input.contact == c) }
     }
     let slot = HumanSlot(id: HumanID(raw: 3), team: .away, pick: .athlete(a), switched: .ball, ready: true)
     #expect(try JSONDecoder().decode(HumanSlot.self, from: try JSONEncoder().encode(slot)) == slot)
