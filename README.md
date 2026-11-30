@@ -29,7 +29,7 @@ What you're choosing is lit. With no push, the AI's choice is, more faintly, and
 choice. Letting go much too early does nothing, and putting the other thumb down changes the shot: a
 fake. Between rallies, tap your players to pick who you play and their calls.
 
-Time slows as the ball comes to you, so you can decide: by a second at Easy, half a second at Medium and
+Time slows as the ball comes to you (not for a serve, which waits for you), so you can decide: by a second at Easy, half a second at Medium and
 not at all at Hard. The last 0.3 seconds are at full speed, and the ring and the grades run on your own
 time, so it never makes the timing easier. The edges of the screen darken a little while it's on.
 

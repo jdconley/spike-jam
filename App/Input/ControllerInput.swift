@@ -8,7 +8,8 @@ import SpikeCore
 /// or A is the power thumb, the left trigger or X the soft one, and the left stick or d-pad is
 /// their push, feeding the same `ActionPad` as the screen. In the huddle the pad drives the ring:
 /// the stick moves a highlight between your players and A opens their ring; with it open the stick
-/// picks a slice, A takes it and B closes it; Y toggles following the ball; Start (Menu) is READY.
+/// picks a slice, A takes it and B closes it; Y toggles following the ball; Start (Menu) is READY. Any
+/// button that is a thumb skips an argument with the referee.
 @MainActor
 final class ControllerInput {
     /// A button that is a thumb.
@@ -30,6 +31,8 @@ final class ControllerInput {
     let hud: HUDModel
     /// The app is paused: presses do nothing.
     var isPaused: () -> Bool = { false }
+    /// Skips an argument with the referee, if one is on: true when the press went to that.
+    var skipArgument: () -> Bool = { false }
 
     /// The controller in use: the last one pressed or pushed.
     private var source: ObjectIdentifier?
@@ -166,6 +169,7 @@ final class ControllerInput {
         let thumb = b.thumb
         if pressed {
             guard !isPaused() else { return }
+            if skipArgument() { return }
             // In the huddle, A is the ring's and the others do nothing.
             if hud.huddle != nil {
                 if b == .a { hud.controllerA() }

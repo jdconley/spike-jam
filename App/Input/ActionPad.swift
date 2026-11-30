@@ -98,7 +98,7 @@ final class ActionPad {
         guard !isFrozen else { return }
         holds[t] = Hold()
         order.append(t)
-        guard let w = window else { return }
+        guard let w = window(at: matchTime(time)) else { return }
         switch w.kind {
         case .serve where !isTossed(w):
             tossed[w.id] = matchTime(time)
@@ -125,7 +125,7 @@ final class ActionPad {
         guard newest else { return }
         let d = hold.direction(liftedAt: time)
         read(d, at: time)
-        guard let w = window, w.kind != .serve || isTossed(w), isClose(w, time) else { return }
+        guard let w = window(at: matchTime(time)), w.kind != .serve || isTossed(w), isClose(w, time) else { return }
         act(w, choice(w, t, d), at: time)
     }
 
@@ -167,7 +167,7 @@ final class ActionPad {
         guard let s = state else { return nil }
         let t = order.last
         let d = t.flatMap { holds[$0]?.direction }
-        if let w = window { return choice(w, t, d) }
+        if let w = window(at: realTime) { return choice(w, t, d) }
         if let w = ownership.open.values.filter(isPlayed).min(by: { $0.id < $1.id }) { return played[w.id] }
         guard let c = s.pending, canRead, let hitter = reading(d) ?? lastRead else { return nil }
         return Choice(contact: c.id, kind: .block, thumb: t, aim: nil, hitter: hitter, dump: false, pushed: d != nil)
@@ -175,10 +175,11 @@ final class ActionPad {
 
     // MARK: Windows
 
-    /// The window the thumbs act on: the earliest still to play.
-    private var window: OwnedWindow? {
+    /// The window the thumbs act on at real match time `t`: the earliest still to play. A block's is open
+    /// until the attack crosses the net, but past the attack it's too late to jump: a tap then is for the dig.
+    private func window(at t: Double) -> OwnedWindow? {
         guard state?.phase == .rally else { return nil }
-        return ownership.open.values.filter { !isPlayed($0) }.min { ($0.actTime, $0.id) < ($1.actTime, $1.id) }
+        return ownership.open.values.filter { !isPlayed($0) && ($0.kind != .block || t <= $0.contactTime) }.min { ($0.actTime, $0.id) < ($1.actTime, $1.id) }
     }
 
     /// A corrected prediction can give a contact's number to another kind of touch, which is a new
@@ -263,7 +264,7 @@ final class ActionPad {
     /// They pass or set, or your blocker hasn't jumped yet.
     private var canRead: Bool {
         guard let s = state, isTheirs(s) else { return false }
-        return s.pending?.kind != .attack || window?.kind == .block
+        return s.pending?.kind != .attack || window(at: realTime)?.kind == .block
     }
 
     /// Their hitter a push of `d` means, while the read can change.

@@ -1,26 +1,13 @@
 import SpikeCore
 
-/// What the local player is aiming right now: the serve or an attack. The camera keeps the other team's court in view for
-/// both (spec §4.4).
-enum AimWindow: Equatable, Sendable {
-    case serve
-    case attack
-}
-
 /// The seam between the app and "who is the local human, and what do they own right now". The
 /// camera, haptics and sound read it; `HumanOwnership` is the real one.
 @MainActor
 protocol LocalOwnership {
     /// The local human's team; nil when nobody is playing (`-demo autoplay`).
     var localSide: TeamSide? { get }
-    /// The aimed touch the local human owns in `s`, if any.
-    func aimWindow(in s: GameState) -> AimWindow?
     /// Whether `athlete`'s touch around `s` is the local human's own (for haptics).
     func owns(_ athlete: AthleteID, in s: GameState) -> Bool
-}
-
-extension LocalOwnership {
-    func isAiming(in s: GameState) -> Bool { aimWindow(in: s) != nil }
 }
 
 /// A touch the local human owns (spec §4.1: decided as the flight toward it starts): opened by its
@@ -185,16 +172,6 @@ final class HumanOwnership: LocalOwnership {
     }
 
     // MARK: LocalOwnership
-
-    /// The serve or attack the local human owns in `s`: the contact coming next is theirs.
-    func aimWindow(in s: GameState) -> AimWindow? {
-        guard let human, let p = s.pending, p.owner == human else { return nil }
-        switch p.kind {
-        case .serve?: return .serve
-        case .attack?: return .attack
-        default: return nil
-        }
-    }
 
     func owns(_ athlete: AthleteID, in s: GameState) -> Bool {
         guard human != nil else { return false }

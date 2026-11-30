@@ -36,7 +36,7 @@ struct CameraShot: Equatable, Sendable {
 
     /// This shot with its field of view widened, if needed, so every point in `points` lands
     /// within `edge` of the view's sides, below `top` and above `-bottom` (the bottom keeps room
-    /// for the switch strip). Capped at `maxFov`.
+    /// for the thumbs). Capped at `maxFov`.
     func fitting(_ points: [SIMD3<Float>], aspect: Float, edge: Float = 0.92, top: Float? = nil, bottom: Float = 0.78,
                  maxFov: Float = 75) -> CameraShot {
         let top = top ?? edge

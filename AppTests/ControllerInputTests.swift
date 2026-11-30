@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import SpikeCore
 import Testing
+import UIKit
 @testable import SpikeJam
 
 /// A gamepad plays exactly the same way as thumbs (thumb controls spec §1, "Gamepad").
@@ -292,6 +293,36 @@ import Testing
         controller.button(.x, true, at: t, from: two)
         controller.gone(two)
         #expect(rig.sink.sent.count == 1)
+    }
+
+    /// A, X or a trigger skips an argument, once, as a tap does, and isn't a thumb then; and a button held
+    /// into it lets go without acting.
+    @Test func aButtonSkipsAnArgument() throws {
+        for b in [ControllerInput.Button.a, .x, .rightTrigger, .leftTrigger] {
+            var s = GameState(settings: StartChoices().matchSettings(seed: 1), humans: [HumanSlot(id: soloHuman, team: .home)])
+            let d = ArgumentTests.dispute()
+            s.disputes.current = d
+            s.phase = .dispute(untilTick: d.startTick + 900)
+            let client = LocalClientLoop(state: s)
+            let match = MatchHost(mode: .solo(s.settings), makeClient: { _, _ in client })
+            match.attach(to: CourtARView(frame: CGRect(x: 0, y: 0, width: 400, height: 200), cameraMode: .nonAR, automaticallyConfigureSession: false))
+            defer { match.stop() }
+            let controller = try #require(match.controller)
+            #expect(UIApplication.shared.isIdleTimerDisabled)
+            for _ in 0..<2 {
+                if b == .rightTrigger || b == .leftTrigger {
+                    controller.trigger(b, 1, at: 1, from: one)
+                    #expect(match.pad?.choice?.thumb == nil)
+                    controller.trigger(b, 0, at: 1.1, from: one)
+                } else {
+                    controller.button(b, true, at: 1, from: one)
+                    controller.button(b, false, at: 1.1, from: one)
+                }
+            }
+            #expect(client.queued.map(\.input.action) == [.ready], "\(b)")
+            match.stop()
+            #expect(!UIApplication.shared.isIdleTimerDisabled)
+        }
     }
 
     /// In the huddle the pad is the ring's: A opens it, the triggers and X do nothing, the stick

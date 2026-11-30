@@ -35,6 +35,24 @@ func playSolo(local: TeamSide = .home, seed: UInt64, seconds: Double, skill: Flo
     }
 }
 
+/// The serve or attack a human aims: the court they aim at has to be in view.
+enum AimWindow: Equatable {
+    case serve
+    case attack
+}
+
+extension HumanOwnership {
+    /// The serve or attack the local human owns in `s`: the contact coming next is theirs.
+    func aimWindow(in s: GameState) -> AimWindow? {
+        guard let human, let p = s.pending, p.owner == human else { return nil }
+        switch p.kind {
+        case .serve?: return .serve
+        case .attack?: return .attack
+        default: return nil
+        }
+    }
+}
+
 /// Collects what the pad or the HUD sends.
 @MainActor
 final class Sink {
