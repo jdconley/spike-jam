@@ -31,22 +31,36 @@ public enum Pick: Codable, Hashable, Sendable {
     case athlete(AthleteID)
 }
 
+/// How a serve or an attack is struck.
+public enum Shot: UInt8, Codable, Sendable {
+    /// A full swing, or a jump serve.
+    case power
+    /// Short, behind the block.
+    case tip
+    /// A soft ball over the block to mid-court.
+    case roll
+    /// Off the block's hands and out.
+    case tool
+}
+
 /// What a human did. Touch actions name the contact they're for (from the
 /// `window` event); the rest act on the huddle, the switch strip or the
 /// defensive read.
 public enum InputAction: Codable, Equatable, Sendable {
-    /// A finger down: the serve toss starts, or an attack starts aiming.
+    /// A thumb down: the serve toss starts, or an attack starts aiming.
     case press(contact: ContactID)
-    /// The finger up: the serve or attack is struck, at `aim` (a world point on
-    /// the floor of the other court) if given. Let go within `floatTap` of a
-    /// serve's press, it tosses a float instead, and the next release (the
-    /// second tap) strikes it.
-    case release(contact: ContactID, aim: Vec2?)
-    /// A pass or dig; also a float serve's toss, or a set left to the AI's
-    /// choice of hitter.
+    /// The serve or attack is struck as `shot`, at `aim` (a world point on
+    /// the floor of the other court) if given. On a serve, any shot but
+    /// `.power` is a float.
+    case release(contact: ContactID, aim: Vec2?, shot: Shot)
+    /// A pass or dig; also a set left to the AI's choice of hitter.
     case tap(contact: ContactID)
-    /// A set to `hitter`, which a swipe toward them resolves to on the device.
+    /// A set to `hitter`.
     case setTo(contact: ContactID, hitter: AthleteID)
+    /// The setter plays the second ball over, at `aim` if given: a strike of a
+    /// set contact. Where a dump isn't allowed (`AimPad.canDump`) it's a set
+    /// left to the AI's choice.
+    case dump(contact: ContactID, aim: Vec2?)
     /// The block jump, which starts at once.
     case block(contact: ContactID)
     /// The defensive read: the hitter this human expects the other side to set.
@@ -88,7 +102,7 @@ public struct PlayerInput: Codable, Equatable, Sendable {
     /// The contact a touch action is for; nil for the others.
     public var contact: ContactID? {
         switch action {
-        case .press(let c), .release(let c, _), .tap(let c), .setTo(let c, _), .block(let c): c
+        case .press(let c), .release(let c, _, _), .tap(let c), .setTo(let c, _), .dump(let c, _), .block(let c): c
         default: nil
         }
     }

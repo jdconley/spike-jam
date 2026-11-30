@@ -121,9 +121,6 @@ import Testing
         rig.s.inputBuffer = [PlayerInput(human: soloHuman, tick: rig.s.tick, action: .press(contact: ContactID(raw: 2)))]
         hud.update(.init(live: rig.s, view: rig.view))
         #expect(hud.prompt == "AIM!")
-        rig.s.inputBuffer.append(PlayerInput(human: soloHuman, tick: rig.s.tick + 3, action: .release(contact: ContactID(raw: 2), aim: nil)))
-        hud.update(.init(live: rig.s, view: rig.view))
-        #expect(hud.prompt == "FLOAT! TAP THEIR COURT ON THE RING")
         rig.s.inputBuffer = []
         rig.closeAll()
         let w = rig.open(.attack, 3, athlete: rig.home(.z4))

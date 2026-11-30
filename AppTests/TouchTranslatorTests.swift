@@ -53,9 +53,9 @@ import Testing
         #expect(rig.sink.actions == [.tap(contact: ContactID(raw: 3))])
     }
 
-    /// A float is a tap, then a tap on their court: the quick tap tosses it (press and release
-    /// with no aim), and the second tap is the contact, aimed where it touches, timed as it goes
-    /// down. SpikeCore reads it as a judged, aimed float.
+    /// A float is a tap, then a tap on their court: the quick tap tosses it (just the press), and
+    /// the second tap is the contact, a soft shot aimed where it touches, timed as it goes down.
+    /// SpikeCore reads it as a judged, aimed float.
     @Test func serveFloatTapThenTap() {
         let rig = WindowRig()
         let c = ContactID(raw: 2)
@@ -63,7 +63,7 @@ import Testing
         let p = rig.onTheirCourt(d: 6)
         rig.translator.began(p, t: 30, touch: 1)
         rig.translator.ended(p, t: 30.15, touch: 1)
-        #expect(rig.sink.actions == [.press(contact: c), .release(contact: c, aim: nil)])
+        #expect(rig.sink.actions == [.press(contact: c)])
         #expect(rig.translator.floats.contains(c))
         // The toss is up: SpikeCore's window comes again with the contact moment.
         rig.ownership.observe([.window(c, .serve, owner: soloHuman, contactTick: rig.s.tick + 60)], in: rig.s)
@@ -71,22 +71,22 @@ import Testing
         let q = rig.view.point(spot, height: 0)!
         rig.translator.began(q, t: 31, touch: 2)
         rig.translator.ended(q, t: 31.05, touch: 2)
-        guard rig.sink.actions.count == 3, case .release(c, let aim?) = rig.sink.actions[2] else {
+        guard rig.sink.actions.count == 2, case .release(c, let aim?, .tip) = rig.sink.actions[1] else {
             Issue.record("no aimed second tap: \(rig.sink.actions)")
             return
         }
         #expect((aim - spot).length < 0.01)
-        #expect(rig.sink.sent.map(\.time) == [30, 30.15, 31])
+        #expect(rig.sink.sent.map(\.time) == [30, 31])
         // A third tap does nothing.
         rig.translator.began(q, t: 31.1, touch: 3)
-        #expect(rig.sink.sent.count == 3)
+        #expect(rig.sink.sent.count == 2)
 
         // The same inputs, stamped as the client would, are a judged, aimed float.
         func at(_ t: Double, _ a: InputAction) -> PlayerInput {
             let tick = Int((t / Tuning.dt).rounded(.down))
             return PlayerInput(human: soloHuman, tick: tick, offset: Float(t - Double(tick) * Tuning.dt), action: a)
         }
-        let inputs = zip(rig.sink.sent, [30.0, 30.15, 30 + Tuning.tossSeconds]).map { at($0.1, $0.0.action) }
+        let inputs = zip(rig.sink.sent, [30.0, 30 + Tuning.tossSeconds]).map { at($0.1, $0.0.action) }
         let pending = PendingContact(kind: .serve, team: .home, athlete: rig.s.lineups[0].server(), tick: 5000, id: c,
                                      owner: soloHuman)
         let play = HumanTouch.play(for: pending, inputs: inputs)
@@ -103,7 +103,7 @@ import Testing
         rig.translator.moved(p, t: 30.3, touch: 1)
         #expect(rig.translator.aim?.floor != nil)
         rig.translator.ended(p, t: 30.6, touch: 1)
-        guard case .release(_, let aim?) = rig.sink.actions.last else {
+        guard case .release(_, let aim?, .power) = rig.sink.actions.last else {
             Issue.record("no aimed release: \(rig.sink.actions)")
             return
         }
@@ -119,7 +119,7 @@ import Testing
         rig.translator.began(p, t: 8, touch: 1)
         rig.translator.ended(p, t: 8.4, touch: 1)
         #expect(rig.sink.actions.first == .press(contact: ContactID(raw: 4)))
-        guard case .release(_, let aim?) = rig.sink.actions.last else {
+        guard case .release(_, let aim?, .tip) = rig.sink.actions.last else {
             Issue.record("no aimed release")
             return
         }
@@ -158,6 +158,13 @@ import Testing
         rig.translator.ended(step, t: 12.08, touch: 1)
         #expect(rig.sink.actions == [.setTo(contact: ContactID(raw: 7), hitter: target)])
         #expect(rig.sink.sent[0].time == 12)
+
+        // Toward themselves (the label over the setter) is the dump.
+        let dump = WindowRig()
+        dump.open(.set, 10, athlete: setter)
+        dump.translator.labelTargets = [(setter, CGRect(x: 0, y: 0, width: 40, height: 40))]
+        dump.translator.began(CGPoint(x: 20, y: 20), t: 1, touch: 1)
+        #expect(dump.sink.actions == [.dump(contact: ContactID(raw: 10), aim: nil)])
 
         let tap = WindowRig()
         tap.open(.set, 8, athlete: setter)

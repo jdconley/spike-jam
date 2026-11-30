@@ -74,17 +74,17 @@ public enum GameEvent: Equatable, Sendable {
     /// and `owner` plays it at `contactTick` (the serve's is the toss's top
     /// once it's tossed, so it comes again then). Inputs for it name `id`.
     case window(ContactID, TouchKind, owner: HumanID, contactTick: Int)
-    /// How a human's touch was timed. Every window gets one, except a float
-    /// serve, which isn't timed.
+    /// How a human's touch was timed. Every window gets one.
     case judged(ContactID, Grade)
     /// `athlete` caught fire (`on`) or cooled off (spec §4.4).
     case fire(AthleteID, on: Bool)
     /// A touch went wrong this way (each has its own animation). It follows
     /// the touch's `touched` event, or the attack's for a stuff block.
     case erred(TouchKind, AthleteID, TouchError)
-    /// The hitter tips or rolls the attack instead of swinging. It follows
-    /// the attack's `touched` event.
-    case tipped(AthleteID)
+    /// The hitter tips, rolls or tools the attack instead of swinging. It
+    /// follows the attack's `touched` event. A dump has none: its `setCall`
+    /// says so.
+    case shot(AthleteID, Shot)
 }
 
 /// What the rally remembers between touches that the AI and the
@@ -111,6 +111,8 @@ public struct RallyNotes: Codable, Equatable, Sendable {
     /// A human's block against the set in the air, from the set until the
     /// attack crosses the net.
     public var block: BlockWindow?
+    /// A human's tool swing on its way to the block: how it was timed.
+    public var tool: Grade?
     /// Who made the rally's latest attack, for the kill streaks.
     public var lastAttacker: AthleteID?
 
@@ -122,6 +124,7 @@ public struct RallyNotes: Codable, Equatable, Sendable {
         humanReads = [nil, nil]
         afterBlock = nil
         block = nil
+        tool = nil
         lastAttacker = nil
     }
 }

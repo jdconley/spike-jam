@@ -4,11 +4,10 @@ import Observation
 import SpikeCore
 
 /// The prompts (spec §4.2), short since the floor shows how (aim-glow plan): their court glows
-/// for an aim, the set's lanes run to the hitters. The serve keeps its toss hint and the float's.
+/// for an aim, the set's lanes run to the hitters. The serve keeps its toss hint.
 enum Prompt {
     static let serve = "TAP TO TOSS"
     static let serveToss = "AIM!"
-    static let serveFloat = "FLOAT! TAP THEIR COURT ON THE RING"
     static let attack = "AIM!"
     static let attackAim = "AIM!"
     static let pass = "TAP WHEN THE RING CLOSES"
@@ -289,7 +288,7 @@ final class HUDModel {
             let toss = w.kind == .serve ? s.serveToss?.toss : nil
             switch w.kind {
             case .serve:
-                prompt = toss.map { $0.float ? Prompt.serveFloat : Prompt.serveToss } ?? Prompt.serve
+                prompt = toss == nil ? Prompt.serve : Prompt.serveToss
             case .attack:
                 prompt = f.aim?.contact == w.id ? Prompt.attackAim : Prompt.attack
             case .receive, .dig:

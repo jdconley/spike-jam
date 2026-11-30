@@ -5,12 +5,13 @@ import SpikeCore
 /// Turns fingers on the court into SpikeCore actions for the local human's open window
 /// (spec §4.2), one gesture per touch:
 /// - serve: `press` on down (the toss), `release` on up with the aim under the finger if it is on
-///   their court, timed against the toss reaching the contact point; let go within
-///   `Tuning.floatTap` and it tosses a float (`release` with no aim), and the next tap, on their
-///   court, sends `release` with that aim as it touches down: the float's timed contact;
+///   their court, timed against the toss reaching the contact point; let go within `floatTap` and
+///   it's a float: nothing is sent, and the next tap, on their court, sends a soft `release` with
+///   that aim as it touches down;
 /// - pass and dig: `tap` on down; block: `block` on down (the jump starts at once);
 /// - set: a swipe sends `setTo` the hitter the compass points at, a tap on a set label `setTo`
-///   that hitter, any other tap `tap` (the AI's choice), timed from the finger going down;
+///   that hitter (`dump` for the setter), any other tap `tap` (the AI's choice), timed from the
+///   finger going down;
 /// - attack: `press` on down, `release` on up with the aim (a spot near the net is a tip);
 /// - read: with no window of their own while the other side passes and sets, a swipe or a tap
 ///   toward one of their hitters sends `read`.
@@ -77,6 +78,8 @@ final class TouchTranslator {
     /// Serves this human has tossed, and those tossed as floats (waiting for the second tap).
     private var tossed: Set<ContactID> = []
     private(set) var floats: Set<ContactID> = []
+    /// A serve let go this soon after the press is a float, which a second tap strikes.
+    static let floatTap: Double = 0.2
 
     init(human: HumanID, ownership: HumanOwnership, send: @escaping (InputAction, Double) -> Void) {
         self.human = human
@@ -129,7 +132,7 @@ final class TouchTranslator {
         switch w.kind {
         case .serve where floats.contains(w.id):
             // A float's second tap: the contact, aimed where it touches.
-            act(w, .release(contact: w.id, aim: aimSpot(p)), at: t)
+            act(w, .release(contact: w.id, aim: aimSpot(p), shot: .tip), at: t)
             touch.done = true
         case .serve where tossed.contains(w.id):
             // Another finger while the toss is held: not a gesture.
@@ -147,7 +150,7 @@ final class TouchTranslator {
             touch.done = true
         case .set:
             if let hitter = labelHit(p) {
-                act(w, .setTo(contact: w.id, hitter: hitter), at: t)
+                act(w, setAction(w, hitter), at: t)
                 touch.done = true
             }
         }
@@ -177,15 +180,16 @@ final class TouchTranslator {
             guard ownership.isOpen(w.id) else { return }
             switch w.kind {
             case .serve:
-                if t - touch.startTime < Tuning.floatTap {
+                if t - touch.startTime < Self.floatTap {
                     // A quick tap tosses a float: the next tap strikes it.
                     floats.insert(w.id)
-                    act(w, .release(contact: w.id, aim: nil), at: t, final: false)
                 } else {
-                    act(w, .release(contact: w.id, aim: aimSpot(p)), at: t)
+                    act(w, .release(contact: w.id, aim: aimSpot(p), shot: .power), at: t)
                 }
             case .attack:
-                act(w, .release(contact: w.id, aim: aimSpot(p)), at: t)
+                let aim = aimSpot(p)
+                let tip = aim.flatMap { a in side.map { AimGlow.isTip(a, defending: $0.other) } } ?? false
+                act(w, .release(contact: w.id, aim: aim, shot: tip ? .tip : .power), at: t)
             case .set:
                 touches[key] = touch
                 finishSet(key, at: touch.start, swipe: nil)
@@ -220,8 +224,13 @@ final class TouchTranslator {
         } else {
             hitter = labelHit(touch.last) ?? labelHit(start)
         }
-        let action: InputAction = hitter.map { .setTo(contact: w.id, hitter: $0) } ?? .tap(contact: w.id)
-        act(w, action, at: touch.startTime)
+        act(w, setAction(w, hitter), at: touch.startTime)
+    }
+
+    /// The set to `hitter`: themselves is the dump, nobody the AI's choice.
+    private func setAction(_ w: OwnedWindow, _ hitter: AthleteID?) -> InputAction {
+        guard let hitter else { return .tap(contact: w.id) }
+        return hitter == w.athlete ? .dump(contact: w.id, aim: nil) : .setTo(contact: w.id, hitter: hitter)
     }
 
     /// The hitter a set swipe from `start` to `end` points at: the compass from the setter over

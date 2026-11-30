@@ -99,25 +99,24 @@ import Testing
         #expect(AimGlow.discOpacity * AimGlow.lit * AimGlow.flashBoost < Float(HUDStyle.ringStroke))
     }
 
-    /// The tip strip is SpikeCore's tip zone: an aim just inside it plays as a tip and one just
-    /// past it as a swing, by SpikeCore's own rule (`HumanTouch.result`).
-    @Test func tipStripIsSpikeCores() {
+    /// The tip strip is the tip zone: letting go just inside it sends a tip, and just past it a swing.
+    @Test func tipStripIsTheTipZone() {
         #expect(AimGlow.tipDepth == Tuning.tipZone)
-        let s = GameState(settings: MatchSettings(), humans: [])
-        let hitter = s.rosters[0].athletes[0]
-        let c = TouchContext(kind: .attack, toucher: hitter, incomingQuality: 0.8, incomingPower: 0, reachSlack: 1,
-                             blockersAligned: 0, catchUp: 0)
         for (d, tip) in [(Tuning.tipZone - 0.05, true), (Tuning.tipZone + 0.05, false), (0.6, true), (7, false)] {
             for side in [TeamSide.away, .home] {
                 let aim = LocalFrame.toWorld(LocalSpot(d: d, l: 1.5), team: side)
-                #expect(AimGlow.isTip(aim, defending: side) == tip, "d \(d)")
-                var rng = SeededRNG(seed: 3)
-                let attacker = side.other
-                var ctx = c
-                ctx.toucher = s.rosters[attacker.rawValue].athletes[0]
-                let r = HumanTouch.result(HumanPlay(grade: .perfect, aim: aim), ctx, rng: &rng, settings: s.settings)
-                #expect(r.tip == tip, "d \(d) on \(side)")
+                #expect(AimGlow.isTip(aim, defending: side) == tip, "d \(d) on \(side)")
             }
+            let rig = WindowRig()
+            rig.open(.attack, 4, athlete: rig.home(.z4))
+            let p = rig.onTheirCourt(d: d, l: 1.5)
+            rig.translator.began(p, t: 8, touch: 1)
+            rig.translator.ended(p, t: 8.4, touch: 1)
+            guard case .release(_, _, let shot) = rig.sink.actions.last else {
+                Issue.record("no release")
+                return
+            }
+            #expect(shot == (tip ? .tip : .power), "d \(d)")
         }
     }
 
