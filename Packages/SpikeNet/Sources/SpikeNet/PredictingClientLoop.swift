@@ -14,7 +14,8 @@ import SpikeCore
 ///   other humans' it has heard of), and the `Smoother` eases the drawn ball and players from
 ///   the old prediction to the new. Inputs are placed as the host places them (`Placement`).
 /// - Another human's touch it hasn't heard of yet is guessed as on time, so the ball goes where
-///   it most likely will until the host says otherwise.
+///   it most likely will until the host says otherwise. Nothing that rests on a guess starts a big
+///   play or a DIME!: they start when the real touch arrives (`BigPlays.isGuess`).
 /// - Events play at once, except celebrations (points, the score, kill banners, fire), which
 ///   wait for the host's confirmation: a predicted kill that the host turns into a stuff shows
 ///   only as the stuff. The drawn score is the confirmed one.
@@ -51,11 +52,20 @@ public final class PredictingClientLoop {
     private var fraction: Double = 0
     /// Where the match is in real time, in seconds: what inputs are stamped and judged in
     /// (`GameState.contactStep`), and what timing rings and other real timers run on.
+    ///
+    /// It isn't the app's clock: it goes back when the clock jumps back (`clockJumps`) and when a
+    /// snapshot comes in that the prediction had run too far past, it stands still while the host is
+    /// paused, and after a stall of more than `maxStepsPerAdvance` steps it's behind until the frames
+    /// after have caught up. A timer that mustn't run twice or backwards needs its own latch.
     public var realTime: Double { (Double(predicted.step) + fraction) * Tuning.dt }
     /// Every celebration the host confirmed this match, in order.
     public private(set) var confirmedEvents: [GameEvent] = []
     /// The newest snapshot's real step; nil before the first.
     public private(set) var snapshotStep: Int?
+    /// The host's steps through this one are final: nothing rewinds them.
+    public private(set) var confirmedStep = -1
+    /// The host's newest big play, as of the newest snapshot.
+    private var hostBigPlay: BigPlay?
     /// The host said bye.
     public private(set) var hostLeft = false
     public private(set) var isPaused = false
@@ -129,6 +139,9 @@ public final class PredictingClientLoop {
     private(set) var smoother = Smoother()
     /// Events already shown, by step, so a replay doesn't show them twice.
     private var shown: [(step: Int, event: GameEvent)] = []
+    /// The newest big play and dime shown.
+    private var shownPlay: BigPlay?
+    private var shownDime: BigPlays.Dime?
     private var lastCelebration: UInt32 = 0
     private var points: [Int]
     private var winner: TeamSide?
@@ -243,9 +256,9 @@ public final class PredictingClientLoop {
 
     /// What another human's touch most likely is until the host says: on time, with the AI's
     /// choices. Their serves and blocks aren't guessed.
-    func guesses(_ s: GameState, _ waiting: [NetInput]) -> [PlayerInput] {
+    func guesses(_ s: GameState, due: [PlayerInput], _ waiting: [NetInput]) -> [PlayerInput] {
         guard let c = s.pending, let owner = c.owner, owner != human, let kind = c.kind, s.contactStep(c) == s.step + 1,
-              !s.inputBuffer.contains(where: { $0.human == owner && $0.contact == c.id }),
+              !(s.inputBuffer + due).contains(where: { $0.human == owner && $0.contact == c.id }),
               !waiting.contains(where: { $0.input.human == owner && $0.input.contact == c.id }) else { return [] }
         let action: InputAction
         switch kind {
@@ -254,6 +267,13 @@ public final class PredictingClientLoop {
         case .serve, .block: return []
         }
         return [PlayerInput(human: owner, tick: s.step, offset: Float(Tuning.dt).nextDown, action: action)]
+    }
+
+    /// Whether the ball gets to the block on the step from `s` with no jump heard of from the other
+    /// human who may have made one.
+    func guessesNoJump(_ s: GameState, due: [PlayerInput]) -> Bool {
+        guard let c = s.pending, c.kind == .block, let w = s.notes.block, w.id == c.id, w.owner != human, w.grade == nil else { return false }
+        return s.contactStep(c) <= s.step + 1 && !due.contains { $0.contact == w.id }
     }
 
     // MARK: - Stepping
@@ -292,14 +312,15 @@ public final class PredictingClientLoop {
         let raw = stepOnce(&predicted, &waiting)
         if predicted.tick > was.tick { predictedBefore = was }
         remember(predicted, waiting, before: predictedBefore)
-        return show(raw, at: predicted.step)
+        return show(raw, predicted) + newPlays()
     }
 
     /// One step of a prediction: the inputs due, then the guesses.
     func stepOnce(_ s: inout GameState, _ waiting: inout [NetInput]) -> [GameEvent] {
-        var inputs = Placement.takeDue(&waiting, s)
-        inputs += guesses(s, waiting)
-        return step(&s, inputs: inputs)
+        let due = Placement.takeDue(&waiting, s)
+        let guessed = guesses(s, due: due, waiting)
+        if !guessed.isEmpty || guessesNoJump(s, due: due) { s.bigPlays.guess() }
+        return step(&s, inputs: due + guessed)
     }
 
     /// Predicts again from `start` to real step `last` with what it knows now.
@@ -315,7 +336,7 @@ public final class PredictingClientLoop {
             if s.tick > was.tick { before = was }
             replayedSteps += 1
             remember(s, w, before: before)
-            pendingEvents += show(raw, at: s.step)
+            pendingEvents += show(raw, s)
         }
         predictedBefore = before
         predicted = s
@@ -336,23 +357,55 @@ public final class PredictingClientLoop {
         if ring.count > Self.ringSize { ring.removeFirst(ring.count - Self.ringSize) }
     }
 
-    /// The events of one step that haven't been shown: celebrations are held for the host, and a
-    /// replay's repeats of what was already shown are dropped.
-    func show(_ raw: [GameEvent], at step: Int) -> [GameEvent] {
+    /// The events of the step to `s` that haven't been shown: celebrations are held for the host, and
+    /// a replay's repeats of what was already shown are dropped.
+    func show(_ raw: [GameEvent], _ s: GameState) -> [GameEvent] {
+        let step = s.step
         var out: [GameEvent] = []
         for e in raw {
             if Self.isCelebration(e) {
                 onPredictedCelebration?(e, step)
                 continue
             }
+            // These show from the state (`newPlays`), so one that came in with a snapshot does too.
+            switch e {
+            case .bigPlay, .dime: continue
+            default: break
+            }
             let key = Self.key(e)
-            if shown.contains(where: { abs($0.step - step) <= 12 && $0.event == key }) { continue }
+            // A touch a big play put off is judged again when it comes, the same.
+            let once = if case .judged(let id, _) = key { s.bigPlayStall(to: id) > 0 } else { false }
+            if shown.contains(where: { (once || abs($0.step - step) <= 12) && $0.event == key }) { continue }
             shown.append((step, key))
             out.append(e)
         }
         if shown.count > 256 { shown.removeFirst(shown.count - 256) }
         return out
     }
+
+    /// The big play on now and the newest dime, unless they've been shown: at once for the phone
+    /// whose player made them, and with the snapshot that brings the real touch for another's. A
+    /// correction that changes which play it is, or its bits, shows it again. (One taken back is gone
+    /// from the state; no event says so.)
+    func newPlays() -> [GameEvent] {
+        var out: [GameEvent] = []
+        if let p = predicted.bigPlay, shownPlay.map({ $0.kind != p.kind || $0.bits != p.bits }) ?? true {
+            shownPlay = p
+            out.append(.bigPlay(p))
+        }
+        // A correction can renumber the pass, and move it a little.
+        let near = Tuning.stepsPerSecond / 2
+        if let d = predicted.bigPlays.dime, predicted.step - d.step < near,
+           shownDime.map({ $0.athlete != d.athlete || abs($0.step - d.step) >= near }) ?? true {
+            shownDime = d
+            out.append(.dime(d.athlete))
+        }
+        return out
+    }
+
+    /// Whether the host has confirmed big play `p` for good, so its banner can't be taken back. Ask
+    /// while it's on.
+    public func isConfirmed(_ p: BigPlay) -> Bool { confirmedStep >= p.startStep && hostBigPlay == p }
 
     /// An event as compared for repeats: a touch's quality can shift a little in a replay. (A
     /// judgment the host overrules does show again, with the host's grade.)
@@ -394,8 +447,8 @@ public final class PredictingClientLoop {
             guard let m = try? Wire.decode(data) else { continue }
             switch m {
             case .snapshot(let s):
-                // One whose state isn't from the step it says is nothing to go by.
-                if s.dynamic.step == s.step, s.step > (newest?.step ?? snapshotStep ?? Int.min) { newest = s }
+                // One whose state isn't a match's at the step it says is nothing to go by.
+                if s.isSane, s.step > (newest?.step ?? snapshotStep ?? Int.min) { newest = s }
             case .timeHint(let ppm):
                 if anchorTime != nil { reanchor(now) }
                 rate = 1 + Double(ppm) / 1_000_000
@@ -432,6 +485,8 @@ public final class PredictingClientLoop {
             confirmedEvents.append(c.event)
             pendingEvents.append(c.event)
         }
+        confirmedStep = snap.confirmed.step
+        hostBigPlay = snap.dynamic.bigPlays.newest
         points = snap.confirmed.points
         winner = snap.confirmed.winner
 

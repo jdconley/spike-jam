@@ -361,6 +361,43 @@ extension Tuning {
     public static let disputeWalkBack: Double = 3.0
 }
 
+// MARK: - Big plays (thumb controls spec §3; Claude's numbers, tuned with
+// spikesim).
+extension Tuning {
+    /// The real steps of slow motion: around a landing that ends the point…
+    public static let bigPlayPointSteps = 108
+    /// …off a great dig…
+    public static let bigPlayDigSteps = 54
+    /// …and off a butter set or a block touch; then, in the middle of a rally,
+    /// for the camera to come back.
+    public static let bigPlayTouchSteps = 42
+    public static let bigPlayReturnSteps = 30
+    /// A landing's are this many play ticks, at most this many of them before
+    /// it, so it's slowest, a tenth of full speed, as the ball lands.
+    static let bigPlayPointTicks = 27
+    static let bigPlayLeadTicks = 13
+    /// The rate of play off a touch, of the return, and the slowest a flight too
+    /// short for those makes either.
+    static let bigPlayRate: Double = 0.12
+    static let bigPlayReturnRate: Double = 0.27
+    static let bigPlaySlowest: Double = 0.09
+    /// Big plays in the middle of one rally, at most.
+    public static let bigPlaysPerRally = 3
+
+    /// An attack this powerful is hard-driven: a swing, not a tip, a roll, a
+    /// tool or a ball off the block.
+    public static let hardHit: Float = 0.6
+    /// A dig of one this good is a great dig, by a human, or by the AI, which
+    /// has no timing to dig with and hardly ever gets near that…
+    public static let greatDig: Float = 0.75
+    public static let greatDigAI: Float = 0.55
+    /// …and at full stretch with this many seconds or fewer to spare getting
+    /// there.
+    public static let pancakeSlack: Double = 0.085
+    /// A kill this near the net, in metres, came down steep.
+    public static let steepDepth: Float = 3
+}
+
 // MARK: - On fire (spec §4.4, from the spike; the builder tunes them).
 extension Tuning {
     /// Kills in a row, or a libero's perfect passes and digs in a row.

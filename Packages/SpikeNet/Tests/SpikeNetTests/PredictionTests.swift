@@ -28,12 +28,15 @@ struct MatchReport: Sendable {
 /// `link`, both played by simulated humans; bots fill the other ten spots.
 /// `level` adds its slow time; with `homeLink` the home player is across a network too.
 func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away, pointsToWin: Int = 15, hostSkill: Float = 0.85,
-               level: Difficulty = .medium, homeLink: SimNetwork.Link = .perfect,
+               level: Difficulty = .medium, homeLink: SimNetwork.Link = .perfect, bigPlays: BigPlayMode = .off,
+               tempo: Tempo = .faster,
                configure: ((Rig, Rig.Guest, Rig.Guest) -> Void)? = nil) -> (MatchReport, Rig) {
     var settings = MatchSettings()
     settings.seed = seed
     settings.pointsToWin = pointsToWin
     settings.difficulty = level
+    settings.bigPlays = bigPlays
+    settings.tempo = tempo
     let rig = Rig(settings: settings, seed: seed)
     let local = rig.join(team: .home, link: homeLink, skill: hostSkill, seed: seed)
     let guest = rig.join(team: guestTeam, link: link, skill: 0.85, seed: seed + 1000)
@@ -45,6 +48,7 @@ func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away,
     var lastBall: Vec3?
     var lastPlayers: [AthleteID: Vec2] = [:]
     var lastJumps = 0
+    var lastStep = 0
     var lastCorrections = 0
     var lastFlight: Double?
     var lastTime = 0.0
@@ -70,12 +74,12 @@ func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away,
             let a = loop.previous.motion[id]?.pos ?? m.pos
             players[id] = a + (m.pos - a) * Float(loop.alpha)
         }
-        // Skip the opening (the clock settling) and any clock jump. A touch made since the last
+        // Skip the opening (the clock settling) and any time the clock jumps or goes back. A touch made since the last
         // frame can start the ball somewhere else (SpikeCore's flights, solo too), so those frames
         // don't count; a correction to a flight already under way does.
         let corrected = loop.corrections != lastCorrections
         let flight = loop.predicted.ball?.startTime
-        let settled = rig.now > 2 && loop.clockJumps == lastJumps
+        let settled = rig.now > 2 && loop.clockJumps == lastJumps && loop.predicted.step >= lastStep
         let touchedSince = flight.map { $0 > lastTime } ?? true
         if settled, let a = lastBall, let b = ball, flight == lastFlight || (corrected && !touchedSince) {
             report.maxBallJump = max(report.maxBallJump, (b - a).length)
@@ -85,6 +89,7 @@ func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away,
             for (id, p) in players { if let q = lastPlayers[id] { report.maxPlayerJump = max(report.maxPlayerJump, (p - q).length) } }
         }
         lastJumps = loop.clockJumps
+        lastStep = loop.predicted.step
         lastCorrections = loop.corrections
         lastFlight = flight
         lastBall = ball
@@ -94,7 +99,7 @@ func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away,
     let loop = guest.loop!
     var judged: Set<ContactID> = []
     var windows: [ContactID: [(Int, Int)]] = [:]
-    for (tick, e) in guest.events {
+    for (tick, e, from) in guest.events {
         switch e {
         // A correction can renumber the contacts after it, so a contact is the guest's if the
         // newest window for it was.
@@ -121,7 +126,7 @@ func playMatch(seed: UInt64, link: SimNetwork.Link, guestTeam: TeamSide = .away,
             let grace = Int((Tuning.graceWindow * Double(Tuning.stepsPerSecond)).rounded())
             let at = predictedTick[id] ?? contactTick[id]!
             let due = max(at + (grade == .miss ? grace : 0), (lastInput[id] ?? .min) + 1)
-            if tick > due + 2 {
+            if from > due + 2 {
                 report.shownLate += 1
                 print("late judged seed \(seed) team \(guestTeam) \(id.raw) \(grade): shown at \(tick), windows \(windows[id]!), input \(lastInput[id] ?? -1)")
             }

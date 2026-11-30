@@ -16,6 +16,8 @@ public struct SimHuman: Sendable {
     var rng: SeededRNG
     /// Inputs waiting for their step.
     var planned: [PlayerInput] = []
+    /// The contacts planned for, and their real steps then.
+    var aimedAt: [(id: ContactID, step: Int)] = []
     /// The contacts already planned for (the newest few).
     var handled: [ContactID] = []
     /// The huddle it last picked in, by its end tick.
@@ -53,12 +55,14 @@ public struct SimHuman: Sendable {
         }
         if let w = s.notes.block, w.owner == id, !handled.contains(w.id) {
             handle(w.id)
+            aim(at: w.id, s)
             // The jump peaks half a block jump after the tap.
             let peak = Double(s.slow.realStep(ofTick: w.attackTick)) * Tuning.dt + error()
             planned.append(at(peak - Double(Tuning.blockJumpTicks / 2) * Tuning.dt, .block(contact: w.id), s))
         }
         if let c = s.pending, c.owner == id, let kind = c.kind, !handled.contains(c.id) {
             handle(c.id)
+            if kind != .serve { aim(at: c.id, s) }
             plan(c, kind, s)
         }
         if let c = s.pending, c.kind == .set, c.team == team.other, readFor != c.id {
@@ -68,6 +72,7 @@ public struct SimHuman: Sendable {
                 planned.append(input(s.step, .read(hitter: options[rng.int(in: 0..<options.count)].hitter)))
             }
         }
+        wait(s)
         let due = planned.filter { $0.tick <= s.step }
         planned.removeAll { $0.tick <= s.step }
         return due
@@ -108,6 +113,24 @@ public struct SimHuman: Sendable {
         case .block:
             break
         }
+    }
+
+    /// A contact that has been put off further than its last moment (a big play this phone hears of
+    /// late) is waited for, as a person would.
+    mutating func wait(_ s: GameState) {
+        for i in aimedAt.indices {
+            guard let now = s.contactStep(of: aimedAt[i].id), abs(now - aimedAt[i].step) > 9 else { continue }
+            let by = now - aimedAt[i].step
+            aimedAt[i].step = now
+            for k in planned.indices where planned[k].contact == aimedAt[i].id { planned[k].tick += by }
+        }
+    }
+
+    /// Notes contact `id`'s step as planned for (not a serve's, which its own toss moves).
+    mutating func aim(at id: ContactID, _ s: GameState) {
+        guard let step = s.contactStep(of: id) else { return }
+        aimedAt.append((id, step))
+        if aimedAt.count > 8 { aimedAt.removeFirst() }
     }
 
     mutating func handle(_ id: ContactID) {

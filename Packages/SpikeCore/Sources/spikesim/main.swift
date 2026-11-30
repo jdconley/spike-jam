@@ -6,6 +6,7 @@
 //   spikesim [--matches N] [--seed S] [--game mens|womens] [--system 51|62]
 //            [--tempo fast|faster|stupidfast] [--difficulty easy|medium|hard]
 //            [--humans home|both] [--skill K] [--human T] [--catchup on|off]
+//            [--bigplays all|pointsOnly|off]
 import SpikeCore
 #if canImport(Darwin)
 import Darwin
@@ -18,7 +19,8 @@ import Musl
 func fail(_ message: String) -> Never {
     print("spikesim: \(message)")
     print("usage: spikesim [--matches N] [--seed S] [--game mens|womens] [--system 51|62] [--tempo fast|faster|stupidfast]"
-          + " [--difficulty easy|medium|hard] [--humans home|both] [--skill K] [--human T] [--catchup on|off]")
+          + " [--difficulty easy|medium|hard] [--humans home|both] [--skill K] [--human T] [--catchup on|off]"
+          + " [--bigplays all|pointsOnly|off]")
     exit(2)
 }
 
@@ -84,6 +86,9 @@ while let flag = args.popFirst() {
     case "--catchup":
         guard value == "on" || value == "off" else { fail("bad --catchup \(value)") }
         settings.catchUp = value == "on"
+    case "--bigplays":
+        guard let m = BigPlayMode(rawValue: value) else { fail("bad --bigplays \(value)") }
+        settings.bigPlays = m
     default:
         fail("unknown flag \(flag)")
     }
@@ -140,6 +145,21 @@ if !sims.isEmpty {
     print("grades (\(total)): " + Grade.allCases.map { "\($0.rawValue) \(fmt(stats.gradeRate($0) * 100))%" }.joined(separator: ", "))
 }
 print("fires: \(stats.fires)")
+if settings.bigPlays != .off {
+    print("bigPlays a match: " + BigPlay.Kind.allCases.map { "\($0.rawValue) \(fmt(Double(stats.bigPlays[$0] ?? 0) / Double(stats.matches)))" }.joined(separator: ", "))
+    print("bigPlays a rally: " + BigPlay.Kind.allCases.map { "\($0.rawValue) \(fmt(Double(stats.bigPlays[$0] ?? 0) / Double(stats.rallies)))" }.joined(separator: ", "))
+    print("midRallyBigPlays a rally: \(fmt(stats.midRallyBigPlays))")
+    print("ralliesWithGreatDig: \(fmt(Double(stats.ralliesWithGreatDig) / Double(stats.rallies)))")
+    print("hardDigs: \(stats.hardDigs), great \(stats.greatDigSlack.values.reduce(0, +))")
+    for (human, name) in [(true, "human's team"), (false, "AI")] {
+        let byQuality = stats.hardDigQuality[human] ?? [:]
+        func share(_ q: Int) -> String { fmt(Double(byQuality.filter { $0.key >= q }.values.reduce(0, +)) / Double(stats.matches)) }
+        print("hard digs a match, \(name), by quality: " + [50, 55, 60, 65, 70, 75, 80, 90].map { "\($0)+ \(share($0))" }.joined(separator: ", ")
+            + "; great \(fmt(Double(stats.greatDigs[human] ?? 0) / Double(stats.matches)))")
+    }
+    print("greatDigSlack: " + stats.greatDigSlack.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: " "))
+    print("dimes a match: \(fmt(Double(stats.dimes) / Double(stats.matches)))")
+}
 print("avgTouchesPerRally: \(fmt(stats.avgTouchesPerRally))")
 print("serveErrorRate: \(fmt(stats.serveErrorRate))")
 print("aceRate: \(fmt(stats.aceRate))")

@@ -32,6 +32,8 @@ public struct DynamicState: Codable, Equatable, Sendable {
     public var fire: [Streak]
     /// A dispute with the referee, and the yellow cards (wire version 2).
     public var disputes: Disputes
+    /// The newest big play, and what the next one depends on (wire version 5).
+    public var bigPlays: BigPlays
 
     public struct MovingAthlete: Codable, Equatable, Sendable {
         public var id: AthleteID
@@ -59,7 +61,7 @@ extension GameState {
             lastFlightWasNetError: lastFlightWasNetError, calls: calls, notes: notes, humans: humans,
             nextContactID: nextContactID, inputBuffer: inputBuffer, lastToucherHuman: lastToucherHuman,
             fire: fire.sorted { byAthlete($0.key, $1.key) }.map { DynamicState.Streak(id: $0.key, fire: $0.value) },
-            disputes: disputes)
+            disputes: disputes, bigPlays: bigPlays)
     }
 
     /// Takes on `d`. The rosters stay, unless the settings changed what they are (a team's system,
@@ -96,6 +98,7 @@ extension GameState {
         lastToucherHuman = d.lastToucherHuman
         fire = Dictionary(d.fire.map { ($0.id, $0.fire) }, uniquingKeysWith: { _, last in last })
         disputes = d.disputes
+        bigPlays = d.bigPlays
     }
 
     /// A state at the match start for these settings, taking on `d`: how a guest builds the
@@ -206,4 +209,22 @@ public struct Snapshot: Codable, Equatable, Sendable {
         self.confirmedThrough = confirmedThrough
         self.confirmed = confirmed
     }
+
+    /// Whether its state is one a match has at its step: from that step, at the play tick slow time
+    /// has taken by then, with nothing to come so far off that counting to it could overflow.
+    var isSane: Bool {
+        let d = dynamic, clock = 0...1_000_000_000
+        guard d.step == step, clock.contains(step), (0...step).contains(d.tick),
+              d.slow.realStep(ofTick: d.tick) <= step, d.slow.realStep(ofTick: d.tick + 1) > step else { return false }
+        let near = (d.tick - Self.horizon)...(d.tick + Self.horizon)
+        let until: Int? = switch d.phase {
+        case .preServe(let t), .deadBall(let t), .huddle(let t), .dispute(let t): t
+        case .rally, .matchOver: nil
+        }
+        return [d.pending?.tick, d.notes.afterBlock?.tick, d.notes.block?.attackTick, until].allSatisfy { $0.map(near.contains) ?? true }
+            && (-1...d.tick).contains(d.serveTick)
+    }
+
+    /// Further off than any contact, or the end of any phase, ever is, in play ticks: a minute.
+    static let horizon = 3600
 }

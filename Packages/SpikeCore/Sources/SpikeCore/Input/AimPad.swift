@@ -63,7 +63,8 @@ public enum AimPad {
             return switch d {
             case .up: at(7.6, 0, shot)
             case .upLeft, .upRight: at(7.4, 3.2 * x, shot)
-            case .left, .right, .downLeft, .downRight: at(3.8, 3.4 * x, shot)
+            // A swing's comes down inside the 3 m line (a bounce); a serve's, a little past it.
+            case .left, .right, .downLeft, .downRight: at(kind == .attack ? 2.8 : 3.8, 3.4 * x, shot)
             case .down: at(4.9, 0, shot)
             }
         case (.attack, .soft):

@@ -57,6 +57,7 @@ enum Rally {
         s.notes.afterBlock = nil
         s.notes.tool = nil
         s.notes.lastAttacker = nil
+        s.notes.swing = nil
         events.append(.served(server))
 
         let r = touch(.serve, server, &s, src, quality: 1, power: 0, slack: 1, blockers: 0, play: play)
@@ -331,6 +332,7 @@ enum Rally {
         events.append(.touched(.attack, hitter, quality: r.quality))
         let shot: Shot = call == .dump ? .tip : play?.shot ?? (r.tip ? .tip : .power)
         let soft = shot == .tip || shot == .roll
+        s.notes.swing = Swing(hitter: hitter, shot: shot, isDump: call == .dump)
         let power = call == .dump ? Tuning.tipPower : r.power
         // How a human's tip or roll fools the defense; nil for anything else.
         let fooling = play.flatMap { soft && call != .dump ? Tuning.softShot($0.grade) : nil }
@@ -716,8 +718,10 @@ enum Rally {
         let before = s.score
         s.ball = nil
         s.pending = nil
-        // Between rallies everything runs at full speed.
-        s.slow.stop(atTick: s.tick)
+        // Between rallies everything runs at full speed, once a big play that
+        // ended this one is over.
+        let full = BigPlays.pointEnd(s, now: s.tick)
+        s.slow.stop(atTick: full)
         s.touchesThisSide = 0
         s.lastTouch = nil
         s.rallyCount += 1
@@ -731,9 +735,9 @@ enum Rally {
             s.phase = .matchOver
             events.append(.matchWon(winner))
         } else {
-            s.phase = .deadBall(untilTick: s.tick + ticks(Tuning.deadBall))
+            s.phase = .deadBall(untilTick: full + ticks(Tuning.deadBall))
             s.disputes.consider(s, winner: winner, reason: reason, landing: landing, intoNet: intoNet, lastTouch: lastTouch,
-                                before: before, startTick: s.tick + ticks(Tuning.deadBall))
+                                before: before, startTick: full + ticks(Tuning.deadBall))
         }
     }
 
@@ -771,6 +775,7 @@ enum Rally {
     /// A pass or dig that floats over the net: a free ball for the other side.
     static func overpass(_ s: inout GameState, from: Vec3, team: TeamSide, _ events: inout [GameEvent]) {
         s.touchesThisSide = 0
+        s.notes.swing = nil
         let other = team.other
         let spot = LocalFrame.toWorld(LocalSpot(d: s.rng.float(in: 2...7), l: s.rng.float(in: -3.5...3.5)), team: other)
         incoming(.dig, to: other, spot: spot, from: from, duration: Tuning.freeBallDuration * s.settings.tempo.flightScale,
