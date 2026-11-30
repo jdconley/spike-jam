@@ -81,7 +81,7 @@ final class HumanOwnership: LocalOwnership {
         for e in events {
             switch e {
             case .window(let id, let kind, let owner, let tick) where owner == human:
-                if var w = open[id] {
+                if var w = open[id], w.kind == kind {
                     w.tossed = w.tossed || (kind == .serve && tick != w.contactTick)
                     w.contactTick = tick
                     open[id] = w

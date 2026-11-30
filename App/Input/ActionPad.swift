@@ -66,6 +66,12 @@ final class ActionPad {
     /// A push picked a new direction (the haptic tick).
     var onDirection: (() -> Void)?
 
+    /// The match is paused, here or by the host: the thumbs let go without acting, and none come
+    /// down until it's on again.
+    var isFrozen = false {
+        didSet { if isFrozen { cancelAll() } }
+    }
+
     private var holds: [PadThumb: Hold] = [:]
     /// The thumbs down, oldest press first.
     private var order: [PadThumb] = []
@@ -87,6 +93,7 @@ final class ActionPad {
 
     func down(_ t: PadThumb, at time: Double) {
         cancel(t)
+        guard !isFrozen else { return }
         holds[t] = Hold()
         order.append(t)
         guard let w = window else { return }
@@ -158,7 +165,7 @@ final class ActionPad {
         let t = order.last
         let d = t.flatMap { holds[$0]?.direction }
         if let w = window { return choice(w, t, d) }
-        if let c = ownership.open.keys.sorted().compactMap({ played[$0] }).first { return c }
+        if let w = ownership.open.values.filter(isPlayed).min(by: { $0.id < $1.id }) { return played[w.id] }
         guard let c = s.pending, canRead, let hitter = reading(d) ?? lastRead else { return nil }
         return Choice(contact: c.id, kind: .block, thumb: t, aim: nil, hitter: hitter, dump: false, pushed: d != nil)
     }
@@ -168,8 +175,12 @@ final class ActionPad {
     /// The window the thumbs act on: the earliest still to play.
     private var window: OwnedWindow? {
         guard state?.phase == .rally else { return nil }
-        return ownership.open.values.filter { played[$0.id] == nil }.min { ($0.actTime, $0.id) < ($1.actTime, $1.id) }
+        return ownership.open.values.filter { !isPlayed($0) }.min { ($0.actTime, $0.id) < ($1.actTime, $1.id) }
     }
+
+    /// A corrected prediction can give a contact's number to another kind of touch, which is a new
+    /// window.
+    private func isPlayed(_ w: OwnedWindow) -> Bool { played[w.id]?.kind == w.kind }
 
     /// The match time of touch time `t`.
     private func matchTime(_ t: Double) -> Double { (state?.time ?? 0) + (t - stateTime) }
@@ -204,9 +215,7 @@ final class ActionPad {
             c.dump = true
             c.pushed = aim != nil
         case .set:
-            // Whoever sets can't hit it (a hitter bailing the setter out).
-            let hitters = AimPad.hitters(s, team: side).filter { $0.value != w.athlete }
-            let pushed = thumb == .power ? d.flatMap { AimPad.pick($0, hitters) } : nil
+            let pushed = thumb == .power ? d.flatMap { AimPad.pick($0, AimPad.hitters(s, team: side)) } : nil
             c.hitter = pushed ?? AutoAim.hitter(w.id, s)
             c.pushed = pushed != nil
         case .block:
@@ -257,8 +266,7 @@ final class ActionPad {
     /// Their hitter a push of `d` means, while the read can change.
     private func reading(_ d: PadDirection?) -> AthleteID? {
         guard let d, canRead, let s = state, let c = s.pending else { return nil }
-        let hitters = AimPad.reads(s, against: c.team).filter { c.kind != .set || $0.value != c.athlete }
-        return AimPad.pick(d, hitters)
+        return AimPad.pick(d, AimPad.reads(s, against: c.team))
     }
 
     /// Sends the read a settled push of `d` means, if it's new.
