@@ -46,18 +46,24 @@ public struct SlowTime: Codable, Equatable, Sendable {
     /// never gets more than one extra. `fromTick` is the tick just taken, or
     /// one to come.
     public mutating func slow(fromTick: Int, toTick: Int, extraSteps: Int) {
-        guard toTick > fromTick, extraSteps > 0 else { return }
+        guard fromTick >= 0, toTick > fromTick, toTick - fromTick <= Self.longest, (1...Self.longest).contains(extraSteps)
+        else { return }
         var kept = spans.compactMap { s -> Span? in
             if s.end <= fromTick || s.from >= toTick { return s }
             return s.from < fromTick ? Self.cut(s, at: fromTick) : nil
         }
-        while let old = kept.first, old.end < fromTick - Self.memory {
-            past += old.added(by: old.end)
-            kept.removeFirst()
-        }
         let i = kept.firstIndex { $0.from > fromTick } ?? kept.count
         kept.insert(Span(from: fromTick, to: toTick, extra: extraSteps, end: toTick), at: i)
         spans = kept
+    }
+
+    /// Folds the spans long over by play tick `now` (the one just taken) into
+    /// `past`.
+    mutating func forget(now: Int) {
+        while let old = spans.first, old.end < now - Self.memory {
+            past += old.added(by: old.end)
+            spans.removeFirst()
+        }
     }
 
     /// Full speed from play tick `t` (the one just taken) on.
@@ -74,6 +80,28 @@ public struct SlowTime: Codable, Equatable, Sendable {
 
     /// Play ticks a span is remembered for after its end.
     static let memory = 60
+    /// The most ticks a span covers, and the most real steps it adds.
+    static let longest = 3600
+
+    // MARK: From a peer or a file
+
+    /// Refuses what no match makes, so none of the arithmetic here can overflow.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        spans = try c.decode([Span].self, forKey: .spans)
+        past = try c.decode(Int.self, forKey: .past)
+        let ticks = 0...1_000_000_000
+        var sane = spans.count <= 16 && ticks.contains(past)
+        var last = 0
+        for s in spans where sane {
+            sane = ticks.contains(s.from) && ticks.contains(s.to) && s.from >= last && s.from < s.end && s.end <= s.to
+                && s.to - s.from <= Self.longest && (1...Self.longest).contains(s.extra)
+            last = s.end
+        }
+        guard sane else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a match's slow time"))
+        }
+    }
 
     // MARK: Real steps and play ticks
 

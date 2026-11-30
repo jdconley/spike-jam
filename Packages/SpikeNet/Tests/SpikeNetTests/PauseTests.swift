@@ -40,6 +40,27 @@ import Testing
         #expect(loop.state(at: rig.server.state.step) == rig.server.state)
     }
 
+    /// A snapshot whose state isn't from the step it says is ignored, and the next good one isn't
+    /// lost behind it.
+    @Test func mismatchedSnapshotIgnored() {
+        var settings = MatchSettings()
+        settings.seed = 6
+        let rig = Rig(settings: settings)
+        let g = rig.join(team: .home, link: .init(oneWayDelay: 0.010), skill: 0.85)
+        rig.run(seconds: 3)
+        let loop = try! #require(g.loop)
+        var bad = rig.server.snapshot()
+        bad.tick += 100
+        rig.serverEnd.send(try! Wire.encode(.snapshot(bad)), to: g.end.id)
+        bad = rig.server.snapshot()
+        bad.dynamic.step += 500
+        rig.serverEnd.send(try! Wire.encode(.snapshot(bad)), to: g.end.id)
+        rig.run(seconds: 0.5)
+        #expect(loop.snapshotTick! <= rig.server.state.step)
+        #expect(abs(loop.predicted.step - rig.server.state.step) <= 8)
+        #expect(loop.clockJumps <= 1)
+    }
+
     /// A `paused` that arrives after a later snapshot (the host already came back) is ignored.
     @Test func latePausedIgnored() {
         var settings = MatchSettings()

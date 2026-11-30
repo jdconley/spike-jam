@@ -444,10 +444,15 @@ enum Rally {
         // A tool is swung at the hands of anyone lined up, however high it
         // crosses.
         let ballHeight = tool == nil ? at.y : min(at.y, s.settings.gameType.netHeight + Tuning.toolHeight)
+        // A human's hands aren't there off a jump timed way off, however near its
+        // peak slow time leaves it.
+        let wayOff = s.notes.block.flatMap { w in
+            w.id == c.id && (w.grade == .wayEarly || w.grade == .wayLate) ? w.athlete : nil
+        }
         var covers: [(id: AthleteID, cover: Float)] = []
         for z in [Zone.z4, .z3, .z2] {
             let id = lineup.occupant(z, isServing: s.isServing(defending))
-            guard let m = s.motion[id] else { continue }
+            guard id != wayOff, let m = s.motion[id] else { continue }
             let p = LocalFrame.toLocal(m.pos, team: defending)
             guard p.d <= 1.2 else { continue }
             let jump = min(m.height(atTick: s.tick) / Tuning.blockJumpHeight, 1)

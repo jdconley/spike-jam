@@ -69,14 +69,18 @@ public struct Smoother: Sendable {
     /// Whether anything is still easing.
     public var isActive: Bool { ball != nil || !players.isEmpty }
 
-    /// The prediction was `old` and is now `new` at the same real step (slow time may have them a
-    /// few play ticks apart): the drawn positions start from where `old` had them.
-    public mutating func correct(from old: GameState, to new: GameState) {
+    /// The prediction was `old` and is now `new` at the same real step: the drawn positions start
+    /// from where `old` had them. The ball was last drawn at play time `was`, and at the same real
+    /// moment it's now drawn at `at`: the drawing runs between steps, and slow time may have `old`
+    /// and `new` a few play ticks apart.
+    public mutating func correct(from old: GameState, to new: GameState, was: Double? = nil, at: Double? = nil) {
         let t = new.time
-        let leftBall = ball?.at(t) ?? .zero
+        // A flight is drawn only as far as it goes.
+        func drawn(_ f: Flight, _ t: Double) -> Vec3 { f.position(at: min(max(t, f.startTime), f.endTime)) }
+        let leftBall = ball?.at(was ?? old.time) ?? .zero
         ball = nil
         if let a = old.ball, let b = new.ball {
-            let o = leftBall + (a.position(at: old.time) - b.position(at: t))
+            let o = leftBall + (drawn(a, was ?? old.time) - drawn(b, at ?? t))
             if o.length > 1e-5 { ball = Offset(o, at: t) }
         }
         var next: [AthleteID: Offset] = [:]

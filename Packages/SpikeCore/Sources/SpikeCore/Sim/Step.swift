@@ -38,6 +38,7 @@ public func step(_ s: inout GameState, inputs: [PlayerInput], touches: (any Touc
 
 /// The players' movement and the rules, at the new play tick.
 func playTick(_ s: inout GameState, _ events: inout [GameEvent], _ touches: (any TouchSource)?) {
+    s.slow.forget(now: s.tick)
     moveEveryone(&s)
     switch s.phase {
     case .preServe(let until):

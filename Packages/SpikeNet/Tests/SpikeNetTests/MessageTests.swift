@@ -144,6 +144,29 @@ func busyState(seed: UInt64 = 7) -> GameState {
         #expect(biggest > 0 && biggest <= Wire.maxPacket)
     }
 
+    /// Slow time no match has is refused with the snapshot it came in, before anything reads it.
+    @Test func badSlowTimeIsRefused() throws {
+        struct Raw: Codable {
+            var spans: [SlowTime.Span]
+            var past: Int
+        }
+        let s = busyState(seed: 3)
+        #expect(!s.slow.spans.isEmpty)
+        var raw = Raw(spans: s.slow.spans, past: s.slow.past)
+        let good = try BinaryEncoder().encode(s.slow)
+        #expect(Array(good) == Array(try BinaryEncoder().encode(raw)))
+        let packet = [UInt8](try Wire.encode(.snapshot(Snapshot(
+            tick: s.step, dynamic: s.dynamic(), confirmedThrough: [],
+            confirmed: Confirmed(tick: 0, points: [0, 0], winner: nil, celebrations: [])))))
+        let at = try #require((0...(packet.count - good.count)).first { Array(packet[$0..<($0 + good.count)]) == Array(good) })
+        func swapped(_ bytes: [UInt8]) -> Data { Data(packet[..<at] + bytes + packet[(at + good.count)...]) }
+        _ = try Wire.decode(swapped(Array(good)))
+        raw.spans[0].extra = .max
+        #expect(throws: (any Error).self) { try Wire.decode(swapped(Array(try BinaryEncoder().encode(raw)))) }
+        raw = Raw(spans: [], past: .max)
+        #expect(throws: (any Error).self) { try Wire.decode(swapped(Array(try BinaryEncoder().encode(raw)))) }
+    }
+
     @Test func applyRestores() {
         let s1 = busyState(seed: 3)
         var s2 = GameState(settings: s1.settings)

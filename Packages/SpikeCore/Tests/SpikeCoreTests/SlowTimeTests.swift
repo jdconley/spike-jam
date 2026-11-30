@@ -82,10 +82,61 @@ import Testing
     #expect(a == same)
 }
 
+@Test func aSpanToComeLeavesTheRunningOneAlone() {
+    // A big play books its span ahead: the span running now still takes its ticks when it would.
+    var slow = SlowTime()
+    slow.slow(fromTick: 100, toTick: 140, extraSteps: 60)
+    let at = (90...140).map { slow.realStep(ofTick: $0) }
+    slow.slow(fromTick: 210, toTick: 240, extraSteps: 30)
+    #expect((90...140).map { slow.realStep(ofTick: $0) } == at)
+    #expect(slow.realStep(ofTick: 240) == 240 + 90)
+    // Nor is it forgotten until it's long past.
+    slow.forget(now: 110)
+    slow.forget(now: 200)
+    #expect((90...140).map { slow.realStep(ofTick: $0) } == at && slow.spans.count == 2)
+    slow.forget(now: 201)
+    #expect(slow.spans.count == 1 && slow.past == 60 && slow.realStep(ofTick: 240) == 240 + 90)
+}
+
+/// `SlowTime` as a peer or a file could have it.
+private struct RawSlow: Codable {
+    var spans: [SlowTime.Span]
+    var past = 0
+}
+
+@Test func badSlowTimeIsRefused() throws {
+    func decode(_ spans: [(from: Int, to: Int, extra: Int, end: Int)], past: Int = 0) throws -> SlowTime {
+        let raw = RawSlow(spans: spans.map { SlowTime.Span(from: $0.from, to: $0.to, extra: $0.extra, end: $0.end) }, past: past)
+        return try JSONDecoder().decode(SlowTime.self, from: try JSONEncoder().encode(raw))
+    }
+    let fine = try decode([(100, 140, 60, 115), (115, 150, 30, 150)], past: 600)
+    var same = SlowTime()
+    same.slow(fromTick: 100, toTick: 140, extraSteps: 60)
+    same.slow(fromTick: 115, toTick: 150, extraSteps: 30)
+    #expect(fine.spans == same.spans && fine.past == 600)
+    #expect(try JSONDecoder().decode(SlowTime.self, from: try JSONEncoder().encode(same)) == same)
+    let bad: [[(from: Int, to: Int, extra: Int, end: Int)]] = [
+        [(0, 10, .max, 10)], [(0, 10, 0, 10)], [(0, 10, -5, 10)], [(0, 10, .min, 10)],
+        [(0, .max, 60, 10)], [(.min, 10, 60, 10)], [(-1, 10, 60, 10)], [(.max - 10, .max, 60, .max)],
+        [(10, 10, 60, 10)], [(10, 5, 60, 10)], [(0, 10, 60, 0)], [(0, 10, 60, 11)], [(0, 10, 60, -3)],
+        // Overlapping, out of order, too many.
+        [(0, 40, 60, 40), (30, 50, 60, 50)], [(60, 70, 60, 70), (0, 10, 60, 10)],
+        (0..<17).map { ($0 * 10, $0 * 10 + 5, 60, $0 * 10 + 5) },
+    ]
+    for spans in bad { #expect(throws: DecodingError.self, "\(spans)") { try decode(spans) } }
+    for past in [-1, Int.min, Int.max] { #expect(throws: DecodingError.self) { try decode([], past: past) } }
+    // What it wouldn't take back it doesn't make.
+    var slow = SlowTime()
+    slow.slow(fromTick: 0, toTick: 100_000, extraSteps: 60)
+    slow.slow(fromTick: 0, toTick: 10, extraSteps: .max)
+    #expect(slow == SlowTime())
+}
+
 @Test func slowTimeForgetsOldSpans() {
     var slow = SlowTime()
     for i in 0..<200 {
         let t = 100 + i * 50
+        slow.forget(now: t)
         slow.slow(fromTick: t, toTick: t + 25, extraSteps: 30)
         #expect(slow.realStep(ofTick: t) == t + 30 * i)
         #expect(slow.realStep(ofTick: t - 20) == t - 20 + 30 * i)
@@ -164,13 +215,19 @@ private func windowsOpened(_ level: Difficulty, tempo: Tempo, seeds: ClosedRange
             }
             // As long as in play, plus the extra, whatever the touch and however quick the flight.
             #expect(real == left + extra, "\(level) \(w.kind): \(left) ticks took \(real)")
-            // The last 0.3 s before the contact (or the block's jump) at full speed, or the last
-            // half of what's left.
-            let act = w.kind == .block ? left - Tuning.blockJumpTicks / 2 : left
-            let tail = act >= 36 ? left - (act - 18) : left - max(1, left / 2)
-            for t in (w.contactTick - tail)..<w.contactTick {
+            // The last 0.3 s before the contact at full speed, or the last half of the flight if it's
+            // under 0.6 s. A block's is before its jump, but a quick's keeps at least 8 ticks (or half
+            // the flight) of slow to ease over.
+            let half = max(1, left / 2), toJump = left - 18
+            let slowTicks = switch w.kind {
+            case .block: toJump >= 36 ? toJump - 18 : max(toJump / 2, min(half, 8))
+            default: left >= 36 ? left - 18 : half
+            }
+            if extra > 0 { #expect(s.slow.spans.last.map { $0.end - s.tick } == slowTicks, "\(w.kind) \(left)") }
+            for t in (s.tick + slowTicks)..<w.contactTick {
                 #expect(s.slow.realStep(ofTick: t + 1) - s.slow.realStep(ofTick: t) == 1, "\(w.kind) \(left): tick \(t)")
             }
+            #expect(s.slow.spans.count <= 8)
             // And before that it's slow.
             if extra > 0 { #expect((0..<real).contains { s.slow.rate(atStep: Double(s.step + $0)) < 0.7 }) }
         }
@@ -229,7 +286,7 @@ private func windowsOpened(_ level: Difficulty, tempo: Tempo, seeds: ClosedRange
         let opened = windows(events).filter { $0.kind != .serve }
         if opened.isEmpty {
             // Nobody else starts slow time.
-            #expect(s.slow == before.slow || s.phase != .rally)
+            #expect(s.slow.spans.last == before.slow.spans.last || s.slow.spans.isEmpty || s.phase != .rally)
             if s.pending?.id != before.pending?.id { full += 1 }
         } else {
             slowed += 1
@@ -357,6 +414,38 @@ private func fastestQuicks(_ level: Difficulty, count: Int) -> (swings: [GameSta
         }
     }
     #expect(jumpsSeen > 3)
+}
+
+@Test func aJumpWayOffBlocksNothing() {
+    // However near its peak slow time leaves the blocker as the ball crosses, a jump timed way off
+    // has no hands there. A good one has.
+    func touches(_ peak: Double) -> Int {
+        var n = 0
+        for (k, state) in fastestQuicks(.easy, count: 8).blocks.enumerated() {
+            let w = state.notes.block!
+            let at = Double(state.contactStep(of: w.id)!) * Tuning.dt + peak - Double(Tuning.blockJumpTicks / 2) * Tuning.dt
+            let stamp = Int((at / Tuning.dt + 1e-6).rounded(.down))
+            let jump = PlayerInput(human: h1, tick: stamp, offset: Float(max(0, at - Double(stamp) * Tuning.dt)), action: .block(contact: w.id))
+            var s = state
+            for _ in 0..<400 where s.notes.block != nil && s.pending?.kind != .block {
+                _ = step(&s, inputs: s.step == stamp ? [jump] : [])
+            }
+            // A jump as late as the window allows comes as the ball crosses.
+            for _ in 0..<60 where s.pending?.kind == .block && s.tick < s.pending!.tick - 1 {
+                _ = step(&s, inputs: s.step == stamp ? [jump] : [])
+            }
+            guard s.pending?.kind == .block, let grade = s.notes.block?.grade else { continue }
+            #expect(grade == (abs(peak) > Tuning.earlyLateWindow ? (peak < 0 ? .wayEarly : .wayLate) : .perfect))
+            for seed in UInt64(0)..<60 {
+                var t = s
+                t.rng = SeededRNG(seed: UInt64(k) * 60 + seed)
+                for case .touched(.block, w.athlete, _) in step(&t, inputs: []) { n += 1 }
+            }
+        }
+        return n
+    }
+    #expect(touches(0) > 20)
+    #expect(touches(-0.300) == 0 && touches(-0.260) == 0 && touches(0.270) == 0)
 }
 
 @Test func inputsBetweenTicksCount() {

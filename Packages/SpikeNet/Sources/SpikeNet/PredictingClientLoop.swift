@@ -221,13 +221,13 @@ public final class PredictingClientLoop {
         nextSeq += 1
         onInputSent?(input)
         if input.tick < predicted.step, input.tick >= (snapshotTick ?? .min), let i = ring.lastIndex(where: { $0.state.step == input.tick }) {
-            let old = predicted
+            let old = predicted, was = drawnTime
             var start = ring[i]
             // What came in since that step waits there too.
             start.waiting += waiting.filter { !start.waiting.contains($0) }
             start.waiting.append(item)
             replay(from: start, to: predicted.step)
-            smoother.correct(from: old, to: predicted)
+            smoother.correct(from: old, to: predicted, was: was, at: drawnTime)
         } else {
             waiting.append(item)
         }
@@ -343,6 +343,9 @@ public final class PredictingClientLoop {
         return e
     }
 
+    /// The play time the app draws: `alpha` of the way from the state before the newest to it.
+    var drawnTime: Double { predictedBefore.time + (predicted.time - predictedBefore.time) * alpha }
+
     /// The states the app draws.
     func draw() {
         func shown(_ s: GameState) -> GameState {
@@ -368,7 +371,8 @@ public final class PredictingClientLoop {
             guard let m = try? Wire.decode(data) else { continue }
             switch m {
             case .snapshot(let s):
-                if s.tick > (newest?.tick ?? snapshotTick ?? Int.min) { newest = s }
+                // One whose state isn't from the step it says is nothing to go by.
+                if s.dynamic.step == s.tick, s.tick > (newest?.tick ?? snapshotTick ?? Int.min) { newest = s }
             case .timeHint(let ppm):
                 if anchorTime != nil { reanchor(now) }
                 rate = 1 + Double(ppm) / 1_000_000
@@ -434,9 +438,9 @@ public final class PredictingClientLoop {
             return
         }
         corrections += 1
-        let old = predicted
+        let old = predicted, was = drawnTime
         replay(from: Entry(state: host, waiting: waitingNow), to: to)
-        if old.step == predicted.step { smoother.correct(from: old, to: predicted) }
+        if old.step == predicted.step { smoother.correct(from: old, to: predicted, was: was, at: drawnTime) }
         syncClock(snap, packetTick, now)
     }
 
