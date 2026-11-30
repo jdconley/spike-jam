@@ -225,6 +225,56 @@ Two kinds, both run by the shared match, so phones always agree:
   to the match. Decision time is the level's and has no separate setting **(my call)**.
 - **Reduce Motion** keeps the slow motion and the banner but not the camera flight.
 
+### The words
+
+JD, 2026-11-30: use the real words volleyball players use. They come from published volleyball
+glossaries (sources below). A play's situation picks its pool, and the word is random in the pool.
+
+| Play | Words |
+|---|---|
+| Hard kill | KILL! THUMP! BANG! |
+| Hard kill that lands steep, in front of the 3 m line | BOUNCE! BOUNCETOWN! |
+| Tip kill | TIP! DINK! |
+| Roll shot kill | ROLL SHOT! |
+| Kill off the block | TOOL! WIPE! SWIPE! |
+| Dump kill | DUMP! |
+| Stuff block | ROOF! STUFF! HOUSE! |
+| Block touch | TOUCH! |
+| Ace | ACE! |
+| Ace nobody could reach, between two passers | CAMPFIRE! SEAM! |
+| Great dig | DIG! EASY! |
+| Great dig at full stretch | PANCAKE! |
+| Butter set | BUTTER! NECTAR! SAUCE! SMOOTHIE! |
+| Perfect pass (a quick flash by the passer, no slow motion) | DIME! |
+
+Left out because this is a kids' game: six-pack, facial, tattoo, beer and the violent ones.
+OVERKILL! and YUMMY! (killing an overpass) and JOUST! wait until the game has those plays.
+
+Sources: [Javelin](https://www.javelinsportsinc.com/posts/84-volleyball-slang-terms-definitions),
+[PlayingVolley](https://www.playingvolley.com/volleyball-terms-every-player-must-know/),
+[Sports Foundation](https://sportsfoundation.org/volleyball-lingo/),
+[Wikipedia](https://en.wikipedia.org/wiki/Volleyball_jargon).
+
+### Random effects
+
+JD: "cool randomized effects for each one." Each big play draws one effect from its pool. The pick
+comes from the shared match, so both phones show the same one, and a pool never repeats its last
+effect. The pools are **(my call)**, and all of it is original, cartoony and kid-safe:
+
+| Play | Effects |
+|---|---|
+| Hard kill, bounce | **Crater:** the floor cracks and a shock ring runs out. **Comet:** a fire trail, low orbit camera. **Comic:** freeze frame, speed lines, halftone burst. **Floor cam:** looking up as the ball drops past the lens. **Confetti:** cannons from both posts |
+| Tip, roll shot, dump | **Feather:** the ball drifts with falling feathers. **Paper plane:** a dotted loop-the-loop trail. **Sneaky:** the lights dim to one spotlight on the ball. **Bubble:** the ball lands in a pop of bubbles |
+| Tool | **Pinball:** bumpers flash and ding off the hands. **Wobble:** the blockers' arms wobble like jelly. **Ricochet:** a zig-zag light trail |
+| Stuff | **Brick wall:** bricks stack up at the hands and the ball smacks off. **Giant hands:** the blocker's hands swell. **Gate:** a shutter slams down along the net. **Under-net cam:** looking up at the roof |
+| Block touch | **Sparks** off the fingertips. **Glass:** a ripple through the air where it was touched |
+| Ace | **Lightning** strikes the spot. **Bullseye:** target rings light up. **Dizzy:** stars circle the passers' heads. CAMPFIRE! always shows a little campfire where it lands |
+| Great dig | **Skid:** a dust trail and skid marks. **Echo:** ghost after-images of the dive. **Ripple:** the floor waves like water. **Ball cam.** PANCAKE! always stamps a pancake on the floor under the hand |
+| Butter set | **Golden drip:** a melting butter trail. **Halo:** light around the setter's hands. **Gem:** the ball glints and spins close up. **Ribbon:** a sparkle ribbon to the hitter |
+
+An effect never covers a player's next aim: everything is gone before control comes back. The ball
+stays visible throughout. With Reduce Motion, only effects that don't move the camera are drawn.
+
 ### How it fits (builder's choice of details)
 
 - The match runs at the same 60 steps a second. In slow time the shared state decides, from
