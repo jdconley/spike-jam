@@ -28,6 +28,17 @@ public final class PlayerRig {
     public let official: OfficialLook?
     public private(set) var currentOfficialPose: OfficialPose?
     public private(set) var currentMirrored = false
+    /// Cartoon hands: how many times their own size (1 is the pose's).
+    public var handScale: Float = 1 {
+        didSet {
+            guard handScale != oldValue else { return }
+            for h in hands { h.scale = SIMD3(repeating: handScale) }
+        }
+    }
+    /// Arms of jelly: how far, in radians, each segment bends off its pose, one way then the other.
+    public var armWobble: Float = 0 {
+        didSet { if armWobble != oldValue { wobble() } }
+    }
 
     // Joints. `body` carries the grounding offset; `pelvis` the whole-body tilt (dives).
     let body = Entity()
@@ -40,6 +51,9 @@ public final class PlayerRig {
     let knee: [Entity] = [Entity(), Entity()]
     let ankle: [Entity] = [Entity(), Entity()]
     var probes: [Entity] = []
+    var hands: [Entity] = []
+    /// The shoulders and elbows as posed, before any `armWobble`.
+    private var armPose: [(shoulder: simd_quatf, elbow: simd_quatf)] = []
     var fire: Entity?
     /// An official's fingers, per hand (shown for the finger signals), and a line judge's flag.
     var fingers: [[Entity]] = [[], []]
@@ -187,8 +201,13 @@ public final class PlayerRig {
             e.position.y = -Dim.upperArm
             s.addChild(e)
             e.addChild(part(.limb(length: Dim.forearm, topRadius: 0.047, bottomRadius: 0.038), armSkin, name: "forearm"))
-            e.addChild(part(.sphere(radii: [0.045, 0.055, 0.04], center: [0, -Dim.forearm - 0.04, 0], segments: 6, rings: 4),
-                            skin, name: "hand"))
+            // Scaled about the wrist (`handScale`).
+            let hand = Entity()
+            hand.position.y = -Dim.forearm
+            hand.addChild(part(.sphere(radii: [0.045, 0.055, 0.04], center: [0, -0.04, 0], segments: 6, rings: 4), skin,
+                               name: "hand"))
+            e.addChild(hand)
+            hands.append(hand)
             probe([0, -Dim.forearm - 0.09, 0], on: e)
         }
 
@@ -420,9 +439,40 @@ public final class PlayerRig {
             // The flag on along the forearm, or held along `flagDir` (in the torso's frame).
             flag.orientation = s.flagDir.map { Self.aim(s.armR.lower).inverse * Self.aim($0) } ?? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
         }
+        armPose = (0..<2).map { (shoulder[$0].orientation, elbow[$0].orientation) }
+        if armWobble != 0 { wobble() }
         // Ground the lowest point.
         let minY = probes.map { $0.position(relativeTo: entity).y }.min() ?? 0
         body.position.y = -minY
+    }
+
+    private func wobble() {
+        guard armPose.count == 2 else { return }
+        for side in 0..<2 {
+            let a = side == 0 ? armWobble : -armWobble
+            shoulder[side].orientation = armPose[side].shoulder * simd_quatf(angle: a, axis: [0, 0, 1])
+            elbow[side].orientation = armPose[side].elbow * simd_quatf(angle: -2.4 * a, axis: [0, 0, 1])
+        }
+    }
+
+    /// Where a hand is (0 the left, 1 the right), in the world.
+    public func handPosition(_ side: Int) -> SIMD3<Float> {
+        hands[side].convert(position: [0, -0.04, 0], to: nil)
+    }
+
+    /// The top of the head, in the world.
+    public var headTop: SIMD3<Float> { neck.convert(position: [0, 0.2 + Dim.headR.y, 0], to: nil) }
+
+    /// Turns the whole figure into a flat shape of one color, for an after-image of a player.
+    public func flatten(to material: UnlitMaterial) {
+        var stack: [Entity] = [entity]
+        while let e = stack.popLast() {
+            for c in e.children where c.name == "outline" { c.removeFromParent() }
+            stack.append(contentsOf: e.children)
+            if let m = e as? ModelEntity, let count = m.model?.materials.count {
+                m.model?.materials = Array(repeating: material, count: count)
+            }
+        }
     }
 
     /// The rotation taking a hanging segment (pointing −y) to point along `d`.
