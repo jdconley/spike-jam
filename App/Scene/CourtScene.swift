@@ -43,7 +43,7 @@ final class CourtScene {
     var held: [AthleteID: SceneMapping.PoseChoice] = [:]
     /// Poses for players with their feet on the floor and nothing to do, once a big play has won the point:
     /// the winners cheer and the losers can't believe it.
-    var reactions: [AthleteID: SceneMapping.PoseChoice] = [:]
+    var reactions: PlayReactions?
 
     init(arView: ARView, style: ArtStyle = .placeholder) {
         self.style = style
@@ -131,7 +131,7 @@ final class CourtScene {
                 nearNet: abs(m.pos.x) < 1.4, arriveByTick: m.arriveByTick, drawnTick: drawnTick)
             if let override {
                 choice = override
-            } else if let reaction = reactions[id], !inRally, lift < 0.02, SceneMapping.lerp(before.vel, m.vel, a).length < 0.8 {
+            } else if let reaction = reactions?.poses[id], !inRally, lift < 0.02, SceneMapping.lerp(before.vel, m.vel, a).length < 0.8 {
                 choice = reaction
             }
             if choice.pose == .passPlatform || choice.pose == .setHands {

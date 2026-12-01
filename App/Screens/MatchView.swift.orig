@@ -1,0 +1,694 @@
+import OSLog
+import QuartzCore
+import RealityKit
+import SpikeCore
+import SwiftUI
+
+/// What kind of match is on.
+enum MatchMode: Equatable {
+    /// You against the AI, from the start screen. You're the home side.
+    case solo(MatchSettings)
+    /// Bots against bots, one match after another: `-demo autoplay`.
+    case autoplay
+    /// A solo match whose touches robot thumbs play through the real touch path:
+    /// `-demo assist`, for screenshots and checks without a person.
+    case assist(MatchSettings)
+    /// A match on the same Wi-Fi, hosted here or joined (plan 6).
+    case network(NetMatch)
+
+    /// The local human's team, if anyone is playing.
+    var localSide: TeamSide? {
+        switch self {
+        case .solo, .assist: .home
+        case .autoplay: nil
+        case .network(let n): n.side
+        }
+    }
+
+    var settings: MatchSettings {
+        switch self {
+        case .solo(let s), .assist(let s): s
+        case .autoplay: Self.autoplaySettings
+        case .network(let n): n.settings
+        }
+    }
+
+    /// Nobody plays, so nothing in the middle of a rally stops it.
+    private static var autoplaySettings: MatchSettings {
+        var s = MatchSettings()
+        s.bigPlays = .pointsOnly
+        return s
+    }
+
+    var network: NetMatch? {
+        if case .network(let n) = self { return n }
+        return nil
+    }
+
+    /// The robot thumbs play the local human's touches.
+    var robotPlays: Bool {
+        switch self {
+        case .assist: true
+        case .network(let n): n.robot
+        case .solo, .autoplay: false
+        }
+    }
+}
+
+/// A match on screen: the court, the HUD and the huddle on the court over it, and the result
+/// when a solo match ends.
+struct MatchView: View {
+    let exit: () -> Void
+    @State private var host: MatchHost
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(mode: MatchMode, exit: @escaping () -> Void) {
+        self.init(host: MatchHost(mode: mode), exit: exit)
+    }
+
+    init(host: MatchHost, exit: @escaping () -> Void) {
+        self.exit = exit
+        _host = State(initialValue: host)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            content
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                .onChange(of: geo.size, initial: true) { _, size in host.viewSize = size }
+        }
+        .ignoresSafeArea()
+        .background(Color.black)
+        .animation(.easeOut(duration: 0.2), value: host.hud.huddle == nil)
+        .onDisappear { host.stop() }
+        // A solo match pauses in the background and picks up without a burst of steps.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { host.resume() } else { host.pause() }
+        }
+    }
+
+    /// The court with everything over it, in the full screen's coordinates (the HUD keeps to the
+    /// safe area itself, through `HUDLayout`).
+    private var content: some View {
+        let hud = host.hud
+        let layout = hud.layout
+        return ZStack(alignment: .topLeading) {
+            MatchARView(host: host)
+            BigPlayOverlay(screen: host.bigPlays.screen)
+                .allowsHitTesting(false)
+            SlowTimeVignette(model: hud)
+                .allowsHitTesting(false)
+            ThumbOverlay(model: hud, layout: layout)
+                .allowsHitTesting(false)
+            HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, menu: leave)
+            ArgumentOverlay(model: host.argument, size: layout.size)
+            if let huddle = hud.huddle {
+                HuddleOverlay(model: hud, huddle: huddle, layout: layout)
+                    .transition(.opacity)
+            }
+            if let banner = host.net.state.banner {
+                NetBanner(text: banner)
+                    .position(x: layout.size.width / 2, y: HUDLayout.topBand + 34)
+                    .allowsHitTesting(false)
+            }
+            if host.net.state.over {
+                HostLeftCard(menu: leave)
+                    .frame(width: layout.size.width, height: layout.size.height)
+            } else if let winner = host.result.winner {
+                MatchOverCard(won: winner == host.mode.localSide, score: hud.score,
+                              again: host.canPlayAgain ? { host.playAgain() } : nil,
+                              waiting: host.mode.network.map { !$0.isHost } ?? false, menu: leave)
+                .frame(width: layout.size.width, height: layout.size.height)
+            }
+        }
+        .coordinateSpace(.named(MatchView.space))
+    }
+
+    nonisolated static let space = "match"
+
+    private func leave() {
+        host.stop()
+        exit()
+    }
+}
+
+/// Slow time (`SlowLook`): the edges of the court darken, faintly; the middle never does.
+private struct SlowTimeVignette: View {
+    /// Read here, so that its change every frame redraws only this.
+    let model: HUDModel
+
+    var body: some View {
+        EllipticalGradient(stops: [.init(color: .clear, location: 0.55), .init(color: Color(red: 0.02, green: 0.05, blue: 0.2), location: 1)],
+                           center: .center, startRadiusFraction: 0, endRadiusFraction: 0.72)
+            .opacity(model.slow * SlowLook.opacity)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct MatchOverCard: View {
+    let won: Bool
+    let score: ScoreLine
+    /// Nil on a guest's phone: the host plays again.
+    let again: (() -> Void)?
+    var waiting = false
+    let menu: () -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(won ? "YOU WIN" : "THEY WIN")
+                .font(.system(size: 40, weight: .black).italic())
+                .foregroundStyle(.white)
+            Text("\(score.home) – \(score.away)")
+                .font(.system(size: 22, weight: .black)).monospacedDigit()
+                .foregroundStyle(.white.opacity(0.85))
+            if waiting {
+                Text("Waiting for the host to play again…")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+            HStack(spacing: 12) {
+                if let again {
+                    Button(action: again) {
+                        Text("PLAY AGAIN")
+                            .font(.system(size: 18, weight: .black))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 22).frame(minHeight: 50)
+                            .background(HUDStyle.gold, in: Capsule())
+                    }
+                }
+                Button(action: menu) {
+                    Text("MENU")
+                        .font(.system(size: 18, weight: .black))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22).frame(minHeight: 50)
+                        .background(.white.opacity(0.15), in: Capsule())
+                }
+            }
+        }
+        .padding(28)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 20))
+    }
+}
+
+/// A line over the court for a match on the same Wi-Fi: "Host paused", a guest dropped.
+private struct NetBanner: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(HUDStyle.font(15)).italic()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(HUDStyle.ink, in: Capsule())
+            .accessibilityIdentifier("netBanner")
+    }
+}
+
+/// The host ended the match (or went away for good): back to the menu.
+private struct HostLeftCard: View {
+    let menu: () -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("THE HOST LEFT")
+                .font(.system(size: 34, weight: .black).italic())
+                .foregroundStyle(.white)
+            Button(action: menu) {
+                Text("MENU")
+                    .font(.system(size: 18, weight: .black))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 22).frame(minHeight: 50)
+                    .background(HUDStyle.gold, in: Capsule())
+            }
+        }
+        .padding(28)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 20))
+    }
+}
+
+/// How the match came out.
+@MainActor
+@Observable
+final class MatchResult {
+    var winner: TeamSide?
+}
+
+/// Owns a match: its client loop, scene, camera, ownership, touches, HUD, haptics and sound.
+/// Each frame it draws the client loop's states and the big play on now, moves the camera, and derives
+/// the HUD.
+///
+/// Plan 6 hands it a networked `ClientLoop` through `makeClient`; nothing else here changes.
+@MainActor
+final class MatchHost {
+    /// Makes the client loop for a match: its settings and the humans in it.
+    typealias ClientFactory = @MainActor (MatchSettings, [HumanSlot]) -> any ClientLoop
+
+    /// The solo human (spec §4.6): one person, on home.
+    static let soloHuman = HumanID(raw: 1)
+
+    let mode: MatchMode
+    /// The local human: `soloHuman` in a solo match, nobody in autoplay.
+    let human: HumanID?
+    let ownership: HumanOwnership
+    let director: CameraDirector
+    let hud: HUDModel
+    /// Two thumbs to SpikeCore actions, and the fingers that are the thumbs; nil when nobody plays.
+    let pad: ActionPad?
+    let sticks: ThumbSticks?
+    let presentation = Presentation()
+    /// The big plays' effects and cameras.
+    let bigPlays = BigPlayDirector()
+    private(set) var scene: CourtScene?
+    /// The referees and line judges (presentation only), and the sneakers on the floor.
+    let officials = OfficialsView()
+    /// The glow that shows what you're about to do: this phone's own windows only.
+    let glowView = AimGlowView()
+    private var glow = AimGlow()
+    private var squeaks = Squeaks()
+    /// A player arguing a call with the referee: the scene, and its bubbles.
+    let argument = ArgumentHUD()
+    private var arguing = ArgumentPlayer()
+    /// This phone tapped to skip the argument on now (its start tick).
+    private var skipped: Int?
+    private(set) var loop: GameLoop?
+    private(set) var controller: ControllerInput?
+    private(set) var demo: DemoThumbs?
+    /// Who won, once the match is over. (State, not a closure of the view's: that would hold the view, and so
+    /// this, for good.)
+    let result = MatchResult()
+    /// The network banner, for a match on the same Wi-Fi.
+    let net = NetStatus()
+
+    /// The view's size, from SwiftUI.
+    var viewSize: CGSize = .zero { didSet { relayout() } }
+
+    private let makeClient: ClientFactory
+    /// `-cam`: a fixed camera for art screenshots.
+    private static let pinnedCamera = launch.camera
+    private static let launch = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
+    private weak var arView: ARView?
+    private var haptics: Haptics?
+    let sounds = Sounds()
+    private var settings: MatchSettings
+    private var overSince: Double?
+    private var reportedOver = false
+    private var guestMatch = 0
+    private var hapticOnce = PlayLatch()
+    /// The newest big play known to be for good.
+    private var confirmedPlay: BigPlay?
+
+    init(mode: MatchMode, makeClient: @escaping ClientFactory = MatchHost.localClient) {
+        self.mode = mode
+        if let n = mode.network {
+            // The session made the loop (and makes the next one, on Play again).
+            self.makeClient = { _, _ in n.client }
+            human = n.human
+        } else {
+            self.makeClient = makeClient
+            human = mode.localSide == nil ? nil : Self.soloHuman
+        }
+        settings = mode.settings
+        if mode == .autoplay, let seed = Self.launch.seed { settings.seed = seed }
+        ownership = HumanOwnership(human: human, side: mode.localSide)
+        director = CameraDirector(ownership: ownership)
+        director.reduceMotion = { UIAccessibility.isReduceMotionEnabled }
+        bigPlays.reduceMotion = { UIAccessibility.isReduceMotionEnabled }
+        hud = HUDModel(human: human, ownership: ownership)
+        if let human {
+            let pad = ActionPad(human: human, ownership: ownership) { _, _ in }
+            self.pad = pad
+            sticks = ThumbSticks(pad: pad)
+        } else {
+            pad = nil
+            sticks = nil
+        }
+        pad?.send = { [weak self] action, time in
+            self?.demo?.sent(action)
+            self?.glow.sent(action)
+            self?.send(action, at: time)
+        }
+        pad?.onDirection = { [weak self] in self?.haptics?.play([Haptics.tick]) }
+        hud.send = { [weak self] action in self?.send(action, at: CACurrentMediaTime()) }
+        // A robot's thumbs learn nothing for this phone's player.
+        if human != nil, !mode.robotPlays { hud.defaults = .standard }
+        if let n = mode.network { hud.nickname = { [n] in n.nickname(for: $0) } }
+    }
+
+    /// `-bigplay`'s match, to play again and again with `-loop`.
+    private var staged: BigPlayStaging?
+    private var playAgainAt: Int?
+
+    /// The first match's client: `-bigplay`'s, if that's asked for.
+    private func firstClient() -> any ClientLoop {
+        if case .assist = mode, let kind = Self.launch.bigPlay {
+            bigPlays.forced = Self.launch.effect
+            if let staged = BigPlayStaging.find(kind, settings: settings) {
+                self.staged = staged
+                return staged.client(for: Self.launch.effect)
+            }
+        }
+        return makeClient(settings, humans)
+    }
+
+    /// The solo client: SpikeCore stepped right here.
+    static func localClient(_ settings: MatchSettings, _ humans: [HumanSlot]) -> any ClientLoop {
+        LocalClientLoop(state: GameState(settings: settings, humans: humans))
+    }
+
+    /// The humans a match starts with: the solo human on home, following the ball.
+    var humans: [HumanSlot] {
+        guard let human, let side = mode.localSide else { return [] }
+        return [HumanSlot(id: human, team: side, pick: .ball)]
+    }
+
+    /// An action from the local human, at touch time `time`.
+    func send(_ action: InputAction, at time: Double) {
+        guard let human, let client = loop?.client else { return }
+        client.send(PlayerInput(human: human, tick: 0, action: action), at: time)
+    }
+
+    func attach(to arView: CourtARView) {
+        guard scene == nil else { return }
+        self.arView = arView
+        let scene = CourtScene(arView: arView)
+        scene.root.addChild(officials.root)
+        scene.root.addChild(glowView.root)
+        bigPlays.attach(to: scene.root)
+        scene.reactions = bigPlays.reactions
+        let client = firstClient()
+        let loop = GameLoop(client: client)
+        loop.onFrame = { [weak self] client, events in self?.frame(client, events) }
+        loop.touches = sticks
+        arView.onTouch = { [weak loop, weak self] phase, p, t, key in
+            // During an argument with the referee, a tap anywhere skips it, and a thumb still down
+            // from the rally lets go.
+            let skips = self?.skipArgument(phase) == true
+            loop?.touch(skips ? .cancelled : phase, p, t: t, key: key)
+        }
+        self.scene = scene
+        self.loop = loop
+        director.reset(to: client.current)
+        scene.apply(director.current)
+        if let pad, let sticks {
+            haptics = Haptics()
+            let controller = ControllerInput(pad: pad, hud: hud)
+            controller.isPaused = { [weak loop] in loop?.isPaused == true }
+            controller.skipArgument = { [weak self] in self?.skipArgument(.began) == true }
+            controller.start()
+            self.controller = controller
+            if mode.robotPlays { demo = DemoThumbs(sticks: sticks, ownership: ownership) }
+        }
+        sounds.start()
+        if client.current.settings.bigPlays != .off || mode.network != nil { sounds.prepareBigPlays() }
+        loop.start()
+        // A gamepad's player never touches the screen.
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    func stop() {
+        // Leaving and disappearing both stop it; only a match that ran gives the timer back.
+        if loop?.isRunning == true { UIApplication.shared.isIdleTimerDisabled = false }
+        loop?.stop()
+        controller?.stop()
+        sounds.stop()
+        bigPlays.detach()
+    }
+
+    /// The app left the screen: the match freezes (solo) and the thumbs let go.
+    func pause() {
+        loop?.pause()
+        freeze()
+    }
+
+    func resume() {
+        // What the controller did meanwhile, before its presses count again.
+        controller?.sync()
+        loop?.resume()
+        freeze()
+        // A thumb can come down before the next frame: the paused time isn't match time.
+        if let client = loop?.client { pad?.update(client.current, time: client.realTime, now: CACurrentMediaTime()) }
+    }
+
+    /// While the match stands still, here or because the host paused it, the thumbs let go and don't
+    /// come down.
+    func freeze() {
+        let frozen = loop?.isPaused == true || mode.network?.hostPaused == true
+        guard let pad, frozen != pad.isFrozen else { return }
+        pad.isFrozen = frozen
+        guard frozen else { return }
+        sticks?.cancelAll()
+        controller?.letGo()
+    }
+
+    /// Whether this phone can start the next match: not a guest's (the host does).
+    var canPlayAgain: Bool { mode.network.map(\.isHost) ?? true }
+
+    /// A fresh match with the same settings and a new seed. On the same Wi-Fi, the host's
+    /// session starts it for every phone.
+    func playAgain() {
+        if let n = mode.network {
+            guard n.rematch() else { return }
+        } else {
+            settings.seed &+= 1
+        }
+        replace()
+    }
+
+    /// The guest's loop moved on to a new match by itself.
+    private func startedOver(_ client: any ClientLoop) {
+        // The host played again, on a guest's phone: that clears the result too.
+        startOver(client)
+    }
+
+    private func replace() {
+        let client = makeClient(settings, humans)
+        startOver(client)
+        loop?.replace(client: client)
+        if let sticks, mode.robotPlays { demo = DemoThumbs(sticks: sticks, ownership: ownership) }
+    }
+
+    /// Starts the drawing over for `client`'s new match.
+    private func startOver(_ client: any ClientLoop) {
+        overSince = nil
+        reportedOver = false
+        result.winner = nil
+        presentation.reset()
+        bigPlays.startOver()
+        hapticOnce = PlayLatch()
+        confirmedPlay = nil
+        officials.reset()
+        squeaks.reset()
+        ownership.reset()
+        pad?.reset()
+        glow.reset()
+        glowView.reset()
+        hud.startOver()
+        director.reset(to: client.current)
+    }
+
+    private func relayout() {
+        guard viewSize.width > 0 else { return }
+        // The window's: the court view itself runs under the Dynamic Island and the home indicator.
+        let insets = arView?.window?.safeAreaInsets ?? arView?.safeAreaInsets ?? .zero
+        let layout = HUDLayout(size: viewSize, insets: EdgeInsets(top: insets.top, leading: insets.left,
+                                                                    bottom: insets.bottom, trailing: insets.right))
+        if hud.layout != layout { hud.layout = layout }
+        director.aimBands = layout.aimBands
+        sticks?.size = viewSize
+        excludeRects()
+    }
+
+    /// The menu button and READY are never thumbs. (The huddle's overlay takes its own
+    /// taps, above the court.)
+    private func excludeRects() {
+        let layout = hud.layout
+        let ready = hud.huddle == nil ? nil : layout.readyRect
+        let rects = [layout.menuRect, ready].compactMap { $0 }.map { $0.insetBy(dx: -4, dy: -4) }
+        sticks?.excludedRects = rects
+    }
+
+    /// Skips the argument on now, if there is one: true when the touch went to that.
+    private func skipArgument(_ phase: CourtARView.TouchPhase) -> Bool {
+        guard human != nil, case .dispute = loop?.client.current.phase,
+              let start = loop?.client.current.disputes.current?.startTick else { return false }
+        if phase == .began, skipped != start {
+            skipped = start
+            send(.ready, at: CACurrentMediaTime())
+        }
+        return true
+    }
+
+    /// The match is over, and the play that won it too: the result can come up.
+    static func isOver(_ s: GameState) -> Bool { s.phase == .matchOver && s.bigPlay == nil }
+
+    private func frame(_ client: any ClientLoop, _ events: [GameEvent]) {
+        guard let scene else { return }
+        if let n = mode.network {
+            net.set(n.status(now: CACurrentMediaTime()))
+            freeze()
+            // The host played again: a guest's loop has the new match.
+            if let g = client as? GuestClientLoop, g.matchNumber != guestMatch {
+                let first = guestMatch == 0
+                guestMatch = g.matchNumber
+                if !first { startedOver(client) }
+            }
+        }
+        let live = client.current
+        let clock = CACurrentMediaTime()
+        ownership.observe(events, in: live)
+        pad?.update(live, time: client.realTime, now: clock)
+
+        let realTime = client.realTime
+        let rate = live.slow.rate(atStep: realTime / Tuning.dt)
+        let f = presentation.frame(prev: client.previous, cur: live, alpha: client.alpha, realTime: realTime, events: events)
+        let confirmed = live.bigPlay.map { client.isConfirmed($0) } ?? false
+        if confirmed { confirmedPlay = live.bigPlay }
+        // The host's word that it's a point can come after the play.
+        for case .point in events where live.bigPlays.newest?.kind.endsPoint == true { confirmedPlay = live.bigPlays.newest }
+        let (scenePlay, argumentCues) = arguing.frame(live, at: f.time)
+        scene.overrides = scenePlay?.players ?? [:]
+        bigPlays.react(live, realTime: realTime, confirmed: confirmedPlay)
+        scene.update(prev: client.previous, cur: live, alpha: client.alpha, realTime: realTime)
+        if let v = arView, v.bounds.height > 0 {
+            director.aspect = Float(v.bounds.width / v.bounds.height)
+            if v.bounds.size != viewSize || hud.layout.insets == EdgeInsets() && v.window != nil { viewSize = v.bounds.size }
+        }
+        var shot = director.frame(for: live, events: events, dt: f.dt) { base in
+            bigPlays.frame(live, realTime: realTime, scene: scene, base: base, localSide: ownership.localSide, size: viewSize)
+        }
+        if Self.launch.loop, let staged {
+            if let p = live.bigPlay, p.kind == staged.kind { playAgainAt = p.endStep + 80 }
+            if let at = playAgainAt, live.step > at {
+                playAgainAt = nil
+                let client = staged.client(for: Self.launch.effect)
+                startOver(client)
+                loop?.replace(client: client)
+            }
+        }
+        if let hold = Self.launch.hold, bigPlays.play?.kind == Self.launch.bigPlay, bigPlays.u >= hold, loop?.isPaused == false {
+            loop?.pause()
+            Self.log.notice("held at \(self.bigPlays.u, privacy: .public)")
+        }
+        if let pinned = Self.pinnedCamera { shot = pinned }
+        scene.apply(shot)
+        let view = ScreenProjector(shot: shot, size: viewSize)
+
+        // Touches are stamped and judged in real time.
+        controller?.frame()
+        demo?.frame(live, time: realTime, clock: clock)
+        logDemo(events)
+
+        var frame = HUDModel.Frame(live: live, events: events, time: realTime, view: view, choice: pad?.choice)
+        frame.previous = client.previous
+        frame.alpha = client.alpha
+        frame.rate = rate
+        frame.confirmed = confirmed
+        frame.ball = scene.ballPosition
+        frame.wordBelow = bigPlays.effect?.wordBelow ?? false
+        frame.framing = bigPlays.own.map { ScreenProjector(shot: $0, size: viewSize) }
+        frame.sticks = sticks?.sticks ?? [:]
+        hud.update(frame)
+        // Nothing to aim at until a big play is over.
+        let lit = live.bigPlay != nil ? nil : pad.map { pad in
+            let drawn = SceneMapping.interpolated(prev: client.previous, cur: live, alpha: client.alpha)
+            return glow.frame(live: live, drawn: drawn, drawnTick: f.time / Tuning.dt, ownership: ownership, choice: pad.choice,
+                              time: realTime)
+        }
+        glowView.update(lit ?? GlowState(), view: view)
+        let canSkip = human != nil && scenePlay.map { skipped != $0.dispute.startTick } == true
+        argument.update(scenePlay, drawn: live, view: view, canSkip: canSkip)
+        excludeRects()
+
+        // A correction shows a play again: it's felt once.
+        let felt = f.events.filter { if case .bigPlay(let p) = $0.event { hapticOnce.starts(p, live.bigPlays.contact) } else { true } }
+        haptics?.play(Haptics.pulses(for: felt, ownership: ownership, in: live))
+        var cues = Sounds.cues(for: f.events, ownership: ownership) + bigPlays.takeCues()
+        let arguer = scenePlay.flatMap { p in live.motion[p.dispute.arguer].map { SIMD3<Float>($0.pos.x, 1.6, $0.pos.z) } }
+        if officials.update(live, events: f.events, time: f.time, ball: scene.ballPosition,
+                            overrides: scenePlay?.officials ?? [:], focus: arguer) {
+            cues.append(.whistle(.serve))
+        }
+        cues += argumentCues
+        for s in squeaks.detect(prev: client.previous, cur: live, events: f.events, local: ownership.controlled(in: live)) {
+            cues.append(.squeak(volume: Squeaks.volume(strength: s.strength, distance: simd_distance(s.position, shot.position))))
+        }
+        sounds.play(cues, rate: rate)
+
+        let s = live
+        guard Self.isOver(s) else {
+            overSince = nil
+            return
+        }
+        switch mode {
+        case .solo, .network:
+            if !reportedOver, let w = s.score.winner {
+                reportedOver = true
+                result.winner = w
+            }
+        case .autoplay, .assist:
+            // Three seconds after match point, the next match.
+            let since = overSince ?? s.time
+            overSince = since
+            if s.time - since > 3 {
+                settings.seed &+= 1
+                replace()
+            }
+        }
+    }
+}
+
+extension MatchHost {
+    private static let log = Logger(subsystem: "com.conleychaos.spikejam", category: "assist")
+
+    /// After each rally, what the robot thumbs have done so far.
+    private func logDemo(_ events: [GameEvent]) {
+        guard let demo, case .point(let winner, let reason)? = events.first(where: { if case .point = $0 { true } else { false } })
+        else { return }
+        let done = demo.counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+        Self.log.notice("\(winner == .home ? "home" : "away", privacy: .public) \(reason.rawValue, privacy: .public): \(done, privacy: .public)")
+    }
+}
+
+/// The court's `ARView` (non-AR, as the spike proved), passing its touches on with their own
+/// timestamps.
+final class CourtARView: ARView {
+    var onTouch: ((TouchPhase, CGPoint, Double, Int) -> Void)?
+
+    enum TouchPhase { case began, moved, ended, cancelled }
+
+    /// A finger's news.
+    struct Finger: Equatable {
+        var at: CGPoint
+        var t: Double
+        var key: Int
+    }
+
+    /// The order two thumbs' touches count in: as they happened, and at the very same time left
+    /// before right. (They come as a set, in no order.)
+    static func ordered(_ fingers: [Finger]) -> [Finger] {
+        fingers.sorted { ($0.t, $0.at.x, $0.at.y, $0.key) < ($1.t, $1.at.x, $1.at.y, $1.key) }
+    }
+
+    private func forward(_ touches: Set<UITouch>, _ phase: TouchPhase) {
+        let fingers = touches.map { Finger(at: $0.location(in: self), t: $0.timestamp, key: ObjectIdentifier($0).hashValue) }
+        for f in Self.ordered(fingers) { onTouch?(phase, f.at, f.t, f.key) }
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, .began) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, .moved) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, .ended) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, .cancelled) }
+}
+
+struct MatchARView: UIViewRepresentable {
+    let host: MatchHost
+
+    func makeUIView(context: Context) -> CourtARView {
+        let view = CourtARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
+        view.isMultipleTouchEnabled = true
+        host.attach(to: view)
+        return view
+    }
+
+    func updateUIView(_ view: CourtARView, context: Context) {}
+}

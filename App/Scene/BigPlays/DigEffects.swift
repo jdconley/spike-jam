@@ -19,7 +19,7 @@ private extension EffectStage {
     /// Lays the digger out, hand on the floor, and lets them up again as it ends.
     func dive(_ u: Double) {
         let out = Curve.out(u, 0, 0.14) * (1 - Curve.smooth(u, 0.78, 1))
-        scene.held[play.athlete] = out > 0.25 ? .init(pose: .dive, phase: out) : nil
+        scene?.held[play.athlete] = out > 0.25 ? .init(pose: .dive, phase: out) : nil
     }
 }
 

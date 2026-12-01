@@ -37,22 +37,28 @@ final class BigPlayDirector {
     private var landed = false
     /// What the camera keeps in view, filled again each frame.
     private var subjects: [SIMD3<Float>] = []
-    private var reactions = PlayReactions()
+    /// How the players take it: the scene reads it.
+    let reactions = PlayReactions()
 
     init(pool: EffectPool = .shared) {
         self.pool = pool
     }
 
     /// Puts what's drawn into a scene.
-    func attach(to parent: Entity) {
-        pool.clear()
-        parent.addChild(pool.root)
+    func attach(to parent: Entity) { pool.attach(to: parent, for: self) }
+
+    /// The match is left: nothing's up, and the effects are out of its scene.
+    func detach() {
+        end()
+        pool.detach(from: self)
     }
 
     /// Takes a frame, with the players and the ball drawn for it: the play on now starts, goes on or ends.
     /// `base` is the usual shot; returns the one to draw.
     func frame(_ live: GameState, realTime: Double, scene: CourtScene, base: CameraShot, localSide: TeamSide?, size: CGSize) -> CameraShot {
         screen.size = size
+        // A match that's been left can draw a last frame after the next one has the effects.
+        guard pool.owner === self else { return base }
         pool.prepare(live, base)
         guard let p = live.bigPlay else {
             end()
@@ -86,7 +92,7 @@ final class BigPlayDirector {
         if p.kind.endsPoint, !landed, u >= stage.landsAt {
             landed = true
             // Not one that came down before this phone was there to see it.
-            if u < stage.landsAt + 0.2, once.lands(p) {
+            if u < stage.landsAt + 0.2, once.lands(p, live.bigPlays.contact) {
                 cues.append(.boom)
                 if !effect.soundsAtStart { cues.append(.effect(effect)) }
             }
@@ -113,10 +119,13 @@ final class BigPlayDirector {
         pool.effect(id).start(p, in: s)
         landed = false
         // A play a correction turns into another has been heard.
-        guard once.starts(p), live.step - p.startStep < Tuning.stepsPerSecond / 3 else { return }
+        guard once.starts(p, live.bigPlays.contact), live.step - p.startStep < Tuning.stepsPerSecond / 3 else { return }
         cues.append(.whoosh)
         // A point's crowd comes with the point.
-        if !p.kind.endsPoint { cues += [.boom, .crowd(level: 0.8)] }
+        if !p.kind.endsPoint {
+            cues += [.boom, .crowd(level: 0.8)]
+            _ = once.lands(p, live.bigPlays.contact)
+        }
         if !p.kind.endsPoint || id.soundsAtStart { cues.append(.effect(id)) }
     }
 
@@ -130,9 +139,8 @@ final class BigPlayDirector {
 
     /// The winners cheer, and the losers by the ball can't believe it: once a big play's point is down and
     /// for good, until the huddle. `confirmed` is the newest play known to be for good.
-    func reactions(_ s: GameState, realTime: Double, confirmed: BigPlay?) -> [AthleteID: SceneMapping.PoseChoice] {
+    func react(_ s: GameState, realTime: Double, confirmed: BigPlay?) {
         reactions.update(s, realTime: realTime, confirmed: confirmed)
-        return reactions.poses
     }
 
     private static func suits(_ e: EffectID, _ p: BigPlay) -> Bool {
@@ -146,8 +154,10 @@ final class BigPlayDirector {
     /// Everything it drew is gone.
     func end() {
         guard let effect else { return }
-        let drawing = pool.effect(effect)
-        if drawing.root.isEnabled { drawing.end() }
+        if pool.owner === self {
+            let drawing = pool.effect(effect)
+            if drawing.root.isEnabled { drawing.end() }
+        }
         screen.clear()
         stage = nil
         play = nil
@@ -169,34 +179,37 @@ final class BigPlayDirector {
     var isClear: Bool { pool.isClear && screen.isClear }
 }
 
-/// Tells a play from the same one corrected: a correction moves it a few steps at most, or turns it into
-/// another kind, and two plays are never as near each other as that.
+/// Tells a play from the same one corrected, which is on the flight to the same contact, or a few steps off
+/// at most, whatever kind it has become: two plays are never as near each other as that.
 struct PlayLatch {
-    private var started: Int?
-    private var landed: Int?
-
-    private static func isNew(_ p: BigPlay, _ last: Int?) -> Bool { last.map { abs(p.startStep - $0) >= 30 } ?? true }
-
-    /// True once for each play.
-    mutating func starts(_ p: BigPlay) -> Bool {
-        defer { started = p.startStep }
-        return Self.isNew(p, started)
+    private struct Mark {
+        var step: Int
+        var contact: ContactID
     }
 
-    /// True once for each, as it lands.
-    mutating func lands(_ p: BigPlay) -> Bool {
-        defer { landed = p.startStep }
-        return Self.isNew(p, landed)
+    private var started: Mark?
+    private var landed: Mark?
+
+    private static func take(_ mark: inout Mark?, _ p: BigPlay, _ c: ContactID) -> Bool {
+        let isNew = mark.map { abs(p.startStep - $0.step) >= 30 && (c != $0.contact || c == .none) } ?? true
+        mark = Mark(step: p.startStep, contact: c)
+        return isNew
     }
+
+    /// True once for each play, on the flight to contact `c`.
+    mutating func starts(_ p: BigPlay, _ c: ContactID) -> Bool { Self.take(&started, p, c) }
+
+    /// True once for each, as it lands (or is touched, in the middle of a rally).
+    mutating func lands(_ p: BigPlay, _ c: ContactID) -> Bool { Self.take(&landed, p, c) }
 }
 
 /// How the players take a big play's point. Who does is settled once; after that only the poses move on.
 @MainActor
-private struct PlayReactions {
+final class PlayReactions {
     private(set) var poses: [AthleteID: SceneMapping.PoseChoice] = [:]
     private var play: BigPlay?
 
-    mutating func update(_ s: GameState, realTime: Double, confirmed: BigPlay?) {
+    func update(_ s: GameState, realTime: Double, confirmed: BigPlay?) {
         let over = switch s.phase {
         case .deadBall, .matchOver: true
         default: false

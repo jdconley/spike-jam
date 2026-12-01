@@ -58,7 +58,7 @@ private final class Drawing {
 
     private let view: ARView
 
-    init(_ s: BigPlayStaging, side: TeamSide = .home, hz: Double = 60, reduceMotion: Bool = false, fresh: Bool = false) {
+    init(_ s: BigPlayStaging, side: TeamSide = .home, hz: Double = 60, reduceMotion: Bool = false, fresh: Bool = false, own: EffectPool? = nil) {
         client = s.client()
         kind = s.kind
         self.hz = hz
@@ -66,8 +66,9 @@ private final class Drawing {
         cameras = CameraDirector(ownership: ownership)
         cameras.aspect = Float(phone.width / phone.height)
         cameras.reduceMotion = { reduceMotion }
-        let drawing = fresh ? Self.make() : Self.shared ?? Self.make()
-        if !fresh { Self.shared = drawing }
+        let drawing = own.map { (ARView(frame: CGRect(origin: .zero, size: phone), cameraMode: .nonAR, automaticallyConfigureSession: false), $0) }
+            .map { (view: $0.0, scene: CourtScene(arView: $0.0), pool: $0.1) } ?? (fresh ? Self.make() : Self.shared ?? Self.make())
+        if !fresh, own == nil { Self.shared = drawing }
         (view, scene, pool) = drawing
         plays = BigPlayDirector(pool: pool)
         plays.attach(to: scene.root)
@@ -542,8 +543,86 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
         #expect(d.plays.takeCues().isEmpty)
         var once = PlayLatch()
         let p = play(.dig), moved = play(.butter, start: p.startStep + 9), next = play(.kill, start: p.startStep + 70)
-        #expect(once.starts(p) && !once.starts(p) && !once.starts(moved) && once.starts(next))
-        #expect(once.lands(next) && !once.lands(next))
+        let a = ContactID(raw: 7), b = ContactID(raw: 8), c = ContactID(raw: 9)
+        #expect(once.starts(p, a) && !once.starts(p, a) && !once.starts(moved, b) && once.starts(next, c))
+        #expect(once.lands(next, c) && !once.lands(next, c))
+        // On the same flight it's the same play, however much later it's to come down.
+        let again = once.starts(play(.stuff, start: next.startStep + 50), c)
+        #expect(!again)
+    }
+
+    /// A block touch that turns out a stuff has had its thump: no second one as it lands.
+    @Test func touchTurnedStuff() {
+        let d = Drawing(Staged.play(.blockTouch))
+        #expect(d.toPlay())
+        let p = d.plays.play!, at = d.s.step
+        #expect(d.plays.takeCues().contains(.boom))
+        var heard: [Sounds.Cue] = []
+        for step in stride(from: at + 2, to: at + 150, by: 1) {
+            var s = d.s
+            s.step = step
+            s.bigPlays.newest = BigPlay(kind: .stuff, athlete: p.athlete, spot: p.spot, bits: p.bits, startStep: at + 34, steps: 108, returnSteps: 0)
+            s.pending = nil
+            s.phase = .deadBall(untilTick: s.tick + 500)
+            _ = d.plays.frame(s, realTime: Double(step) * dt, scene: d.scene, base: d.base, localSide: .home, size: phone)
+            heard += d.plays.takeCues()
+        }
+        #expect(!heard.contains(.boom) && !heard.contains(.whoosh))
+    }
+
+    /// Left in the middle of a play, a match frees its scene, whose effects the next match then takes over;
+    /// a last frame of the one that was left does nothing to them.
+    @Test(arguments: [EffectID.wobble, .skid, .halo], [false, true])
+    func leftMidPlay(id: EffectID, tidily: Bool) {
+        let pool = EffectPool()
+        weak var scene: CourtScene?
+        var old: BigPlayDirector?
+        autoreleasepool {
+            let d = Drawing(Staged.play(kind(for: id)), own: pool)
+            d.plays.forced = id
+            #expect(d.toPlay())
+            for _ in 0..<12 { d.frame() }
+            #expect(!d.parts.isEmpty)
+            if tidily {
+                d.plays.detach()
+                #expect(pool.isClear && pool.root.parent == nil && d.plays.isClear)
+            }
+            scene = d.scene
+            old = d.plays
+        }
+        #expect(scene == nil)
+        let next = Drawing(Staged.play(kind(for: id)), own: pool)
+        #expect(pool.isClear && pool.root.parent === next.scene.root)
+        next.plays.forced = id
+        #expect(next.toPlay())
+        for _ in 0..<12 { next.frame() }
+        #expect(!next.parts.isEmpty)
+        // The old one's last frame, and its stop, after the new one's begun.
+        let count = next.parts.count
+        old?.forced = nil
+        var another = next.s
+        another.bigPlays.newest!.bits &+= 1
+        _ = old?.frame(another, realTime: next.client.realTime, scene: next.scene, base: next.base, localSide: .home, size: phone)
+        old?.detach()
+        #expect(next.parts.count == count && pool.root.parent === next.scene.root)
+        #expect(pool.root.children.filter(\.isEnabled).map(\.name) == ["effect-\(id.rawValue)"])
+    }
+
+    /// Effects made in parts go on being made after a rally comes between.
+    @Test func madeAfterARally() {
+        let pool = EffectPool()
+        var s = GameState(settings: MatchSettings())
+        s.settings.bigPlays = .all
+        for frame in 0..<900 {
+            s.phase = frame % 7 < 5 ? .huddle(untilTick: 9999) : .rally
+            pool.prepare(s, CameraDirector.wideSideline)
+        }
+        #expect(pool.isComplete)
+        // All of it: there's nothing left to make.
+        for id in EffectID.allCases { #expect((pool.effect(id) as? PooledEffect)?.makeMore() == false, "\(id)") }
+        s.phase = .rally
+        pool.prepare(s, CameraDirector.wideSideline)
+        #expect(pool.isClear)
     }
 
     /// The effects are made once for every match, one at a time between rallies, each drawn unseen under the
@@ -559,7 +638,8 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
         for _ in 0..<200 { pool.prepare(s, CameraDirector.wideSideline) }
         #expect(pool.count == 0)
         s.phase = .huddle(untilTick: 600)
-        pool.clear()
+        let here = Entity(), director = BigPlayDirector(pool: pool)
+        director.attach(to: here)
         var frames = 0
         while !pool.isComplete, frames < 300 {
             let before = pool.count
@@ -584,7 +664,10 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
     @Test func reactions() {
         let d = Drawing(Staged.play(.kill))
         #expect(d.toPlay())
-        func reactions(_ p: BigPlay?, _ t: Double = 3) -> [AthleteID: SceneMapping.PoseChoice] { d.plays.reactions(d.s, realTime: t, confirmed: p) }
+        func reactions(_ p: BigPlay?, _ t: Double = 3) -> [AthleteID: SceneMapping.PoseChoice] {
+            d.plays.react(d.s, realTime: t, confirmed: p)
+            return d.plays.reactions.poses
+        }
         let p = d.s.bigPlay!
         #expect(reactions(p).isEmpty, "still falling")
         while d.s.phase == .rally { d.frame() }

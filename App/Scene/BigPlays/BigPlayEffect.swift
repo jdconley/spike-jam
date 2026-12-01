@@ -81,7 +81,7 @@ class PooledEffect: BigPlayEffect {
         for e in parts { e.hide() }
         root.isEnabled = false
         stage?.screen.clear()
-        stage?.scene.held = [:]
+        stage?.scene?.held = [:]
         stage = nil
     }
 

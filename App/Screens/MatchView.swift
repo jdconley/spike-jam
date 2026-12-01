@@ -60,12 +60,15 @@ enum MatchMode: Equatable {
 struct MatchView: View {
     let exit: () -> Void
     @State private var host: MatchHost
-    @State private var winner: TeamSide?
     @Environment(\.scenePhase) private var scenePhase
 
     init(mode: MatchMode, exit: @escaping () -> Void) {
+        self.init(host: MatchHost(mode: mode), exit: exit)
+    }
+
+    init(host: MatchHost, exit: @escaping () -> Void) {
         self.exit = exit
-        _host = State(initialValue: MatchHost(mode: mode))
+        _host = State(initialValue: host)
     }
 
     var body: some View {
@@ -77,11 +80,6 @@ struct MatchView: View {
         .ignoresSafeArea()
         .background(Color.black)
         .animation(.easeOut(duration: 0.2), value: host.hud.huddle == nil)
-        .onAppear {
-            host.onMatchOver = { winner = $0 }
-            // A guest's next match (the host played again) clears the result.
-            host.onNewMatch = { winner = nil }
-        }
         .onDisappear { host.stop() }
         // A solo match pauses in the background and picks up without a burst of steps.
         .onChange(of: scenePhase) { _, phase in
@@ -116,12 +114,9 @@ struct MatchView: View {
             if host.net.state.over {
                 HostLeftCard(menu: leave)
                     .frame(width: layout.size.width, height: layout.size.height)
-            } else if let winner {
+            } else if let winner = host.result.winner {
                 MatchOverCard(won: winner == host.mode.localSide, score: hud.score,
-                              again: host.canPlayAgain ? {
-                                  self.winner = nil
-                                  host.playAgain()
-                              } : nil,
+                              again: host.canPlayAgain ? { host.playAgain() } : nil,
                               waiting: host.mode.network.map { !$0.isHost } ?? false, menu: leave)
                 .frame(width: layout.size.width, height: layout.size.height)
             }
@@ -231,6 +226,13 @@ private struct HostLeftCard: View {
     }
 }
 
+/// How the match came out.
+@MainActor
+@Observable
+final class MatchResult {
+    var winner: TeamSide?
+}
+
 /// Owns a match: its client loop, scene, camera, ownership, touches, HUD, haptics and sound.
 /// Each frame it draws the client loop's states and the big play on now, moves the camera, and derives
 /// the HUD.
@@ -271,9 +273,9 @@ final class MatchHost {
     private(set) var loop: GameLoop?
     private(set) var controller: ControllerInput?
     private(set) var demo: DemoThumbs?
-    var onMatchOver: ((TeamSide) -> Void)?
-    /// A new match started without this view asking (the host played again, on a guest's phone).
-    var onNewMatch: (() -> Void)?
+    /// Who won, once the match is over. (State, not a closure of the view's: that would hold the view, and so
+    /// this, for good.)
+    let result = MatchResult()
     /// The network banner, for a match on the same Wi-Fi.
     let net = NetStatus()
 
@@ -286,7 +288,7 @@ final class MatchHost {
     private static let launch = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
     private weak var arView: ARView?
     private var haptics: Haptics?
-    private let sounds = Sounds()
+    let sounds = Sounds()
     private var settings: MatchSettings
     private var overSince: Double?
     private var reportedOver = false
@@ -372,6 +374,7 @@ final class MatchHost {
         scene.root.addChild(officials.root)
         scene.root.addChild(glowView.root)
         bigPlays.attach(to: scene.root)
+        scene.reactions = bigPlays.reactions
         let client = firstClient()
         let loop = GameLoop(client: client)
         loop.onFrame = { [weak self] client, events in self?.frame(client, events) }
@@ -408,6 +411,7 @@ final class MatchHost {
         loop?.stop()
         controller?.stop()
         sounds.stop()
+        bigPlays.detach()
     }
 
     /// The app left the screen: the match freezes (solo) and the thumbs let go.
@@ -452,8 +456,8 @@ final class MatchHost {
 
     /// The guest's loop moved on to a new match by itself.
     private func startedOver(_ client: any ClientLoop) {
+        // The host played again, on a guest's phone: that clears the result too.
         startOver(client)
-        onNewMatch?()
     }
 
     private func replace() {
@@ -467,6 +471,7 @@ final class MatchHost {
     private func startOver(_ client: any ClientLoop) {
         overSince = nil
         reportedOver = false
+        result.winner = nil
         presentation.reset()
         bigPlays.startOver()
         hapticOnce = PlayLatch()
@@ -542,7 +547,7 @@ final class MatchHost {
         for case .point in events where live.bigPlays.newest?.kind.endsPoint == true { confirmedPlay = live.bigPlays.newest }
         let (scenePlay, argumentCues) = arguing.frame(live, at: f.time)
         scene.overrides = scenePlay?.players ?? [:]
-        scene.reactions = bigPlays.reactions(live, realTime: realTime, confirmed: confirmedPlay)
+        bigPlays.react(live, realTime: realTime, confirmed: confirmedPlay)
         scene.update(prev: client.previous, cur: live, alpha: client.alpha, realTime: realTime)
         if let v = arView, v.bounds.height > 0 {
             director.aspect = Float(v.bounds.width / v.bounds.height)
@@ -595,7 +600,7 @@ final class MatchHost {
         excludeRects()
 
         // A correction shows a play again: it's felt once.
-        let felt = f.events.filter { if case .bigPlay(let p) = $0.event { hapticOnce.starts(p) } else { true } }
+        let felt = f.events.filter { if case .bigPlay(let p) = $0.event { hapticOnce.starts(p, live.bigPlays.contact) } else { true } }
         haptics?.play(Haptics.pulses(for: felt, ownership: ownership, in: live))
         var cues = Sounds.cues(for: f.events, ownership: ownership) + bigPlays.takeCues()
         let arguer = scenePlay.flatMap { p in live.motion[p.dispute.arguer].map { SIMD3<Float>($0.pos.x, 1.6, $0.pos.z) } }
@@ -618,7 +623,7 @@ final class MatchHost {
         case .solo, .network:
             if !reportedOver, let w = s.score.winner {
                 reportedOver = true
-                onMatchOver?(w)
+                result.winner = w
             }
         case .autoplay, .assist:
             // Three seconds after match point, the next match.

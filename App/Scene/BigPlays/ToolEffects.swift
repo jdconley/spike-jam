@@ -98,7 +98,7 @@ final class WobbleEffect: PooledEffect {
         // With nobody up any more, the nearest to it.
         if who.isEmpty { who = Array(stage.nearest(stage.play.athlete.team.other, to: stage.touch).prefix(1)) }
         // Still up where the ball came off them, arms and all.
-        for id in who { stage.scene.held[id] = .init(pose: .block, phase: 1) }
+        for id in who { stage.scene?.held[id] = .init(pose: .block, phase: 1) }
         guard let at = who.first.flatMap({ stage.feet($0) }) else { return }
         // Where nobody's between it and the ball, the jelly included.
         let players = stage.people()
@@ -155,7 +155,7 @@ final class WobbleEffect: PooledEffect {
 
     override func end() {
         if stage != nil {
-            for id in who { stage.scene.rigs[id]?.armWobble = 0 }
+            for id in who { stage.scene?.rigs[id]?.armWobble = 0 }
         }
         who = []
         super.end()

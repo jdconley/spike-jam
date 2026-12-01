@@ -7,7 +7,8 @@ import SpikeCore
 /// What an effect sees of the match each frame: where the ball, the players and the camera are drawn.
 @MainActor
 final class EffectStage {
-    unowned let scene: CourtScene
+    /// Weak: the effects outlive a match, and its scene mustn't.
+    weak var scene: CourtScene?
     private(set) var play: BigPlay
     /// The live state.
     private(set) var state: GameState
@@ -80,7 +81,7 @@ final class EffectStage {
         state = s
         if let f = s.ball { flight = f }
         if s.pending != nil { landsAt = Self.landing(p, s) }
-        if let b = scene.ballPosition { ball = b }
+        if let b = scene?.ballPosition { ball = b }
     }
 
     // MARK: Where things are
@@ -116,7 +117,7 @@ final class EffectStage {
         return [p.x, max(p.y, SceneMapping.ballRadius), p.z]
     }
 
-    func rig(_ id: AthleteID) -> PlayerRig? { scene.rigs[id].flatMap { $0.entity.isEnabled ? $0 : nil } }
+    func rig(_ id: AthleteID) -> PlayerRig? { scene?.rigs[id].flatMap { $0.entity.isEnabled ? $0 : nil } }
 
     func feet(_ id: AthleteID) -> SIMD3<Float>? { rig(id)?.entity.position }
 

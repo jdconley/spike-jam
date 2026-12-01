@@ -14,6 +14,10 @@ final class EffectPool {
     /// The one being drawn unseen for the first time, and for how many frames.
     private var warming: (effect: any BigPlayEffect, frames: Int)?
     private var frames = 0
+    /// Made in parts, and not all of it made yet.
+    private var building: EffectID?
+    /// Whose match they're drawn in.
+    private(set) weak var owner: BigPlayDirector?
 
     /// A match's first frames are its own.
     static let firstFrame = 30
@@ -22,7 +26,7 @@ final class EffectPool {
 
     init() { root.name = "BigPlays" }
 
-    var isComplete: Bool { made.count == EffectID.allCases.count }
+    var isComplete: Bool { made.count == EffectID.allCases.count && building == nil }
     var count: Int { made.count }
 
     func effect(_ id: EffectID) -> any BigPlayEffect {
@@ -50,6 +54,7 @@ final class EffectPool {
                 (w.effect as? PooledEffect)?.warm(at: Self.unseen(shot))
                 return
             }
+            building = nil
             if w.frames < Self.warmFrames {
                 warming!.frames += 1
             } else {
@@ -57,7 +62,9 @@ final class EffectPool {
             }
             return
         }
-        guard let next = EffectID.allCases.first(where: { made[$0] == nil }) else { return }
+        // One a rally interrupted, first.
+        guard let next = building ?? EffectID.allCases.first(where: { made[$0] == nil }) else { return }
+        building = next
         let e = effect(next)
         (e as? PooledEffect)?.warm(at: Self.unseen(shot))
         warming = (e, 0)
@@ -74,8 +81,23 @@ final class EffectPool {
         warming = nil
     }
 
-    /// A new match's scene: nothing of the last one's is up, and its first frames are its own again.
-    func clear() {
+    /// Into `director`'s match's scene: nothing of the last one's is up, and its first frames are its own
+    /// again.
+    func attach(to parent: Entity, for director: BigPlayDirector) {
+        clear()
+        owner = director
+        parent.addChild(root)
+    }
+
+    /// Out of it, if it's still the one they're in.
+    func detach(from director: BigPlayDirector) {
+        guard owner === director else { return }
+        clear()
+        owner = nil
+        root.removeFromParent()
+    }
+
+    private func clear() {
         stopWarming()
         for e in made.values where e.root.isEnabled { e.end() }
         frames = 0
