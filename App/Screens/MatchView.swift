@@ -380,15 +380,20 @@ final class MatchHost {
             haptics = Haptics()
             let controller = ControllerInput(pad: pad, hud: hud)
             controller.isPaused = { [weak loop] in loop?.isPaused == true }
+            controller.skipArgument = { [weak self] in self?.skipArgument(.began) == true }
             controller.start()
             self.controller = controller
             if mode.robotPlays { demo = DemoThumbs(sticks: sticks, ownership: ownership) }
         }
         sounds.start()
         loop.start()
+        // A gamepad's player never touches the screen.
+        UIApplication.shared.isIdleTimerDisabled = true
     }
 
     func stop() {
+        // Leaving and disappearing both stop it; only a match that ran gives the timer back.
+        if loop?.isRunning == true { UIApplication.shared.isIdleTimerDisabled = false }
         loop?.stop()
         controller?.stop()
         sounds.stop()

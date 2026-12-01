@@ -589,6 +589,26 @@ import Testing
         #expect(dug)
     }
 
+    /// The attack is past your blocker, who never jumped, and the block's window hasn't closed yet: a tap
+    /// for the dig then isn't a jump.
+    @Test func aTapPastTheBlockIsNoJump() {
+        var tapped = 0
+        for n in 0..<6 {
+            let rig = PlayRig(.opening(.block, "past \(n)") { $0.tick > n * 2000 })
+            let block = rig.w
+            rig.go(until: block.contactTime + 0.01)
+            guard rig.ownership.isOpen(block.id) else { continue }
+            tapped += 1
+            rig.down(.power, at: rig.now)
+            #expect(rig.pad.choice?.kind != .block || rig.pad.choice?.contact != block.id)
+            rig.up(.power, at: rig.now + 0.005)
+            #expect(!rig.acts.contains(.block(contact: block.id)))
+            rig.go(for: 1)
+            #expect(rig.judged[block.id] == .miss)
+        }
+        #expect(tapped > 0)
+    }
+
     /// A tap that passed is still down as the set opens: lifting it there is too early to matter.
     @Test func passTapDoesNotSet() throws {
         let rig = PlayRig(.opening(.receive))

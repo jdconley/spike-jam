@@ -348,9 +348,6 @@ extension Tuning {
     /// A human server who hasn't tossed after this long misses the serve
     /// (Claude's number; the rule book gives 8 s).
     public static let serveClock: Double = 5.0
-    /// The app plays an attack aimed within this many metres of the net as a
-    /// tip.
-    public static let tipZone: Float = 2.4
     /// The huddle between rallies. Playtest 5: 4 s went by too fast to pick
     /// and call, so 10 s, ended early once every human is ready. It never
     /// pauses the game.

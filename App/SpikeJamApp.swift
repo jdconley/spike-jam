@@ -10,7 +10,6 @@ struct SpikeJamApp: App {
         WindowGroup {
             RootView(launch: options)
                 .statusBarHidden()
-                .persistentSystemOverlays(.hidden)
         }
     }
 }
@@ -115,6 +114,14 @@ struct RootView: View {
     }
 
     var body: some View {
+        screen
+            // Thumbs push up from the bottom corners: a swipe from an edge is the game's first.
+            .defersSystemGestures(on: .all)
+            // Not hidden in a match: an auto-hidden home indicator wins over the deferral.
+            .persistentSystemOverlays(match == nil ? .hidden : .automatic)
+    }
+
+    @ViewBuilder private var screen: some View {
         if let match {
             MatchView(mode: match.mode) {
                 // Back to the menu: a match on the same Wi-Fi ends for this phone.
