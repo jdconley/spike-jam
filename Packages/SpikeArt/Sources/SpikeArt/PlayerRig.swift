@@ -353,20 +353,25 @@ public final class PlayerRig {
 
     // MARK: Fire
 
-    /// Lights or puts out the flames. They're made the first time, and after that only shown and hidden.
-    public func setOnFire(_ on: Bool) {
-        if on, fire == nil {
-            let fx = Entity()
-            fx.name = "fire"
-            for i in 0..<Self.flameSpots.count {
-                let f = Flame.make(width: 0.42, height: 0.62)
-                fx.addChild(f)
-                flames.append(f)
-                f.position = Self.flameSpots[i]
-            }
-            body.addChild(fx)
-            fire = fx
+    /// Makes the flames, out, so that lighting them in a rally makes nothing.
+    public func prepareFire() {
+        guard fire == nil else { return }
+        let fx = Entity()
+        fx.name = "fire"
+        for spot in Self.flameSpots {
+            let f = Flame.make(width: 0.42, height: 0.62)
+            f.position = spot
+            fx.addChild(f)
+            flames.append(f)
         }
+        fx.isEnabled = false
+        body.addChild(fx)
+        fire = fx
+    }
+
+    /// Lights or puts out the flames: only shown and hidden, once they're made.
+    public func setOnFire(_ on: Bool) {
+        if on { prepareFire() }
         isOnFire = on
         if fire?.isEnabled != on { fire?.isEnabled = on }
         if on { flickerFire(0) }

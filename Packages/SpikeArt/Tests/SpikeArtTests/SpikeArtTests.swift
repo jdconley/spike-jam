@@ -58,8 +58,14 @@ import Testing
     @Test func onFireToggles() {
         let rig = PlayerRig(look: .init(skinTone: 5, number: 4, team: .away), heightM: 1.9)
         #expect(!rig.isOnFire)
+        // Made before they're lit, a model each, and no more then.
+        rig.prepareFire()
+        let before = rig.fire
+        #expect(before?.isEnabled == false && !rig.isOnFire)
         rig.setOnFire(true)
         rig.setOnFire(true)
+        #expect(rig.fire === before)
+        #expect(rig.fire!.children.allSatisfy { $0 is ModelEntity && $0.children.isEmpty })
         #expect(rig.isOnFire)
         // Cartoon flames, all round.
         #expect((rig.fire?.children.count ?? 0) >= 6)
