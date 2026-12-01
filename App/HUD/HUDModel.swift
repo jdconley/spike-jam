@@ -317,6 +317,8 @@ final class HUDModel {
         var ball: SIMD3<Float>?
         /// The big play's own view, which the camera is in or going in to: where its word is placed by.
         var framing: ScreenProjector?
+        /// The big play's effect wants its word under the ball.
+        var wordBelow = false
         /// The live match's real time: the clock touches are judged on.
         var time: Double
         var view: ScreenProjector?
@@ -467,11 +469,12 @@ final class HUDModel {
             flashes.append(Flash(id: serial, text: BigPlayWords.dime, perfect: false, dime: true,
                                  at: CGPoint(x: at.x, y: max(at.y, HUDLayout.topBand + 18)), until: f.time + Self.dimeSeconds))
         }
-        if playing { flashes = [] }
         for i in flashes.indices { flashes[i].opacity = min(1, (flashes[i].until - f.time) / (Self.flashSeconds / 2)) }
         set(\.flashes, flashes)
 
-        bigWord(f, f.ball.flatMap { (f.framing ?? f.view)?.point($0) } ?? ball)
+        let placed = f.ball.flatMap { (f.framing ?? f.view)?.point($0) } ?? ball
+        bigWord(f, placed)
+        if playing || bigWord != nil { clearFlashes(of: placed) }
 
         // Banners: a big play's point has its word instead, and the rest wait for that to go.
         var banner = self.banner.flatMap { $0.until > f.time ? $0 : nil }
@@ -525,6 +528,10 @@ final class HUDModel {
 
     /// How long a point's word stays up after its play, in real steps: into the dead ball.
     static let wordLinger = 30
+    /// How long before control is back the word of a play in a rally goes, in real steps: it takes
+    /// `wordOutSeconds` to fade.
+    static let wordOut = 14
+    static let wordOutSeconds = 0.15
     /// How long DIME! is up.
     static let dimeSeconds = 1.1
 
@@ -537,14 +544,17 @@ final class HUDModel {
             if !Self.same(s.bigPlays.newest, w.play) { wordPlay = nil }
         }
         if let p = s.bigPlay, f.confirmed, !Self.same(wordPlay?.play, p), !p.kind.endsPoint || s.phase != .rally {
-            show(p, until: p.kind.endsPoint ? p.endStep + Self.wordLinger : p.startStep + p.steps + p.returnSteps / 2, ball, f)
+            // It's on its way out `wordOut` before control is back. Confirmed later than that, it isn't shown.
+            let until = p.endStep + (p.kind.endsPoint ? Self.wordLinger : -Self.wordOut)
+            if s.step < until { show(p, until: until, ball, f) }
         }
         // The host said it's a point after the play was over: that's for good.
         for case .point in f.events {
             guard let p = s.bigPlays.newest, p.kind.endsPoint, s.step >= p.endStep, !Self.same(wordPlay?.play, p) else { continue }
             show(p, until: s.step + 2 * Self.wordLinger, ball, f)
         }
-        if let w = bigWord, let ball, f.view?.size.height ?? 0 > 0 {
+        // Once the play is over it stays put, wherever the camera has gone.
+        if let w = bigWord, let ball, s.bigPlay != nil, f.view?.size.height ?? 0 > 0 {
             let box = Self.wordRect(w, layout.size)
             if box.insetBy(dx: -6, dy: -6).contains(ball) {
                 var moved = w
@@ -559,14 +569,36 @@ final class HUDModel {
         wordPlay = (p, until)
         let height = f.view?.size.height ?? layout.size.height
         // Over the ball, with room for it.
-        let high = ball.map { $0.y > height * 0.4 } ?? true
+        let high = f.wordBelow ? false : ball.map { $0.y > height * 0.4 } ?? true
         let tilt = Double((p.wordRoll / 16) % 15) - 7
         set(\.bigWord, BigWord(text: BigPlayWords.word(p), pool: p.kind.pool, tilt: abs(tilt) < 2 ? tilt + 4 : tilt, high: high, serial: serial))
     }
 
     /// The same play, if a correction moved it a little.
     private static func same(_ a: BigPlay?, _ b: BigPlay) -> Bool {
-        a.map { $0.kind == b.kind && $0.bits == b.bits && $0.athlete == b.athlete } ?? false
+        a?.isSame(as: b) ?? false
+    }
+
+    /// Where a grade stays on screen while a big play is on: where it came up, but off the word and the
+    /// ball, wherever the camera has gone.
+    private func clearFlashes(of ball: CGPoint?) {
+        let size = layout.size
+        guard size.height > 0 else { return }
+        var moved = flashes
+        for i in moved.indices {
+            var at = moved[i].at
+            if let w = bigWord {
+                let box = Self.wordRect(w, size).insetBy(dx: -Self.flashHalf, dy: -14)
+                if box.contains(at) { at.y = w.high ? box.maxY : box.minY }
+            }
+            if let ball, hypot(at.x - ball.x, at.y - ball.y) < 60 {
+                at.x = ball.x + (ball.x < size.width / 2 ? 1 : -1) * Self.flashOffset * 1.3
+            }
+            at.x = min(max(at.x, Self.flashHalf), size.width - Self.flashHalf)
+            at.y = min(max(at.y, HUDLayout.topBand + 16), size.height * Self.flashBottom)
+            moved[i].at = at
+        }
+        set(\.flashes, moved)
     }
 
     static let wordSize: CGFloat = 86

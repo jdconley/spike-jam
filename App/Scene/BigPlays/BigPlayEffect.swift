@@ -15,8 +15,8 @@ protocol BigPlayEffect: AnyObject {
     func end()
     /// Its own camera, if it's a camera's effect; else nil, for the play's.
     func shot(_ u: Double) -> CameraShot?
-    /// What the camera keeps in view besides the ball.
-    var subjects: [SIMD3<Float>] { get }
+    /// Adds what the camera keeps in view besides the ball.
+    func subjects(_ out: inout [SIMD3<Float>])
 }
 
 /// An effect's pieces, made once and hidden but while it's on.
@@ -25,6 +25,7 @@ class PooledEffect: BigPlayEffect {
     let id: EffectID
     let root = Entity()
     private(set) var parts: [Entity] = []
+    /// Only there while it's on: `draw`, `camera`, `gather` and `begin` aren't called without it.
     private(set) var stage: EffectStage!
 
     init(_ id: EffectID) {
@@ -43,15 +44,38 @@ class PooledEffect: BigPlayEffect {
     func add(_ es: [ModelEntity]) -> [ModelEntity] { es.map { add($0) } }
 
     func start(_ p: BigPlay, in stage: EffectStage) {
+        while makeMore() {}
         self.stage = stage
         root.isEnabled = true
         begin()
     }
 
+    /// Makes more of its pieces, if it's made in parts: true if it did, false with nothing left to make.
+    func makeMore() -> Bool { false }
+
     /// What it has to know before its first frame.
     func begin() {}
 
-    func frame(_ u: Double) {}
+    /// Draws the moment `u`.
+    func draw(_ u: Double) {}
+
+    /// Its own camera, if it has one.
+    func camera(_ u: Double) -> CameraShot? { nil }
+
+    /// Adds what the camera keeps in view besides the ball.
+    func gather(_ out: inout [SIMD3<Float>]) {}
+
+    final func frame(_ u: Double) {
+        guard stage != nil else { return }
+        draw(u)
+    }
+
+    final func shot(_ u: Double) -> CameraShot? { stage == nil ? nil : camera(u) }
+
+    final func subjects(_ out: inout [SIMD3<Float>]) {
+        guard stage != nil else { return }
+        gather(&out)
+    }
 
     func end() {
         for e in parts { e.hide() }
@@ -60,10 +84,6 @@ class PooledEffect: BigPlayEffect {
         stage?.scene.held = [:]
         stage = nil
     }
-
-    func shot(_ u: Double) -> CameraShot? { nil }
-
-    var subjects: [SIMD3<Float>] { [] }
 
     /// Shows everything, too small to see and under the floor, so that nothing is drawn for the first time
     /// in the middle of a rally.

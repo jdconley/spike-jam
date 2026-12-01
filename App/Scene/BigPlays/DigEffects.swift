@@ -38,7 +38,7 @@ final class SkidEffect: PooledEffect {
 
     override func begin() { way = stage.slide }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let gone = Curve.gone(u, from: 0.8), t = Float(u * stage.seconds)
         stage.dive(u)
         let at = stage.feet(stage.play.athlete) ?? stage.spot
@@ -70,28 +70,30 @@ final class SkidEffect: PooledEffect {
 /// After-images of the dive.
 final class EchoEffect: PooledEffect {
     private static let colors: [SIMD3<Float>] = [FX.cyan, FX.blue, FX.purple]
-    private let ghosts: [PlayerRig]
+    private var ghosts: [PlayerRig] = []
     private var way: SIMD3<Float> = [1, 0, 0]
 
-    init() {
-        ghosts = Self.colors.map { c in
-            let rig = PlayerRig(look: PlayerLook(skinTone: 0, number: 1, team: .home), heightM: PlayerRig.referenceHeight)
-            var m = UnlitMaterial(color: Palette.color(c))
-            m.blending = .transparent(opacity: .init(floatLiteral: 0.5))
-            rig.flatten(to: m)
-            rig.entity.name = "ghost"
-            return rig
-        }
-        super.init(.echo)
-        for g in ghosts {
-            g.entity.isEnabled = false
-            root.addChild(g.entity)
-        }
+    init() { super.init(.echo) }
+
+    /// A ghost at a time.
+    override func makeMore() -> Bool {
+        guard ghosts.count < Self.colors.count else { return false }
+        var style = ArtStyle.placeholder
+        style.outlineWidth = 0
+        let rig = PlayerRig(look: PlayerLook(skinTone: 0, number: 1, team: .home), heightM: PlayerRig.referenceHeight, style: style)
+        var m = UnlitMaterial(color: Palette.color(Self.colors[ghosts.count]))
+        m.blending = .transparent(opacity: .init(floatLiteral: 0.5))
+        rig.flatten(to: m)
+        rig.entity.name = "ghost"
+        rig.entity.isEnabled = false
+        root.addChild(rig.entity)
+        ghosts.append(rig)
+        return true
     }
 
     override func begin() { way = stage.slide }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         stage.dive(u)
         guard let rig = stage.rig(stage.play.athlete) else { return }
         for (i, g) in ghosts.enumerated() {
@@ -130,19 +132,21 @@ final class EchoEffect: PooledEffect {
 
 /// The floor waves like water.
 final class RippleEffect: PooledEffect {
-    private let waves: [ModelEntity], crests: [ModelEntity], drops: [ModelEntity], pool: ModelEntity
+    private let waves: [ModelEntity], crests: [ModelEntity], drops: [ModelEntity], spikes: [ModelEntity], pool: ModelEntity
 
     init() {
         waves = EffectKit.many(4, EffectKit.flat(.torus(radius: 1, tube: 0.1, sides: 44), FX.blue, outline: 0.02))
         crests = EffectKit.many(4, EffectKit.flat(.torus(radius: 0.99, tube: 0.045, sides: 44).translated([0, 0.075, 0]), FX.white))
-        drops = EffectKit.many(11, EffectKit.flat(.drop(radius: 0.08, height: 0.26), FX.sky, outline: 0.016))
+        drops = EffectKit.many(18, EffectKit.flat(.drop(radius: 0.07, height: 0.24), FX.sky, outline: 0.016))
+        spikes = EffectKit.many(10, EffectKit.flat(.cone(radius: 0.14, height: 0.6), FX.sky, outline: 0.018))
         pool = EffectKit.clear(.disc(radius: 1), FX.sky)
         super.init(.ripple)
-        for e in [pool] + waves + crests + drops { _ = add(e) }
+        for e in [pool] + waves + crests + drops + spikes { _ = add(e) }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let gone = Curve.gone(u, from: 0.75), t = Float(u * stage.seconds)
+        stage.dive(u)
         let at = stage.spot
         pool.fade(0.8 * gone)
         let wide = 0.3 + 2.5 * Curve.out(u, 0, 0.6)
@@ -155,14 +159,25 @@ final class RippleEffect: PooledEffect {
             crests[i].put(at + [0, 0.02, 0], scale: k > 0 ? [r, max(h, 0.01), r] : .zero)
             if h < 0.06 { waves[i].hide(); crests[i].hide() }
         }
+        // Flung up and out off the front of the wave, two rings of them, each drop pointing the way it flies.
         for (i, e) in drops.enumerated() {
-            let a = Float(i) / Float(drops.count) * 2 * .pi + 0.2
-            let speed: Float = 1.6 + 0.7 * Float(i % 3)
-            let p = at + [cosf(a) * 0.95 * t, 0.1 + speed * 1.1 * t - 2.4 * t * t, sinf(a) * 0.95 * t]
-            let off = p - stage.ball
-            let seen = off - stage.shot.basis.forward * simd_dot(off, stage.shot.basis.forward)
-            let over = simd_length(seen) < 0.3 && simd_dot(off, stage.shot.basis.forward) < 0
-            e.put(p, scale: p.y < 0.02 || over ? 0 : gone * 1.1)
+            let second = i % 2 == 1
+            let a = (Float(i) + 0.5) / Float(drops.count) * 2 * .pi
+            let s = t - (second ? 0.2 : 0.04)
+            guard s > 0 else { e.hide(); continue }
+            let out = SIMD3<Float>(cosf(a), 0, sinf(a))
+            let up: Float = second ? 2.0 : 2.7
+            let v = out * 1.5 + [0, up - 6.5 * s, 0]
+            let p = at + out * ((second ? 1.15 : 0.6) + 1.5 * s) + [0, 0.05 + up * s - 3.25 * s * s, 0]
+            let turn = simd_quatf(from: [0, 1, 0], to: simd_normalize(-v))
+            e.put(p, scale: p.y < 0.03 || stage.covers(p, 0.15) ? 0 : gone * 1.35, turn: turn)
+        }
+        // And the splash itself: a crown of water where the hand came down.
+        let crown = Curve.pop(u, 0, 0.1) * (1 - Curve.smooth(u, 0.22, 0.45))
+        for (i, e) in spikes.enumerated() {
+            let a = Float(i) / Float(spikes.count) * 2 * .pi
+            let out = SIMD3<Float>(cosf(a), 0, sinf(a)), p = at + out * 0.5
+            e.put(p, scale: stage.covers(p + [0, 0.25, 0], 0.15) ? 0 : crown, turn: simd_quatf(from: [0, 1, 0], to: simd_normalize(out * 0.5 + [0, 1, 0])))
         }
     }
 }
@@ -179,7 +194,7 @@ final class BallCamEffect: PooledEffect {
         for e in streaks + rings + stars { _ = add(e) }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let gone = Curve.gone(u, from: 0.78), t = Float(u * stage.seconds)
         let flown = stage.ball - stage.touch
         let d = simd_length(flown) > 0.03 ? simd_normalize(flown) : SIMD3<Float>(0, 1, 0)
@@ -202,10 +217,31 @@ final class BallCamEffect: PooledEffect {
         }
     }
 
-    override func shot(_ u: Double) -> CameraShot? {
+    private var place: SIMD3<Float> = [-2, 0.85, 0.9]
+
+    /// Where nobody comes between.
+    override func begin() {
+        let people = stage.people()
+        var best = Float.infinity
+        for back in [Float(2.0), 1.4, 0.8, 2.6] {
+            for side in [Float(-0.9), 0.9, -1.7, 1.7, -2.4, 2.4] {
+                for high in [Float(0.85), 1.5, 2.2] {
+                    let to = SIMD3<Float>(-stage.up * back, high, side), p = stage.ball + to
+                    var cost = abs(back - 2) * 0.1 + (high - 0.85) * 0.1 + (abs(side) - 0.9) * 0.1 + (side * stage.ball.z > 0 ? 0.05 : 0)
+                    for k in [Float(1), 0.6] {
+                        let q = stage.ball + to * [1, 1, k]
+                        cost += BigPlayCamera.blocked(q, stage.ball, people) * 3
+                    }
+                    cost += BigPlayCamera.crowded(p, simd_normalize(stage.ball - p), people)
+                    if cost < best { (best, place) = (cost, to) }
+                }
+            }
+        }
+    }
+
+    override func camera(_ u: Double) -> CameraShot? {
         // Beside the ball and above it, the digger below, still looking over the net.
-        let s: Float = stage.ball.z > 0 ? -1 : 1
-        let p = stage.ball + [-stage.up * 2.0, 0.85, s * (0.9 - 0.5 * Float(u))]
+        let p = stage.ball + place * [1, 1, 1 - 0.5 * Float(u)]
         return CameraShot(position: p, target: stage.ball + [stage.up * 0.2, -0.1, 0], fov: 48)
     }
 }
@@ -236,7 +272,7 @@ final class PancakeEffect: PooledEffect {
         return [hand.x, 0, hand.z]
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let gone = Curve.gone(u, from: 0.82), t = Float(u * stage.seconds)
         stage.dive(u)
         // Stamped flat, wobbling.
@@ -265,5 +301,5 @@ final class PancakeEffect: PooledEffect {
         }
     }
 
-    override var subjects: [SIMD3<Float>] { [at] }
+    override func gather(_ out: inout [SIMD3<Float>]) { out.append(at) }
 }

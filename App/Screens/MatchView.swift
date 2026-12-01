@@ -291,6 +291,9 @@ final class MatchHost {
     private var overSince: Double?
     private var reportedOver = false
     private var guestMatch = 0
+    private var hapticOnce = PlayLatch()
+    /// The newest big play known to be for good.
+    private var confirmedPlay: BigPlay?
 
     init(mode: MatchMode, makeClient: @escaping ClientFactory = MatchHost.localClient) {
         self.mode = mode
@@ -329,11 +332,18 @@ final class MatchHost {
         if let n = mode.network { hud.nickname = { [n] in n.nickname(for: $0) } }
     }
 
+    /// `-bigplay`'s match, to play again and again with `-loop`.
+    private var staged: BigPlayStaging?
+    private var playAgainAt: Int?
+
     /// The first match's client: `-bigplay`'s, if that's asked for.
     private func firstClient() -> any ClientLoop {
         if case .assist = mode, let kind = Self.launch.bigPlay {
             bigPlays.forced = Self.launch.effect
-            if let staged = BigPlayStaging.find(kind, settings: settings) { return staged.client(for: Self.launch.effect) }
+            if let staged = BigPlayStaging.find(kind, settings: settings) {
+                self.staged = staged
+                return staged.client(for: Self.launch.effect)
+            }
         }
         return makeClient(settings, humans)
     }
@@ -361,7 +371,7 @@ final class MatchHost {
         let scene = CourtScene(arView: arView)
         scene.root.addChild(officials.root)
         scene.root.addChild(glowView.root)
-        scene.root.addChild(bigPlays.root)
+        bigPlays.attach(to: scene.root)
         let client = firstClient()
         let loop = GameLoop(client: client)
         loop.onFrame = { [weak self] client, events in self?.frame(client, events) }
@@ -386,6 +396,7 @@ final class MatchHost {
             if mode.robotPlays { demo = DemoThumbs(sticks: sticks, ownership: ownership) }
         }
         sounds.start()
+        if client.current.settings.bigPlays != .off || mode.network != nil { sounds.prepareBigPlays() }
         loop.start()
         // A gamepad's player never touches the screen.
         UIApplication.shared.isIdleTimerDisabled = true
@@ -457,7 +468,9 @@ final class MatchHost {
         overSince = nil
         reportedOver = false
         presentation.reset()
-        bigPlays.end()
+        bigPlays.startOver()
+        hapticOnce = PlayLatch()
+        confirmedPlay = nil
         officials.reset()
         squeaks.reset()
         ownership.reset()
@@ -524,9 +537,12 @@ final class MatchHost {
         let rate = live.slow.rate(atStep: realTime / Tuning.dt)
         let f = presentation.frame(prev: client.previous, cur: live, alpha: client.alpha, realTime: realTime, events: events)
         let confirmed = live.bigPlay.map { client.isConfirmed($0) } ?? false
+        if confirmed { confirmedPlay = live.bigPlay }
+        // The host's word that it's a point can come after the play.
+        for case .point in events where live.bigPlays.newest?.kind.endsPoint == true { confirmedPlay = live.bigPlays.newest }
         let (scenePlay, argumentCues) = arguing.frame(live, at: f.time)
         scene.overrides = scenePlay?.players ?? [:]
-        scene.reactions = BigPlayDirector.reactions(live, realTime: realTime, confirmed: confirmed)
+        scene.reactions = bigPlays.reactions(live, realTime: realTime, confirmed: confirmedPlay)
         scene.update(prev: client.previous, cur: live, alpha: client.alpha, realTime: realTime)
         if let v = arView, v.bounds.height > 0 {
             director.aspect = Float(v.bounds.width / v.bounds.height)
@@ -534,6 +550,15 @@ final class MatchHost {
         }
         var shot = director.frame(for: live, events: events, dt: f.dt) { base in
             bigPlays.frame(live, realTime: realTime, scene: scene, base: base, localSide: ownership.localSide, size: viewSize)
+        }
+        if Self.launch.loop, let staged {
+            if let p = live.bigPlay, p.kind == staged.kind { playAgainAt = p.endStep + 80 }
+            if let at = playAgainAt, live.step > at {
+                playAgainAt = nil
+                let client = staged.client(for: Self.launch.effect)
+                startOver(client)
+                loop?.replace(client: client)
+            }
         }
         if let hold = Self.launch.hold, bigPlays.play?.kind == Self.launch.bigPlay, bigPlays.u >= hold, loop?.isPaused == false {
             loop?.pause()
@@ -554,6 +579,7 @@ final class MatchHost {
         frame.rate = rate
         frame.confirmed = confirmed
         frame.ball = scene.ballPosition
+        frame.wordBelow = bigPlays.effect?.wordBelow ?? false
         frame.framing = bigPlays.own.map { ScreenProjector(shot: $0, size: viewSize) }
         frame.sticks = sticks?.sticks ?? [:]
         hud.update(frame)
@@ -568,7 +594,9 @@ final class MatchHost {
         argument.update(scenePlay, drawn: live, view: view, canSkip: canSkip)
         excludeRects()
 
-        haptics?.play(Haptics.pulses(for: f.events, ownership: ownership, in: live))
+        // A correction shows a play again: it's felt once.
+        let felt = f.events.filter { if case .bigPlay(let p) = $0.event { hapticOnce.starts(p) } else { true } }
+        haptics?.play(Haptics.pulses(for: felt, ownership: ownership, in: live))
         var cues = Sounds.cues(for: f.events, ownership: ownership) + bigPlays.takeCues()
         let arguer = scenePlay.flatMap { p in live.motion[p.dispute.arguer].map { SIMD3<Float>($0.pos.x, 1.6, $0.pos.z) } }
         if officials.update(live, events: f.events, time: f.time, ball: scene.ballPosition,

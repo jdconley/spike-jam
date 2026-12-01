@@ -35,7 +35,7 @@ final class GoldenDripEffect: PooledEffect {
         for e in blobs + drops + [icing, shine, pat, puddle] { _ = add(e) }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let gone = Curve.gone(u, from: 0.78), t = Float(u * stage.seconds)
         let from = stage.touch
         // Behind the ball as you look, wider than it.
@@ -66,7 +66,10 @@ final class GoldenDripEffect: PooledEffect {
         puddle.put(foot + [0, 0.008, 0], scale: [spread, 1, spread * 0.8])
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.touch + [0, 0.7, 0], stage.touch - [0, 0.9, 0]] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.touch + [0, 0.7, 0])
+        out.append(stage.touch - [0, 0.9, 0])
+    }
 }
 
 /// Light round the setter's hands.
@@ -82,9 +85,12 @@ final class HaloEffect: PooledEffect {
         for e in [halo, halo2] + rays + stars { _ = add(e) }
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.touch + [0, 1.0, 0], stage.touch - [0, 0.9, 0]] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.touch + [0, 1.0, 0])
+        out.append(stage.touch - [0, 0.9, 0])
+    }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let gone = Curve.gone(u, from: 0.78), t = Float(u * stage.seconds)
         let hands = stage.hands(stage.play.athlete) ?? stage.touch
         let on = Curve.pop(u, 0.02, 0.16) * gone
@@ -123,7 +129,7 @@ final class GemEffect: PooledEffect {
         for e in [gem, edges] + glints + smalls { _ = add(e) }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let gone = Curve.gone(u, from: 0.78), t = Float(u * stage.seconds)
         let on = Curve.pop(u, 0.02, 0.16) * gone
         let spin = simd_quatf.turn(0.14, [0, 0, 1]) * .turn(t * 4.2)
@@ -145,7 +151,7 @@ final class GemEffect: PooledEffect {
         }
     }
 
-    override func shot(_ u: Double) -> CameraShot? {
+    override func camera(_ u: Double) -> CameraShot? {
         // Close, on the ball, from behind your team.
         let s: Float = stage.ball.z > 0 ? -1 : 1
         let p = stage.ball + [-stage.up * 2.5, 0.25, s * (1.0 - 0.6 * Float(u))]
@@ -176,9 +182,12 @@ final class RibbonEffect: PooledEffect {
         return p + [0.1 * wave, -0.34 + 0.11 * sinf(k * 9 - t * 5), 0.05 * wave] + stage.away * 0.25
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.along(1), stage.touch] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.along(1))
+        out.append(stage.touch)
+    }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let gone = Curve.gone(u, from: 0.78), t = Float(u * stage.seconds)
         let reach = Curve.out(u, 0, 0.5)
         for (i, e) in bars.enumerated() {

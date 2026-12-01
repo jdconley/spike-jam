@@ -24,6 +24,7 @@ struct HUDView: View {
     let layout: HUDLayout
     let autoplay: Bool
     let menu: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -73,15 +74,15 @@ struct HUDView: View {
                 BigWordText(word: w, width: layout.size.width * 0.9)
                     .position(x: box.midX, y: box.midY)
                     .id(w.serial)
-                    .transition(.asymmetric(insertion: .scale(scale: 0.1).combined(with: .opacity),
-                                            removal: .scale(scale: 1.5).combined(with: .opacity)))
+                    .transition(.asymmetric(insertion: reduceMotion ? .opacity : .scale(scale: 0.1).combined(with: .opacity),
+                                            removal: .opacity.animation(.easeOut(duration: HUDModel.wordOutSeconds))))
                     .allowsHitTesting(false)
             }
         }
         .frame(width: layout.size.width, height: layout.size.height)
         .animation(.spring(response: 0.25, dampingFraction: 0.55), value: model.banner?.serial)
         .animation(.spring(response: 0.26, dampingFraction: 0.5), value: model.bigWord?.serial)
-        .animation(.spring(response: 0.26, dampingFraction: 0.7), value: model.bigWord?.high)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.7), value: model.bigWord?.high)
     }
 }
 

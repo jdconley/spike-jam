@@ -23,9 +23,11 @@ final class LightningEffect: PooledEffect {
         for e in [bolt, core] + forks + [scorch] + zaps + [ring] + cloud { _ = add(e) }
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.spot + [0, 3.5, 0] + stage.away * 0.4] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.spot + [0, 3.5, 0] + stage.away * 0.4)
+    }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let land = stage.landsAt, gone = Curve.gone(u), t = Float(u * stage.seconds)
         // Right behind the ball as you look.
         let at = stage.spot + stage.away * 0.4
@@ -35,11 +37,11 @@ final class LightningEffect: PooledEffect {
             let x = (Float(i) - 2) * 0.62
             e.put(at + [0, 3.05 + 0.16 * sinf(t * 5 + Float(i)) * 0.4 - 0.12 * abs(Float(i) - 2), 0] + right * x, scale: gather * (i == 2 ? 1.25 : 1))
         }
-        // It strikes, and flickers twice more.
+        // It strikes, and once more.
         let since = Float(u - land) * Float(stage.seconds)
-        let on = since >= 0 && (since < 0.2 || (since > 0.28 && since < 0.42) || (since > 0.5 && since < 0.8))
-        let size: Float = on ? (since < 0.2 ? Curve.pop(u, land, land + 0.04) : 0.95) * gone : 0
-        let flip: Float = since > 0.28 && since < 0.42 ? .pi : 0
+        let on = since >= 0 && (since < 0.3 || (since > 0.45 && since < 0.85))
+        let size: Float = on ? (since < 0.3 ? Curve.pop(u, land, land + 0.04) : 0.95) * gone : 0
+        let flip: Float = since > 0.4 ? .pi : 0
         bolt.put(at, scale: [size, size, size], turn: stage.facingUpright * .turn(flip))
         core.put(at - stage.away * 0.06, scale: size, turn: stage.facingUpright * .turn(flip))
         for (i, e) in forks.enumerated() {
@@ -50,7 +52,7 @@ final class LightningEffect: PooledEffect {
         scorch.put(stage.spot + [0, 0.008, 0], scale: [burn, 1, burn])
         for (i, e) in zaps.enumerated() {
             let a = (Float(i) - 3) / 3 * 1.35
-            let live = on || Int(t * 14 + Float(i)) % 3 == 0
+            let live = on || Int(t * 2.4 + Float(i) * 0.5) % 2 == 0
             e.put(stage.spot + stage.away * 0.3 + right * sinf(a) * 0.55 + [0, 0.05, 0], scale: since > 0 && live ? gone * 0.9 : 0,
                   turn: stage.facingUpright * .turn(-a, [0, 0, 1]))
         }
@@ -82,7 +84,7 @@ final class BullseyeEffect: PooledEffect {
         for e in rings + flashes + arrows + [pow] { _ = add(e) }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let land = stage.landsAt, gone = Curve.gone(u), t = Float(u * stage.seconds)
         for (i, e) in rings.enumerated() {
             // From the outside in, and a bounce as it hits.
@@ -130,9 +132,15 @@ final class DizzyEffect: PooledEffect {
         who = Array(stage.nearest(stage.play.athlete.team.other, to: stage.spot).prefix(2))
     }
 
-    override var subjects: [SIMD3<Float>] { who.compactMap { stage.feet($0).map { $0 + [0, 2.4, 0] } } + who.compactMap { stage.feet($0) } }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        for id in who {
+            guard let at = stage.feet(id) else { continue }
+            out.append(at)
+            out.append(at + [0, 2.4, 0])
+        }
+    }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let t = Float(u * stage.seconds)
         for (i, id) in who.enumerated() {
             guard let rig = stage.rig(id) else { continue }
@@ -168,7 +176,7 @@ final class CampfireEffect: PooledEffect {
         for e in [glow] + logs + stones + flames + sparks + sticks { _ = add(e) }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let land = stage.landsAt, gone = Curve.gone(u), t = Float(u * stage.seconds)
         // Right behind the ball as you look, so the ball lies by the fire.
         let at = stage.spot + stage.away * 0.85
@@ -185,7 +193,7 @@ final class CampfireEffect: PooledEffect {
             e.put(at + [cosf(a) * 0.66, 0.05, sinf(a) * 0.66], scale: up * (0.85 + 0.2 * Float(i % 3)), turn: .turn(a * 2))
         }
         for (i, e) in flames.enumerated() {
-            let f = 1 + 0.14 * sinf(t * (15 + Float(i) * 3) + Float(i) * 2)
+            let f = 1 + 0.14 * sinf(t * (11 + Float(i) * 2) + Float(i) * 2)
             let x: Float = i == 1 ? -0.24 : i == 2 ? 0.24 : 0
             let near: Float = i == 0 ? 0 : i == 3 ? 0.28 : 0.12
             let lit = Curve.pop(u, land + 0.02, land + 0.14) * gone
@@ -206,5 +214,7 @@ final class CampfireEffect: PooledEffect {
         }
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.spot + stage.away * 0.85 + [0, 1.4, 0]] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.spot + stage.away * 0.85 + [0, 1.4, 0])
+    }
 }

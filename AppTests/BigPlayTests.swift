@@ -36,6 +36,7 @@ private final class Drawing {
     let presentation = Presentation()
     let scene: CourtScene
     let plays: BigPlayDirector
+    let pool: EffectPool
     var now = 1000.0
     var shot = CameraDirector.wideSideline
     var base = CameraDirector.wideSideline
@@ -43,13 +44,16 @@ private final class Drawing {
     let hz: Double
     let kind: BigPlay.Kind
     /// They take a while to make, so the tests share them, as a phone's matches do its drawing.
-    private static var shared: (view: ARView, scene: CourtScene, plays: BigPlayDirector)?
+    private static var shared: (view: ARView, scene: CourtScene, pool: EffectPool)?
 
-    private static func make() -> (view: ARView, scene: CourtScene, plays: BigPlayDirector) {
+    private static func make() -> (view: ARView, scene: CourtScene, pool: EffectPool) {
         let view = ARView(frame: CGRect(origin: .zero, size: phone), cameraMode: .nonAR, automaticallyConfigureSession: false)
-        let scene = CourtScene(arView: view), plays = BigPlayDirector()
-        scene.root.addChild(plays.root)
-        return (view, scene, plays)
+        let pool = EffectPool()
+        for id in EffectID.allCases {
+            let e = pool.effect(id) as! PooledEffect
+            while e.makeMore() {}
+        }
+        return (view, CourtScene(arView: view), pool)
     }
 
     private let view: ARView
@@ -64,11 +68,10 @@ private final class Drawing {
         cameras.reduceMotion = { reduceMotion }
         let drawing = fresh ? Self.make() : Self.shared ?? Self.make()
         if !fresh { Self.shared = drawing }
-        (view, scene, plays) = drawing
-        plays.end()
-        plays.forced = nil
+        (view, scene, pool) = drawing
+        plays = BigPlayDirector(pool: pool)
+        plays.attach(to: scene.root)
         plays.reduceMotion = { reduceMotion }
-        _ = plays.takeCues()
         _ = client.advance(to: now)
         cameras.reset(to: client.current)
     }
@@ -103,7 +106,7 @@ private final class Drawing {
         return false
     }
 
-    var parts: [ModelEntity] { Self.models(plays.root) }
+    var parts: [ModelEntity] { Self.models(pool.root) }
 
     /// The models drawn under `e`.
     static func models(_ e: Entity) -> [ModelEntity] {
@@ -199,7 +202,7 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
     @Test func reduceMotionPicks() {
         for k in BigPlay.Kind.allCases {
             let came = Set((0..<400).map { BigPlayEffects.pick(play(k, bits: UInt32($0) << 16 | UInt32($0)), reduceMotion: true) })
-            #expect(came.allSatisfy { !$0.movesCamera })
+            #expect(came.allSatisfy { !$0.movesCamera && $0 != .gate })
             if k != .pancake { #expect(came.count > 1) }
         }
         #expect(EffectID.allCases.filter(\.movesCamera) == [.comet, .floorCam, .underNetCam, .ballCam, .gem])
@@ -327,16 +330,21 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
 
 @MainActor
 @Suite struct BigPlayDrawingTests {
-    /// Every effect, all through a real play: it draws something, makes nothing new, never hides the ball,
-    /// keeps it in the picture, and has taken everything away again before control comes back.
-    @Test(arguments: EffectID.allCases)
-    func everyEffect(id: EffectID) {
-        let d = Drawing(Staged.play(kind(for: id)))
+    enum How: CaseIterable { case yours, theirs, still }
+
+    /// Every effect, all through a real play of yours, of the other team's, and with Reduce Motion: it draws
+    /// something, makes nothing new, never hides the ball, keeps it in the picture, flashes nothing more than
+    /// three times a second, and has taken everything away again before control comes back.
+    @Test(arguments: EffectID.allCases, How.allCases)
+    func everyEffect(id: EffectID, how: How) {
+        guard how != .still || !id.needsCamera else { return }
+        let d = how == .theirs ? Drawing(Staged.play(kind(for: id), team: .away, human: .away)) : Drawing(Staged.play(kind(for: id)), reduceMotion: how == .still)
         d.plays.forced = id
-        let made = Drawing.count(d.plays.root)
         #expect(d.toPlay())
         guard let p = d.plays.play else { return }
+        let made = Drawing.count(d.pool.root)
         #expect(d.plays.effect == id && p.kind == kind(for: id))
+        var shown: [ObjectIdentifier: Bool] = [:], turned: [ObjectIdentifier: [Int]] = [:], lines: (turn: Double?, at: [Int]) = (nil, []), big: [Int] = []
         var drawnFrames = 0, hidden = 0, out = 0, frames = 0, most = 0, close = 0, behind = 0
         let gone = p.kind.endsPoint ? p.endStep : p.startStep + p.steps + p.returnSteps / 2
         while d.s.bigPlay != nil, frames < 200 {
@@ -344,6 +352,18 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
             let parts = d.parts
             most = max(most, parts.count)
             if !parts.isEmpty || !d.plays.screen.isClear { drawnFrames += 1 }
+            // What comes on, and when.
+            let on = Set(parts.filter { $0.name.hasPrefix("fx") }.map(ObjectIdentifier.init))
+            for e in parts {
+                let id = ObjectIdentifier(e)
+                guard on.contains(id), shown[id] != true else { continue }
+                // Something big, again: whichever piece it is, it's one light going on and off.
+                if turned[id] != nil, big.last != frames, e.visualBounds(relativeTo: nil).extents.max() > 0.7 { big.append(frames) }
+                turned[id, default: []].append(frames)
+            }
+            shown = shown.mapValues { _ in false }
+            for id in on { shown[id] = true }
+            if let l = d.plays.screen.lines, l.turn != lines.turn { lines = (l.turn, lines.at + [frames]) }
             #expect(parts.allSatisfy { $0.transformMatrix(relativeTo: nil).isFinite })
             if d.s.step > gone { #expect(parts.isEmpty && d.plays.screen.isClear, "\(id) past \(gone)") }
             #expect(d.shot.position.y > 0.05 && d.shot.fov > 5 && d.shot.fov < 90, "\(id)")
@@ -356,7 +376,8 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
                     if behindSomeone(ball, from: d.shot.position, d) { behind += 1 }
                 }
                 let at = d.shot.project(ball, aspect: Float(phone.width / phone.height))
-                if at.map({ abs($0.x) > 0.95 || abs($0.y) > 0.95 }) ?? true { out += 1 }
+                // The usual shot lets a ball shanked far off the court go.
+                if how != .still, at.map({ abs($0.x) > 0.95 || abs($0.y) > 0.95 }) ?? true { out += 1 }
                 let screen = ScreenProjector(shot: d.shot, size: phone).point(ball)!
                 if let spot = d.plays.screen.spotlight { #expect(hypot(spot.center.x - screen.x, spot.center.y - screen.y) < spot.radius - 10) }
                 if let l = d.plays.screen.lines { #expect(hypot(l.center.x - screen.x, l.center.y - screen.y) < l.inner * phone.height * 0.5) }
@@ -364,10 +385,13 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
             d.frame()
         }
         #expect(frames > 40 && drawnFrames > 20)
-        #expect(hidden <= 1, "\(id): the ball behind it \(hidden) of \(frames) frames")
-        #expect(behind <= close / 5, "\(id): a player in front of the ball \(behind) of \(close) frames")
-        #expect(out == 0, "\(id): the ball out of the picture \(out) of \(frames) frames")
-        #expect(Drawing.count(d.plays.root) == made)
+        #expect(hidden <= 1, "\(id) \(how): the ball behind it \(hidden) of \(frames) frames")
+        #expect(behind <= close / 5, "\(id) \(how): a player in front of the ball \(behind) of \(close) frames")
+        #expect(out == 0, "\(id) \(how): the ball out of the picture \(out) of \(frames) frames")
+        for at in turned.values + [lines.at, big] {
+            for i in at.indices where i + 3 < at.count { #expect(at[i + 3] - at[i] >= 60, "\(id) flashes") }
+        }
+        #expect(Drawing.count(d.pool.root) == made)
         #expect(d.plays.isClear && d.plays.play == nil && d.parts.isEmpty)
         for rig in d.scene.rigs.values { #expect(rig.armWobble == 0 && rig.handScale == 1) }
     }
@@ -444,7 +468,7 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
         d.draw(other)
         #expect(d.plays.play?.bits == other.bigPlays.newest!.bits && !d.parts.isEmpty)
         #expect(d.plays.effect == BigPlayEffects.pick(other.bigPlays.newest!) && d.plays.effect != effect)
-        #expect(Set(d.plays.root.children.filter(\.isEnabled).map(\.name)).count == 1)
+        #expect(Set(d.pool.root.children.filter(\.isEnabled).map(\.name)).count == 1)
         var none = d.s
         none.bigPlays.newest = nil
         d.draw(none)
@@ -466,29 +490,117 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
         #expect(!d.plays.takeCues().contains(.whoosh))
     }
 
-    /// Everything is warmed up at the start, unseen, and put away.
-    @Test func warmedUp() {
-        let d = Drawing(Staged.play(.kill), fresh: true)
+    /// A clock that goes back, as a guest's can, into an effect that had ended: it's on again, and its sounds
+    /// aren't heard twice. And from after the play, too.
+    @Test(arguments: [EffectID.halo, .echo, .comet])
+    func rewound(id: EffectID) {
+        let d = Drawing(Staged.play(kind(for: id)))
+        d.plays.forced = id
+        #expect(d.toPlay())
+        guard let p = d.plays.play else { return }
+        func at(_ age: Double) {
+            var s = d.s
+            s.step = p.startStep + Int(age)
+            s.bigPlays.newest = p
+            _ = d.plays.frame(s, realTime: Double(s.step) * dt, scene: d.scene, base: d.base, localSide: .home, size: phone)
+        }
+        let life = Double(EffectStage.life(p))
+        _ = d.plays.takeCues()
+        at(life * 0.4)
+        #expect(!d.parts.isEmpty)
+        at(life + 1)
+        if p.returnSteps > 0 { #expect(d.parts.isEmpty && d.plays.play != nil) }
+        at(life * 0.6)
+        #expect(!d.parts.isEmpty)
+        at(Double(p.steps + p.returnSteps) + 2)
+        #expect(d.parts.isEmpty && d.plays.play == nil)
+        at(life * 0.5)
+        #expect(!d.parts.isEmpty && d.plays.effect == id)
+        #expect(!d.plays.takeCues().contains(.whoosh))
+        d.plays.end()
+        #expect(d.plays.isClear)
+        // Asked for anything while it isn't on, an effect does nothing.
+        let e = d.pool.effect(id)
+        e.frame(0.5)
+        var points: [SIMD3<Float>] = []
+        e.subjects(&points)
+        #expect(e.shot(0.5) == nil && points.isEmpty && !e.root.isEnabled)
+    }
+
+    /// A correction that makes another play of it isn't heard or felt again.
+    @Test func heardOnce() {
+        let d = Drawing(Staged.play(.butter))
+        #expect(d.toPlay())
+        #expect(d.plays.takeCues().contains(.whoosh))
         d.frame()
-        #expect(Set(d.plays.root.children.filter(\.isEnabled).map(\.name)).count == EffectID.allCases.count)
-        for e in d.parts { #expect(e.visualBounds(relativeTo: nil).max.y < -0.1) }
-        for _ in 0..<(BigPlayDirector.warmFrames + 1) { d.frame() }
-        if d.plays.play == nil { #expect(d.plays.isClear) }
+        var other = d.s
+        other.bigPlays.newest!.kind = .dig
+        other.bigPlays.newest!.startStep -= 4
+        d.events = []
+        d.draw(other)
+        #expect(d.plays.play?.kind == .dig && !d.parts.isEmpty)
+        #expect(d.plays.takeCues().isEmpty)
+        var once = PlayLatch()
+        let p = play(.dig), moved = play(.butter, start: p.startStep + 9), next = play(.kill, start: p.startStep + 70)
+        #expect(once.starts(p) && !once.starts(p) && !once.starts(moved) && once.starts(next))
+        #expect(once.lands(next) && !once.lands(next))
+    }
+
+    /// The effects are made once for every match, one at a time between rallies, each drawn unseen under the
+    /// floor; none with big plays off, and none in the middle of a rally.
+    @Test func madeBetweenRallies() {
+        let pool = EffectPool()
+        var s = GameState(settings: MatchSettings())
+        s.settings.bigPlays = .off
+        for _ in 0..<200 { pool.prepare(s, CameraDirector.wideSideline) }
+        #expect(pool.count == 0)
+        s.settings.bigPlays = .all
+        s.phase = .rally
+        for _ in 0..<200 { pool.prepare(s, CameraDirector.wideSideline) }
+        #expect(pool.count == 0)
+        s.phase = .huddle(untilTick: 600)
+        pool.clear()
+        var frames = 0
+        while !pool.isComplete, frames < 300 {
+            let before = pool.count
+            pool.prepare(s, CameraDirector.wideSideline)
+            frames += 1
+            #expect(pool.count <= before + 1)
+            if frames <= EffectPool.firstFrame { #expect(pool.count == 0, "the first frames are the match's") }
+            for e in Drawing.models(pool.root) { #expect(e.visualBounds(relativeTo: nil).max.y < -0.1) }
+        }
+        #expect(pool.isComplete && frames < 250)
+        for _ in 0..<20 { pool.prepare(s, CameraDirector.wideSideline) }
+        #expect(pool.isClear)
+        let count = Drawing.count(pool.root)
+        // The next match's director has the same ones.
+        let next = BigPlayDirector(pool: pool), other = Entity()
+        next.attach(to: other)
+        for _ in 0..<200 { pool.prepare(s, CameraDirector.wideSideline) }
+        #expect(Drawing.count(pool.root) == count && pool.root.parent === other)
     }
 
     /// The winners cheer and the two by the ball can't believe it, only once the point is down and for good.
     @Test func reactions() {
         let d = Drawing(Staged.play(.kill))
         #expect(d.toPlay())
-        #expect(BigPlayDirector.reactions(d.s, realTime: 0, confirmed: true).isEmpty)
+        func reactions(_ p: BigPlay?, _ t: Double = 3) -> [AthleteID: SceneMapping.PoseChoice] { d.plays.reactions(d.s, realTime: t, confirmed: p) }
+        let p = d.s.bigPlay!
+        #expect(reactions(p).isEmpty, "still falling")
         while d.s.phase == .rally { d.frame() }
         #expect(d.s.bigPlay != nil)
-        #expect(BigPlayDirector.reactions(d.s, realTime: 0, confirmed: false).isEmpty)
-        let r = BigPlayDirector.reactions(d.s, realTime: 3, confirmed: true)
+        #expect(reactions(nil).isEmpty)
+        let r = reactions(p)
         #expect(r.filter { $0.value.pose == .celebrate }.keys.allSatisfy { $0.team == .home } && r.filter { $0.value.pose == .celebrate }.count == 6)
         #expect(r.filter { $0.value.pose == .handsOnHead }.count == 2)
+        #expect(reactions(p, 3.2).keys == r.keys && reactions(p, 3.2) != r)
+        // Over isn't the same as for good: on a guest's phone the host may still take the point back.
+        while d.s.bigPlay != nil { d.frame() }
+        #expect(d.s.phase != .rally)
+        #expect(reactions(nil).isEmpty)
+        #expect(!reactions(p).isEmpty)
         while !{ if case .huddle = d.s.phase { true } else { d.s.phase == .matchOver } }() { d.frame() }
-        if d.s.phase != .matchOver { #expect(BigPlayDirector.reactions(d.s, realTime: 9, confirmed: true).isEmpty) }
+        if d.s.phase != .matchOver { #expect(reactions(p).isEmpty) }
     }
 
     /// Its sounds: a whoosh and a thump, a swell in the middle of a rally, and the effect's own once.
@@ -595,7 +707,7 @@ extension simd_float4x4 {
         var frames = 0, drawn = 0
         while d.s.bigPlay != nil {
             #expect(d.shot == d.base && d.plays.weight == 0)
-            #expect(d.plays.effect.map { !$0.movesCamera } ?? true)
+            #expect(d.plays.effect.map { !$0.needsCamera } ?? true)
             if !d.parts.isEmpty || !d.plays.screen.isClear { drawn += 1 }
             #expect([.behind, .receive, .serve].contains(d.cameras.kind))
             frames += 1
@@ -660,7 +772,7 @@ extension simd_float4x4 {
         update(hud, rig)
         #expect(hud.bigWord?.text == "SAUCE!" && hud.bigWord?.pool == .butter)
         let serial = hud.bigWord?.serial
-        for _ in 0..<(p.steps + p.returnSteps / 2 - 1) {
+        for _ in 0..<(p.steps + p.returnSteps - HUDModel.wordOut - 1) {
             rig.wait(1)
             update(hud, rig)
             #expect(hud.bigWord?.serial == serial, "up once")
@@ -671,6 +783,62 @@ extension simd_float4x4 {
         rig.wait(1)
         update(hud, rig)
         #expect(hud.bigWord == nil)
+    }
+
+    /// Its way out is over before control is back, after the shortest return too; and confirmed only then, a
+    /// word isn't shown at all.
+    @Test func theWordIsGoneForControl() {
+        #expect(Double(HUDModel.wordOut) * dt > HUDModel.wordOutSeconds + 0.05)
+        for back in [18, Tuning.bigPlayReturnSteps] {
+            for late in [false, true] {
+                let (rig, hud) = rig()
+                var p = play(.butter, start: rig.s.step)
+                p.steps = 24
+                p.returnSteps = back
+                rig.s.bigPlays.newest = p
+                update(hud, rig, confirmed: !late)
+                #expect((hud.bigWord != nil) == !late)
+                rig.wait(24 + back - HUDModel.wordOut)
+                update(hud, rig)
+                #expect(hud.bigWord == nil && rig.s.bigPlay != nil)
+            }
+        }
+    }
+
+    /// A grade runs its time through a big play, on screen where it came up but off the word and the ball.
+    @Test func gradesStay() {
+        for layout in phoneLayouts {
+            for k in [BigPlay.Kind.butter, .dig, .pancake, .blockTouch] {
+                for y in stride(from: CGFloat(0.15), through: 0.85, by: 0.1) {
+                    let (rig, hud) = rig()
+                    hud.layout = layout
+                    let w = rig.open(.set, 5, athlete: rig.home(.z2), inTicks: 20)
+                    rig.ownership.observe([.judged(w.id, .perfect)], in: rig.s)
+                    rig.s.bigPlays.newest = play(k, start: rig.s.step)
+                    let shot = CameraDirector.wideSideline, b = shot.basis, t = tanf(shot.fov * .pi / 360)
+                    for step in 0..<40 {
+                        // Wherever it came up: all over the screen, the word and the ball included.
+                        if step > 0 {
+                            hud.flashes[0].at = CGPoint(x: layout.size.width * CGFloat(step % 8 + 1) / 9, y: layout.size.height * CGFloat(step / 8 + 1) / 6)
+                        }
+                        var f = HUDModel.Frame(live: rig.s, events: step == 0 ? [.judged(w.id, .perfect)] : [],
+                                               view: ScreenProjector(shot: shot, size: layout.size))
+                        f.ball = shot.position + (b.forward + b.up * Float(1 - 2 * y) * t) * 12
+                        hud.update(f)
+                        #expect(hud.flashes.map(\.text) == ["PERFECT"])
+                        guard let flash = hud.flashes.first, let word = hud.bigWord else { continue }
+                        let box = CGRect(x: flash.at.x - HUDModel.flashHalf + 8, y: flash.at.y - 8, width: 2 * HUDModel.flashHalf - 16, height: 16)
+                        #expect(!box.intersects(HUDModel.wordRect(word, layout.size)), "\(k) \(y)")
+                        #expect(hypot(flash.at.x - layout.size.width / 2, flash.at.y - y * layout.size.height) > 40, "\(k) \(y) on the ball")
+                        #expect(flash.at.x >= HUDModel.flashHalf && flash.at.x <= layout.size.width - HUDModel.flashHalf && flash.at.y > HUDLayout.topBand)
+                        rig.wait(1)
+                    }
+                    rig.wait(20)
+                    update(hud, rig)
+                    #expect(hud.flashes.isEmpty)
+                }
+            }
+        }
     }
 
     /// A point's word comes as the ball lands, and stays a moment into the dead ball; no second banner with

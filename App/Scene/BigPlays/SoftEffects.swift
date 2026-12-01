@@ -31,7 +31,7 @@ final class FeatherEffect: PooledEffect {
         _ = add(puff)
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let t = Float(u * stage.seconds), land = stage.landsAt, gone = Curve.gone(u)
         for (i, f) in feathers.enumerated() {
             let sway = sinf(t * 2.6 + f.phase)
@@ -87,14 +87,17 @@ final class PaperPlaneEffect: PooledEffect {
         return stage.spot + across * dir * (x + r * sinf(loop) - 0.1) + [0, y, 0] + back * (0.75 - 0.15 * k)
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.spot + [0, 2.5, 0] + stage.away * 0.7] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.spot + [0, 2.5, 0] + stage.away * 0.7)
+    }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let k = Curve.line(u, 0, max(stage.landsAt + 0.18, 0.4)), gone = Curve.gone(u)
         for (i, e) in dots.enumerated() {
             let at = Float(i) / Float(dots.count)
             let on = k > at + 0.04 ? Curve.pop(Double(k), Double(at) + 0.04, Double(at) + 0.1) : 0
-            e.put(path(at), scale: on * gone)
+            let p = path(at)
+            e.put(p, scale: stage.covers(p, 0.07) ? 0 : on * gone)
         }
         let p = path(k), ahead = path(min(k + 0.02, 1)) - path(max(k - 0.02, 0))
         let nose = simd_length(ahead) > 0.005 ? simd_normalize(ahead) : stage.away
@@ -102,7 +105,7 @@ final class PaperPlaneEffect: PooledEffect {
         let toCamera = simd_normalize(stage.shot.position - p)
         let z = simd_normalize(simd_cross(nose, toCamera + [0, 0.8, 0]))
         let y = simd_cross(z, nose)
-        plane.put(p, scale: Curve.pop(u, 0, 0.08) * gone * 1.15, turn: simd_quatf(simd_float3x3(nose, y, z)))
+        plane.put(p, scale: stage.covers(p, 0.4) ? 0 : Curve.pop(u, 0, 0.08) * gone * 1.15, turn: simd_quatf(simd_float3x3(nose, y, z)))
     }
 }
 
@@ -125,7 +128,7 @@ final class SneakyEffect: PooledEffect {
         _ = add(steps)
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let on = Curve.smooth(u, 0.02, 0.14) * Curve.gone(u, from: 0.84)
         let land = stage.landsAt
         let hit = 1 + 0.12 * sinf(Float(u - land) * 40) * (u > land ? expf(-Float(u - land) * 14) : 0)
@@ -191,7 +194,7 @@ final class BubbleEffect: PooledEffect {
         return m
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let land = stage.landsAt, t = Float(u * stage.seconds)
         let up = stage.shot.basis.up, right = stage.shot.basis.right, near = -stage.shot.basis.forward
         // The ball in its bubble, wobbling.

@@ -461,6 +461,8 @@ final class CameraDirector {
         let jolt = SIMD3<Float>(sinf(Float(clock) * 53), sinf(Float(clock) * 71 + 1), sinf(Float(clock) * 37 + 2)) * k
         var shaken = drawn
         shaken.position += jolt
+        // Never into the floor, from a camera lying on it.
+        shaken.position.y = max(shaken.position.y, min(drawn.position.y, 0.08))
         shaken.target += jolt * 0.5
         return shaken
     }

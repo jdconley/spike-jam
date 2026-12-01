@@ -195,7 +195,6 @@ final class Sounds {
         isRunning = true
         // A voice's first play takes a while: not in the middle of a rally.
         for v in voices + dipVoices { v.play() }
-        prepareBigPlays()
         if let b = buffers["bed"] {
             bed.volume = FeelSettings.isOn(.crowd) ? 0.35 : 0
             bed.scheduleBuffer(b, at: nil, options: .loops)
@@ -203,12 +202,20 @@ final class Sounds {
         }
     }
 
-    /// The big plays' sounds are made while the first serve is on its way.
-    private func prepareBigPlays() {
+    /// The big plays' sounds, made once for every match, while the first one's first serve is on its way.
+    private static let bigPlaySamples = Task.detached(priority: .utility) { Synth.bigPlays() }
+    private static var bigPlayBuffers: [String: AVAudioPCMBuffer] = [:]
+
+    /// Has the big plays' sounds made ready.
+    func prepareBigPlays() {
         guard buffers[Synth.boomName] == nil else { return }
         Task { [weak self] in
-            let made = await Task.detached(priority: .utility) { Synth.bigPlays() }.value
-            for (name, samples) in made { self?.buffers[name] = Self.buffer(samples) }
+            for (name, samples) in await Self.bigPlaySamples.value {
+                guard let self else { return }
+                let b = Self.bigPlayBuffers[name] ?? Self.buffer(samples)
+                Self.bigPlayBuffers[name] = b
+                buffers[name] = b
+            }
         }
     }
 
@@ -307,8 +314,7 @@ final class Sounds {
         let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
         let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))!
         buf.frameLength = AVAudioFrameCount(samples.count)
-        let out = buf.floatChannelData![0]
-        for (i, s) in samples.enumerated() { out[i] = s }
+        samples.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
         return buf
     }
 

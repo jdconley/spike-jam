@@ -39,13 +39,13 @@ final class PinballEffect: PooledEffect {
                  stage.spot + back * 2.2 - side * 0.8, stage.spot + back * 2.2 + side * 0.95]
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         if spots.isEmpty { place() }
-        let land = stage.landsAt, gone = Curve.gone(u)
+        let gone = Curve.gone(u)
         for (i, b) in bumpers.enumerated() {
             let up = Curve.pop(u, 0.03 * Double(i), 0.1 + 0.03 * Double(i)) * gone
-            // Lit in turn, faster once it lands.
-            let beat = u > land ? (u - land) * stage.seconds * 11 : u * stage.seconds * 5
+            // Lit in turn, under three a second.
+            let beat = u * stage.seconds * 2.4
             let on = Int(beat) % bumpers.count == (i * 2) % bumpers.count
             let since = Float(beat - beat.rounded(.down))
             let kick = on ? 1 + 0.2 * (1 - since) : 1
@@ -70,7 +70,9 @@ final class PinballEffect: PooledEffect {
         }
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.spot + stage.away * 1.2] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.spot + stage.away * 1.2)
+    }
 }
 
 /// The blockers' arms go to jelly.
@@ -121,16 +123,16 @@ final class WobbleEffect: PooledEffect {
     private var place: SIMD3<Float> = [-3, 2.5, 2]
 
     /// From behind the jelly, past it to where the ball comes down.
-    override func shot(_ u: Double) -> CameraShot? {
+    override func camera(_ u: Double) -> CameraShot? {
         guard let id = who.first, let at = stage.feet(id) else { return nil }
         let arms = at + [0, 2.2, 0]
         let p = at + place
         let shot = CameraShot(position: p, target: simd_mix(arms - [0, 0.3, 0], stage.ball, SIMD3(repeating: 0.25)), fov: 38)
-        return shot.fitting([arms + [0, 0.5, 0], stage.ball, stage.ball + [0, 0.3, 0]], aspect: Float(stage.screen.size.width / max(stage.screen.size.height, 1)),
-                            edge: 0.8, top: 0.8, bottom: 0.8, maxFov: 66)
+        stage.keep(stage.ball, stage.ball + [0, 0.3, 0], arms + [0, 0.5, 0])
+        return shot.fitting(stage.kept, aspect: stage.aspect, edge: 0.8, top: 0.8, bottom: 0.8, maxFov: 66)
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let t = Float(u * stage.seconds), amount = Curve.smooth(u, 0, 0.08) * Curve.gone(u, from: 0.8)
         for (i, id) in who.enumerated() {
             guard let rig = stage.rig(id) else { continue }
@@ -185,9 +187,11 @@ final class RicochetEffect: PooledEffect {
         return p + right * off + stage.away * 0.3 * (i == 0 ? 0 : 1)
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.touch] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.touch)
+    }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let land = stage.landsAt, gone = Curve.gone(u), t = Float(u * stage.seconds)
         let flown = Float(stage.share) * Float(Self.count)
         for i in 0..<Self.count {
@@ -196,13 +200,13 @@ final class RicochetEffect: PooledEffect {
             let part = min(max(flown - Float(i), 0), 1)
             let end = simd_mix(a, b, SIMD3(repeating: part)), d = end - a
             let length = simd_length(d)
-            let flicker = 1 + 0.18 * sinf(t * 31 + Float(i) * 1.9)
+            let flicker = 1 + 0.18 * sinf(t * 15 + Float(i) * 1.9)
             bars[i].put((a + end) / 2, scale: [length * (gone > 0.02 ? 1 : 0), gone * flicker, gone * flicker], turn: length > 0.01 ? .along(d) : .turn(0))
             cores[i].put((a + end) / 2, scale: [length * (gone > 0.02 ? 1 : 0), gone * flicker, gone * flicker], turn: length > 0.01 ? .along(d) : .turn(0))
-            knots[i].put(a, scale: flown > Float(i) ? gone * (0.9 + 0.25 * sinf(t * 22 + Float(i) * 2)) : 0, turn: stage.facing * .turn(t * 3, [0, 0, 1]))
+            knots[i].put(a, scale: flown > Float(i) ? gone * (0.9 + 0.25 * sinf(t * 14 + Float(i) * 2)) : 0, turn: stage.facing * .turn(t * 3, [0, 0, 1]))
         }
         let pop = Curve.pop(u, land, land + 0.08) * gone
-        star.put(stage.spot + [0, 0.35, 0] + stage.away * 0.55, scale: pop * (1 + 0.06 * sinf(t * 20)), turn: stage.facingUpright)
-        star2.put(stage.spot + [0, 0.35, 0] + stage.away * 0.5, scale: pop * (1 + 0.06 * sinf(t * 20 + 1)), turn: stage.facingUpright)
+        star.put(stage.spot + [0, 0.35, 0] + stage.away * 0.55, scale: pop * (1 + 0.06 * sinf(t * 13)), turn: stage.facingUpright)
+        star2.put(stage.spot + [0, 0.35, 0] + stage.away * 0.5, scale: pop * (1 + 0.06 * sinf(t * 13 + 1)), turn: stage.facingUpright)
     }
 }

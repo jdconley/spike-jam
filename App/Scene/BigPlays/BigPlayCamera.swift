@@ -169,8 +169,8 @@ struct BigPlayCamera {
         }
     }
 
-    /// The play's shot now.
-    func shot(_ stage: EffectStage, subjects: [SIMD3<Float>], u: Double, aspect: Float) -> CameraShot {
+    /// The play's shot now. `subjects` gets the ball's points too.
+    func shot(_ stage: EffectStage, subjects: inout [SIMD3<Float>], u: Double, aspect: Float) -> CameraShot {
         let f = Self.focus(stage)
         // A slow push in.
         let push = 1 - 0.1 * Curve.smooth(u, 0, 1)
@@ -180,6 +180,9 @@ struct BigPlayCamera {
         // No lower than it stands, and not far from where it's going.
         target.y = max(target.y, 0.3)
         let shot = CameraShot(position: f + offset * push, target: target, fov: stage.play.kind.endsPoint ? 33 : 34)
-        return shot.fitting([ball, ball + [0, 0.35, 0], f] + subjects, aspect: aspect, edge: 0.72, top: 0.72, bottom: 0.74, maxFov: 64)
+        subjects.append(ball)
+        subjects.append(ball + [0, 0.35, 0])
+        subjects.append(f)
+        return shot.fitting(subjects, aspect: aspect, edge: 0.72, top: 0.72, bottom: 0.74, maxFov: 64)
     }
 }

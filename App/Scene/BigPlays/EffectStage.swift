@@ -31,9 +31,23 @@ final class EffectStage {
     /// Where it's going in: what "behind the ball, as you look" means, from the first frame.
     var framing: CameraShot?
     let screen: BigPlayScreen
+    /// Reduce Motion: the camera stays where it is.
+    let still: Bool
+    /// Points a shot has to keep in view, to fill again each frame.
+    private(set) var kept: [SIMD3<Float>] = []
+    var aspect: Float { Float(screen.size.width / max(screen.size.height, 1)) }
 
-    init(_ play: BigPlay, state: GameState, scene: CourtScene, up: Float, shot: CameraShot, screen: BigPlayScreen) {
+    func keep(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>? = nil) {
+        kept.removeAll(keepingCapacity: true)
+        kept.append(a)
+        kept.append(b)
+        kept.append(c)
+        if let d { kept.append(d) }
+    }
+
+    init(_ play: BigPlay, state: GameState, scene: CourtScene, up: Float, shot: CameraShot, screen: BigPlayScreen, still: Bool = false) {
         self.play = play
+        self.still = still
         self.scene = scene
         self.up = up
         self.shot = shot

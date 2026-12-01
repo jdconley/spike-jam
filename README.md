@@ -68,7 +68,7 @@ scripts/device.sh --demo assist    # launch arguments: -demo autoplay | solo | a
 and speed: time slows most at Easy and not at all at Hard.
 `-bigplay <kind> [effect]`, with `-demo assist`, shows a big play of that kind (`BigPlay.Kind`: `kill`, `stuff`,
 `butter`...) with that effect (`EffectID`: `crater`, `gate`, `halo`...) from a real match, and `-hold <0...1>`
-freezes it that far through the effect.
+freezes it that far through the effect; `-loop` plays it again and again.
 For art screenshots, `-cam px,py,pz,tx,ty,tz,fov` pins the match camera, `-settings` opens the
 start screen with the settings sheet up, and `-seed <n>` starts `-demo autoplay` from match seed n
 (seed 14 argues a call with the referee about 30 seconds in and ends on a yellow card).

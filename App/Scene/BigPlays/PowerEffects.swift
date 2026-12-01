@@ -25,7 +25,7 @@ final class CraterEffect: PooledEffect {
         throwing = shards.map { _ in (s.up(1.1) * s.pick(1.6...3.4), [s.signed(), s.signed(), s.signed()], s.pick(0.6...1.2)) }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let at = stage.spot, land = stage.landsAt
         let open = Curve.pop(u, land, land + 0.07), gone = Curve.gone(u)
         lip.put(at + [0, 0.006, 0], scale: [open * gone * 1.05, 1, open * gone * 1.05])
@@ -77,7 +77,7 @@ final class CometEffect: PooledEffect {
 
     private var tail: SIMD3<Float> = [0, 1, 0]
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let land = stage.landsAt, gone = Curve.gone(u, from: 0.82)
         let t = Float(u * stage.seconds)
         let start = Curve.pop(u, 0, 0.1)
@@ -90,7 +90,7 @@ final class CometEffect: PooledEffect {
             let d = 0.24 + k * 0.17 * (1 - 0.35 * after)
             let wag = sinf(t * 14 + k * 1.7) * 0.05 * k * 0.5
             let side = simd_normalize(simd_cross(tail, [0.1, 1, 0.2]) + [0.001, 0, 0])
-            let size = (1.12 - k * 0.075) * start * gone * (1 - 0.6 * after) * (0.92 + 0.1 * sinf(t * 23 + k * 2.4))
+            let size = (1.12 - k * 0.075) * start * gone * (1 - 0.6 * after) * (0.92 + 0.1 * sinf(t * 15 + k * 2.4))
             let p = stage.ball + tail * d + side * wag
             // None over the ball, whichever way it comes from.
             e.put(p, scale: stage.covers(p, 0.3 * size - 0.15) ? 0 : size)
@@ -156,7 +156,7 @@ final class CometEffect: PooledEffect {
         return [ball.x + cosf(sweep) * r, max(0.45, ball.y * 0.45 + 0.2 - 0.3 * Curve.smooth(u, stage.landsAt, 1)), ball.z + sinf(sweep) * r]
     }
 
-    override func shot(_ u: Double) -> CameraShot? {
+    override func camera(_ u: Double) -> CameraShot? {
         // Low, and round the ball.
         let ball = stage.ball
         let p = place(u, ball)
@@ -180,7 +180,7 @@ final class ComicEffect: PooledEffect {
         for e in bursts + dots + puffs { _ = add(e) }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let land = stage.landsAt, gone = Curve.gone(u)
         let t = u * stage.seconds
         let pop = Curve.pop(u, land, land + 0.08) * gone
@@ -207,11 +207,15 @@ final class ComicEffect: PooledEffect {
             let out = Curve.out(u, land + 0.02, land + 0.2)
             e.put(stage.spot + back * 0.5 + side * (0.7 + 0.5 * out) * (i == 2 ? 0.1 : 1.2) + [0, 0.16, 0], scale: out * gone * (i == 2 ? 0 : 1))
         }
-        // The lines stand still like a panel, and change twice as it hits.
-        guard let c = ScreenProjector(shot: stage.shot, size: stage.screen.size).point(stage.ball) else { return }
+        // The lines stand still like a panel, and change twice a second.
+        // With Reduce Motion there are none: they're motion.
+        guard !stage.still, let c = ScreenProjector(shot: stage.shot, size: stage.screen.size).point(stage.ball) else {
+            if stage.screen.lines != nil { stage.screen.lines = nil }
+            return
+        }
         let strength = Double(Curve.smooth(u, 0.02, 0.1) * Curve.gone(u, from: 0.8))
         let hit = u > land ? 0.5 : 0.62
-        stage.screen.lines = strength > 0.01 ? .init(center: c, inner: hit, strength: strength * 0.8, turn: (t * 6).rounded(.down) * 0.37) : nil
+        stage.screen.lines = strength > 0.01 ? .init(center: c, inner: hit, strength: strength * 0.8, turn: (t * 2).rounded(.down) * 0.37) : nil
     }
 }
 
@@ -229,7 +233,7 @@ final class FloorCamEffect: PooledEffect {
 
     private var tail: SIMD3<Float> = [0, 1, 0]
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let land = stage.landsAt, gone = Curve.gone(u)
         let back = stage.ball - stage.trail(0.04)
         if simd_length(back) > 0.02 { tail = -simd_normalize(back) }
@@ -256,7 +260,7 @@ final class FloorCamEffect: PooledEffect {
         ring.put(stage.spot + [0, 0.02, 0], scale: [size, 1, size])
     }
 
-    override func shot(_ u: Double) -> CameraShot? {
+    override func camera(_ u: Double) -> CameraShot? {
         // Past where it lands, a step to the side: the ball comes down the lens.
         let h = stage.heading
         let side = simd_cross(h, [0, 1, 0]) * (stage.spot.z > 0 ? (h.x > 0 ? -1 : 1) : (h.x > 0 ? 1 : -1))
@@ -292,14 +296,14 @@ final class ConfettiEffect: PooledEffect {
     private func post(_ i: Int) -> SIMD3<Float> { [0, stage.netHeight + 0.15, i == 0 ? -5.5 : 5.5] }
 
     /// Wide, from your side, with both posts in it.
-    override func shot(_ u: Double) -> CameraShot? {
+    override func camera(_ u: Double) -> CameraShot? {
         let up = stage.up, near = min(stage.spot.x * up, 0)
         let shot = CameraShot(position: [up * (near - 8.2), 3.3 - 0.4 * Float(u), stage.spot.z * 0.3], target: [up * 1.2, 1.5, stage.spot.z * 0.12], fov: 34)
-        return shot.fitting([post(0) + [0, 0.9, 0], post(1) + [0, 0.9, 0], stage.ball, stage.ball + [0, 0.3, 0]],
-                            aspect: Float(stage.screen.size.width / max(stage.screen.size.height, 1)), edge: 0.8, top: 0.75, bottom: 0.78, maxFov: 64)
+        stage.keep(stage.ball, stage.ball + [0, 0.3, 0], post(0) + [0, 0.9, 0], post(1) + [0, 0.9, 0])
+        return shot.fitting(stage.kept, aspect: stage.aspect, edge: 0.8, top: 0.75, bottom: 0.78, maxFov: 64)
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let land = stage.landsAt, gone = Curve.gone(u)
         for i in 0..<2 {
             let s: Float = i == 0 ? -1 : 1
@@ -320,7 +324,8 @@ final class ConfettiEffect: PooledEffect {
             // Round the ball, not over it.
             let off = p - stage.ball
             if simd_length(off) < 0.7 { p = stage.ball + simd_normalize(off + [0, 0.05, 0]) * 0.7 }
-            b.e.put([p.x, max(p.y, 0.03), p.z], scale: gone * 1.6, turn: .turn(t * 7 + b.late * 20, b.spin))
+            p.y = max(p.y, 0.03)
+            b.e.put(p, scale: stage.covers(p, 0.16) ? 0 : gone * 1.6, turn: .turn(t * 7 + b.late * 20, b.spin))
         }
     }
 }

@@ -25,13 +25,13 @@ final class SparksEffect: PooledEffect {
         }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let t = Float(u * stage.seconds), gone = Curve.gone(u, from: 0.8)
         let at = stage.touch
         let behind = stage.away * 0.45
         let pop = Curve.pop(u, 0, 0.1) * (1 - Curve.smooth(u, 0.35, 0.7))
-        flash.put(at + behind, scale: pop * (1 + 0.08 * sinf(t * 30)), turn: stage.facing)
-        flash2.put(at + behind * 0.9, scale: pop * (1 + 0.08 * sinf(t * 30 + 1)), turn: stage.facing)
+        flash.put(at + behind, scale: pop * (1 + 0.08 * sinf(t * 14)), turn: stage.facing)
+        flash2.put(at + behind * 0.9, scale: pop * (1 + 0.08 * sinf(t * 14 + 1)), turn: stage.facing)
         for s in sparks {
             let d = Curve.out(u, 0, 0.75)
             // In the picture's plane and back, so none comes over the ball.
@@ -70,7 +70,7 @@ final class GlassEffect: PooledEffect {
         ways = shards.map { _ in [s.signed(), s.signed() + 0.2, s.pick(0.1...0.8)] }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let t = Float(u * stage.seconds), gone = Curve.gone(u, from: 0.78)
         // A pane facing the camera, a little behind the ball.
         let pane = stage.facing * simd_quatf.turn(.pi / 2, [1, 0, 0])

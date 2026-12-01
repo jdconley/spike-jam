@@ -34,14 +34,19 @@ final class BrickWallEffect: PooledEffect {
         for e in [mortar, pow] + bricks { _ = add(e) }
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.roof + [0, 0.9, 0], stage.roof - [0, 0.6, 0]] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.roof + [0, 0.9, 0])
+        out.append(stage.roof - [0, 0.6, 0])
+    }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let land = max(stage.landsAt, 0.3), gone = Curve.gone(u)
         // On the blocker's side, right behind the net.
         let wall = stage.roof + [-stage.hitters * 0.24, -0.62, 0]
         let w = Curve.smooth(u, land * 0.3, land * 0.6) * gone
-        mortar.put(wall + [-stage.hitters * 0.04, Float(Self.rows) * 0.27 / 2, 0], scale: [1, w, w])
+        // Seen from behind it, with Reduce Motion, it's loose bricks with the ball in the gap.
+        let behind = stage.still && (stage.shot.position.x - wall.x) * stage.hitters < 0
+        mortar.put(wall + [-stage.hitters * 0.04, Float(Self.rows) * 0.27 / 2, 0], scale: behind ? .zero : [1, w, w])
         for (i, e) in bricks.enumerated() {
             let row = i / Self.columns, col = i % Self.columns
             let when = land * 0.6 * (Double(row) * 0.14 + Double((col * 2) % 5) * 0.025)
@@ -49,11 +54,13 @@ final class BrickWallEffect: PooledEffect {
             let z = (Float(col) - Float(Self.columns - 1) / 2) * 0.565 + (row % 2 == 0 ? 0.14 : -0.14)
             let y = 0.135 + Float(row) * 0.272
             let shake: Float = u > land * 0.6 ? 0.03 * sinf(Float(u * 90)) * expf(-Float(u - land * 0.6) * 18) : 0
-            e.put(wall + [shake, y + (1 - drop) * 1.6, z], scale: drop > 0 ? gone * min(drop, 1.05) : 0)
+            let p = wall + [shake, y + (1 - drop) * 1.6, z]
+            e.put(p, scale: drop > 0 && !(behind && stage.covers(p, 0.4)) ? gone * min(drop, 1.05) : 0)
         }
         let hit = Curve.pop(u, 0.02, 0.1) * (1 - Curve.smooth(u, land * 0.8, land + 0.1))
         // Where it smacks off, against the wall.
-        pow.put(wall + [stage.hitters * 0.18, 1.0, 0], scale: hit, turn: .turn(stage.hitters * .pi / 2))
+        let smack = wall + [stage.hitters * 0.18, 1.0, 0]
+        pow.put(smack, scale: stage.covers(smack, 0.6) ? 0 : hit, turn: .turn(stage.hitters * .pi / 2))
     }
 }
 
@@ -64,6 +71,12 @@ final class GiantHandsEffect: PooledEffect {
     private let lines: [ModelEntity]
 
     init() {
+        lines = EffectKit.many(8, EffectKit.flat(.box([0.07, 0.34, 0.03]), FX.yellow, outline: 0.018))
+        super.init(.giantHands)
+        _ = add(lines)
+    }
+
+    private static let hand: LowPolyMesh = {
         // A mitt of a hand, its palm facing +z, its fingers up.
         var hand = LowPolyMesh.box([0.42, 0.4, 0.16], center: [0, 0.2, 0])
         for i in 0..<4 {
@@ -73,23 +86,27 @@ final class GiantHandsEffect: PooledEffect {
         }
         hand.append(LowPolyMesh.box([0.11, 0.3, 0.14]).transformed(simd_float4x4(simd_quatf(angle: -0.8, axis: [0, 0, 1])))
             .translated([0.3, 0.26, 0]))
-        lines = EffectKit.many(8, EffectKit.flat(.box([0.07, 0.34, 0.03]), FX.yellow, outline: 0.018))
-        super.init(.giantHands)
-        for c in Palette.skin {
-            let pair = [EffectKit.toon(hand, c, outline: 0.03), EffectKit.toon(hand.mirrored(), c, outline: 0.03)]
-            gloves.append(pair)
-            _ = add(pair)
-        }
-        _ = add(lines)
+        return hand
+    }()
+
+    /// A pair of hands at a time, one for each skin tone.
+    override func makeMore() -> Bool {
+        guard gloves.count < Palette.skin.count else { return false }
+        let c = Palette.skin[gloves.count]
+        gloves.append(add([EffectKit.toon(Self.hand, c, outline: 0.03), EffectKit.toon(Self.hand.mirrored(), c, outline: 0.03)]))
+        return true
     }
 
     override func begin() {
         skin = min(max(stage.rig(stage.play.athlete)?.look.skinTone ?? 0, 0), gloves.count - 1)
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.roof + [0, 1.5, 0], stage.roof - [0, 0.4, 0]] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.roof + [0, 1.5, 0])
+        out.append(stage.roof - [0, 0.4, 0])
+    }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let t = Float(u * stage.seconds), gone = Curve.gone(u)
         let grow = Curve.pop(u, 0.02, 0.24) * gone
         guard let rig = stage.rig(stage.play.athlete) else { return }
@@ -102,8 +119,10 @@ final class GiantHandsEffect: PooledEffect {
             let z = (hand.z - (rig.handPosition(0).z + rig.handPosition(1).z) / 2)
             let out: Float = (z >= 0 ? 1 : -1) * 0.36 * grow
             let mirrored = (z >= 0 ? 1 : -1) * stage.hitters < 0
-            gloves[skin][mirrored ? 1 : 0].put([-stage.hitters * 0.1, hand.y - 0.16 * grow + 0.03 * sinf(t * 10 + Float(side)), hand.z + out],
-                                   scale: grow * 1.75, turn: turn)
+            let p = SIMD3<Float>(-stage.hitters * 0.1, hand.y - 0.16 * grow + 0.03 * sinf(t * 10 + Float(side)), hand.z + out)
+            // Seen from behind them, with Reduce Motion, not over the ball.
+            let over = stage.covers(p + [0, 0.35 * grow * 1.75, 0], 0.55 * grow)
+            gloves[skin][mirrored ? 1 : 0].put(p, scale: over ? 0 : grow * 1.75, turn: turn)
         }
         for (i, e) in lines.enumerated() {
             let a = (Float(i) - 3.5) / 3.5 * 1.35
@@ -130,9 +149,12 @@ final class GateEffect: PooledEffect {
         for e in bars + [foot] + stripes + posts + dust { _ = add(e) }
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.roof + [0, 1.0, 0], stage.roof - [0, 1.6, 0]] }
+    override func gather(_ out: inout [SIMD3<Float>]) {
+        out.append(stage.roof + [0, 1.0, 0])
+        out.append(stage.roof - [0, 1.6, 0])
+    }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let gone = Curve.gone(u, from: 0.84)
         let z = min(max(stage.roof.z, -2.7), 2.7)
         let x = stage.hitters * 0.1
@@ -179,7 +201,7 @@ final class UnderNetCamEffect: PooledEffect {
         for e in tiles + [chimney] + beams + puffs + streaks { _ = add(e) }
     }
 
-    override func frame(_ u: Double) {
+    override func draw(_ u: Double) {
         let t = Float(u * stage.seconds), gone = Curve.gone(u), land = stage.landsAt
         let up = Curve.pop(u, 0.06, 0.2) * gone
         let turn = simd_quatf.turn(stage.hitters * .pi / 2)
@@ -230,7 +252,7 @@ final class UnderNetCamEffect: PooledEffect {
         }
     }
 
-    override func shot(_ u: Double) -> CameraShot? {
+    override func camera(_ u: Double) -> CameraShot? {
         let roof = stage.roof
         let hands = stage.hands(stage.play.athlete) ?? roof + [0, 0.4, 0]
         let p = roof * [1, 0, 1] + place
