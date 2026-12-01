@@ -443,6 +443,7 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
         other.bigPlays.newest!.bits &+= 1
         d.draw(other)
         #expect(d.plays.play?.bits == other.bigPlays.newest!.bits && !d.parts.isEmpty)
+        #expect(d.plays.effect == BigPlayEffects.pick(other.bigPlays.newest!) && d.plays.effect != effect)
         #expect(Set(d.plays.root.children.filter(\.isEnabled).map(\.name)).count == 1)
         var none = d.s
         none.bigPlays.newest = nil
@@ -689,6 +690,15 @@ extension simd_float4x4 {
         rig.wait(1)
         update(hud, rig)
         #expect(hud.bigWord == nil && hud.banner?.text == "ON FIRE")
+        // With nothing to wait, no banner of its own comes late.
+        let (again, other) = self.rig()
+        again.s.bigPlays.newest = play(.kill, start: again.s.step)
+        again.s.phase = .deadBall(untilTick: again.s.tick + 300)
+        update(other, again, [.point(.home, .kill)])
+        #expect(other.bigWord != nil)
+        again.wait(108 + HUDModel.wordLinger + 1)
+        update(other, again)
+        #expect(other.bigWord == nil && other.banner == nil)
         // A kill that's no big play has its banner.
         rig.s.bigPlays.newest = nil
         rig.wait(200)

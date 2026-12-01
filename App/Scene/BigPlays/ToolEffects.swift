@@ -97,7 +97,7 @@ final class WobbleEffect: PooledEffect {
         if who.isEmpty { who = Array(stage.nearest(stage.play.athlete.team.other, to: stage.touch).prefix(1)) }
         // Still up where the ball came off them, arms and all.
         for id in who { stage.scene.held[id] = .init(pose: .block, phase: 1) }
-        guard let at = stage.feet(who[0]) else { return }
+        guard let at = who.first.flatMap({ stage.feet($0) }) else { return }
         // Where nobody's between it and the ball, the jelly included.
         let players = stage.people()
         let off = (at - stage.spot) * [1, 0, 1]

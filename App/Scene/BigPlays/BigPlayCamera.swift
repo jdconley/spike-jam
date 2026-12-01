@@ -55,7 +55,7 @@ struct BigPlayCamera {
     private static func focus(_ stage: EffectStage) -> SIMD3<Float> {
         switch stage.play.kind {
         case .dig, .pancake: stage.spot + [0, 0.55, 0]
-        case .stuff: stage.spot + [0, 1.0, 0]
+        case .stuff: [stage.spot.x * 0.6, 1.5, stage.spot.z]
         case .blockTouch, .butter: stage.touch
         default: stage.spot + [0, 0.35, 0]
         }

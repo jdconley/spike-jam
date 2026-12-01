@@ -91,19 +91,22 @@ final class CometEffect: PooledEffect {
             let wag = sinf(t * 14 + k * 1.7) * 0.05 * k * 0.5
             let side = simd_normalize(simd_cross(tail, [0.1, 1, 0.2]) + [0.001, 0, 0])
             let size = (1.12 - k * 0.075) * start * gone * (1 - 0.6 * after) * (0.92 + 0.1 * sinf(t * 23 + k * 2.4))
-            e.put(stage.ball + tail * d + side * wag, scale: size)
+            let p = stage.ball + tail * d + side * wag
+            // None over the ball, whichever way it comes from.
+            e.put(p, scale: stage.covers(p, 0.3 * size - 0.15) ? 0 : size)
         }
         for (i, e) in cores.enumerated() {
             let k = Float(i) + 1
             let size = (1.05 - k * 0.1) * start * gone * (1 - 0.6 * after)
             // Along the top edge toward the camera, so the yellow shows on the orange.
             let near = simd_normalize(stage.shot.position - stage.ball)
-            e.put(stage.ball + tail * (0.26 + k * 0.19) + near * 0.17, scale: size)
+            let p = stage.ball + tail * (0.26 + k * 0.19) + near * 0.17
+            e.put(p, scale: stage.covers(p, 0.2 * size) ? 0 : size)
         }
         for (i, e) in embers.enumerated() {
             let a = Float(i) * 2.4, phase = (t * 0.9 + Float(i) * 0.37).truncatingRemainder(dividingBy: 1)
             let p = stage.ball + tail * (0.6 + phase * 1.8) + [cosf(a) * 0.4, sinf(a) * 0.3 + phase * 0.3, sinf(a * 2) * 0.3]
-            e.put(p, scale: (1 - phase) * start * gone * (1 - after), turn: stage.facing * .turn(t * 4 + a, [0, 0, 1]))
+            e.put(p, scale: stage.covers(p, 0.1) ? 0 : (1 - phase) * start * gone * (1 - after), turn: stage.facing * .turn(t * 4 + a, [0, 0, 1]))
         }
         let hit = Curve.out(u, land, land + 0.2)
         ring.fade((1 - hit) * 0.9)
@@ -115,20 +118,48 @@ final class CometEffect: PooledEffect {
             let up = Curve.pop(u, land + 0.01, land + 0.1) * gone
             let flick = 0.85 + 0.2 * sinf(t * 17 + Float(i) * 2.1)
             let right = stage.facingUpright.act([1, 0, 0])
-            e.put(stage.spot + right * sinf(a) * 1.0 + stage.away * cosf(a) * 0.7, scale: [up, up * flick, up],
+            let p = stage.spot + right * sinf(a) * 1.0 + stage.away * cosf(a) * 0.7
+            e.put(p, scale: stage.covers(p + [0, 0.4, 0], 0.5) ? .zero : [up, up * flick, up],
                   turn: stage.facingUpright * .turn(0.08 * sinf(t * 11 + Float(i)), [0, 0, 1]))
         }
     }
 
+    private var from: Float = 1.25
+    private var way: Float = 1
+
+    /// Round the side where nobody's in the way.
+    override func begin() {
+        let people = stage.people()
+        var best = Float.infinity
+        for w in [Float(1), -1] {
+            for f in [Float(0.8), 1.25, 1.7, 2.1] {
+                (from, way) = (f, w)
+                var cost = abs(f - 1.25) * 0.2
+                for k in [0.0, 0.35, 0.7, 1] {
+                    // The ball's on its way to the spot, which is where it's seen from.
+                    let ball = simd_mix(stage.ball, stage.spot + [0, 0.14, 0], SIMD3(repeating: Float(min(k / max(stage.landsAt, 0.1), 1))))
+                    let p = place(k, ball)
+                    cost += BigPlayCamera.blocked(p, ball, people) * 2 + BigPlayCamera.crowded(p, simd_normalize(ball - p), people)
+                    if abs(p.x) < 0.5, abs(p.z) < 5.5 { cost += 1 }
+                }
+                if cost < best { (best, found) = (cost, (f, w)) }
+            }
+        }
+        (from, way) = found
+    }
+
+    private var found: (Float, Float) = (1.25, 1)
+
+    private func place(_ u: Double, _ ball: SIMD3<Float>) -> SIMD3<Float> {
+        let sweep = atan2f(-stage.heading.z, -stage.heading.x) + way * (from + 0.85 * Float(u))
+        let r: Float = 3.4
+        return [ball.x + cosf(sweep) * r, max(0.45, ball.y * 0.45 + 0.2 - 0.3 * Curve.smooth(u, stage.landsAt, 1)), ball.z + sinf(sweep) * r]
+    }
+
     override func shot(_ u: Double) -> CameraShot? {
         // Low, and round the ball.
-        let land = stage.landsAt
         let ball = stage.ball
-        let base = atan2f(-stage.heading.z, -stage.heading.x)
-        let sweep = base + (stage.ball.z > 0 ? 1 : -1) * (1.25 + 0.85 * Float(u))
-        let r: Float = 3.4
-        var p = ball + [cosf(sweep) * r, 0, sinf(sweep) * r]
-        p.y = max(0.45, ball.y * 0.45 + 0.2 - 0.3 * Curve.smooth(u, land, 1))
+        let p = place(u, ball)
         return CameraShot(position: p, target: ball + [0, 0.12, 0], fov: 46)
     }
 }

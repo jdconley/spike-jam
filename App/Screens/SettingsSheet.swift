@@ -108,6 +108,7 @@ struct SettingsSheet: View {
                 .font(.system(size: 12, weight: .heavy)).tracking(1.5)
                 .foregroundStyle(.white.opacity(0.6))
             VStack(alignment: .leading, spacing: 4) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
         }
