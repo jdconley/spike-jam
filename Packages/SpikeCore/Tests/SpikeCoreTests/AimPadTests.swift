@@ -47,7 +47,7 @@ private func front(_ p: Position, _ s: GameState, _ side: TeamSide = .home) -> A
         for (d, sign) in [(PadDirection.left, Float(1)), (.downLeft, 1), (.right, -1), (.downRight, -1)] {
             // A swing's is inside the 3 m line, for a bounce, but no tip.
             let depth = past(spot(kind, .power, d))
-            #expect(kind == .serve ? depth < 4.5 : depth > Tuning.tipZone && depth < Tuning.steepDepth)
+            #expect(kind == .serve ? depth < 4.5 : depth > 2.4 && depth < Tuning.steepDepth)
             #expect(leftOf(spot(kind, .power, d)) * sign > 2)
         }
         #expect(spot(kind, .power, .left) == spot(kind, .power, .downLeft))
