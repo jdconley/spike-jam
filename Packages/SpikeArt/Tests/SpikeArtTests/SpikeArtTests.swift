@@ -61,11 +61,25 @@ import Testing
         rig.setOnFire(true)
         rig.setOnFire(true)
         #expect(rig.isOnFire)
-        #expect(rig.fire?.components[ParticleEmitterComponent.self] != nil)
+        // Cartoon flames, all round.
+        #expect((rig.fire?.children.count ?? 0) >= 6)
         #expect(rig.body.children.filter { $0.name == "fire" }.count == 1)
         rig.setOnFire(false)
         #expect(!rig.isOnFire)
-        #expect(rig.body.children.allSatisfy { $0.name != "fire" })
+        // Put out, not taken apart: the next time it's lit nothing is made.
+        #expect(rig.fire?.isEnabled == false)
+        let made = rig.fire?.children.count
+        rig.setOnFire(true)
+        #expect(rig.fire?.isEnabled == true && rig.fire?.children.count == made && rig.body.children.filter { $0.name == "fire" }.count == 1)
+        rig.flickerFire(1.3)
+        // No particles anywhere: RealityKit's simulation of them could crash.
+        var stack: [Entity] = [rig.entity]
+        while let e = stack.popLast() {
+            #expect(e.components[ParticleEmitterComponent.self] == nil)
+            let m = e.transform.matrix.columns
+            #expect(m.0.x.isFinite && m.1.y.isFinite && m.3.x.isFinite)
+            stack.append(contentsOf: e.children)
+        }
     }
 }
 

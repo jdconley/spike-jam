@@ -23,7 +23,7 @@ public final class PlayerRig {
     public var scale: Float { Self.scale(forHeight: heightM) }
     public private(set) var currentPose: Pose = .stand
     public private(set) var currentPhase: Float = 0
-    public var isOnFire: Bool { fire != nil }
+    public private(set) var isOnFire = false
     /// Set for a match official, who wears `Palette.Official`'s uniform and takes `OfficialPose`s.
     public let official: OfficialLook?
     public private(set) var currentOfficialPose: OfficialPose?
@@ -55,6 +55,7 @@ public final class PlayerRig {
     /// The shoulders and elbows as posed, before any `armWobble`.
     private var armPose: [(shoulder: simd_quatf, elbow: simd_quatf)] = []
     var fire: Entity?
+    private var flames: [Entity] = []
     /// An official's fingers, per hand (shown for the finger signals), and a line judge's flag.
     var fingers: [[Entity]] = [[], []]
     var flag: Entity?
@@ -352,36 +353,40 @@ public final class PlayerRig {
 
     // MARK: Fire
 
-    /// Adds or removes the on-fire flame emitter.
+    /// Lights or puts out the flames. They're made the first time, and after that only shown and hidden.
     public func setOnFire(_ on: Bool) {
         if on, fire == nil {
             let fx = Entity()
             fx.name = "fire"
-            fx.position.y = 1.2
-            fx.components.set(Self.flameEmitter())
+            for i in 0..<Self.flameSpots.count {
+                let f = Flame.make(width: 0.42, height: 0.62)
+                fx.addChild(f)
+                flames.append(f)
+                f.position = Self.flameSpots[i]
+            }
             body.addChild(fx)
             fire = fx
-        } else if !on, let fx = fire {
-            fx.removeFromParent()
-            fire = nil
         }
+        isOnFire = on
+        if fire?.isEnabled != on { fire?.isEnabled = on }
+        if on { flickerFire(0) }
     }
 
-    static func flameEmitter() -> ParticleEmitterComponent {
-        var pe = ParticleEmitterComponent()
-        pe.emitterShape = .sphere
-        pe.emitterShapeSize = [0.32, 0.6, 0.32]
-        pe.mainEmitter.birthRate = 280
-        pe.mainEmitter.lifeSpan = 0.5
-        pe.mainEmitter.size = 0.12
-        pe.mainEmitter.sizeMultiplierAtEndOfLifespan = 0.1
-        pe.mainEmitter.acceleration = [0, 4, 0]
-        pe.mainEmitter.blendMode = .additive
-        pe.mainEmitter.color = .evolving(start: .single(Palette.color([1, 0.85, 0.2])),
-                                         end: .single(Palette.color([1, 0.15, 0])))
-        pe.speed = 0.6
-        pe.isEmitting = true
-        return pe
+    /// Where the flames lick up: behind the shoulders, at the hips and off the feet.
+    private static let flameSpots: [SIMD3<Float>] = [
+        [0.3, 1.25, -0.16], [-0.3, 1.25, -0.16], [0, 1.45, -0.2], [0.34, 0.75, 0], [-0.34, 0.75, 0], [0.26, 0.05, 0.06], [-0.26, 0.05, 0.06],
+        [0, 0.05, -0.28],
+    ]
+
+    /// Moves the flames, `t` seconds on.
+    public func flickerFire(_ t: Float) {
+        guard isOnFire else { return }
+        for (i, f) in flames.enumerated() {
+            let k = Float(i)
+            let tall = 1 + 0.26 * sinf(t * (9 + k) + k * 1.9)
+            f.scale = [1.12 - 0.12 * tall, tall, 1.12 - 0.12 * tall]
+            f.orientation = simd_quatf(angle: 0.14 * sinf(t * 7 + k * 2.3), axis: [0, 0, 1])
+        }
     }
 
     // MARK: Posing
