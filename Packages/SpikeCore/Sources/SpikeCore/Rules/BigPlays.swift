@@ -21,8 +21,12 @@ public struct BigPlay: Codable, Equatable, Sendable {
     /// …and, after one in the middle of a rally, the real steps of slow time the camera has to come
     /// back in. The next touch's time to decide starts after those.
     public var returnSteps: Int
+    /// A hard swing straight to the floor: the ball squashes where it lands, as slow as it gets, and then
+    /// time is back at full speed and it flies off (the app's drawing).
+    public var slams: Bool
 
-    public init(kind: Kind, athlete: AthleteID, spot: Vec2, bits: UInt32, startStep: Int, steps: Int, returnSteps: Int) {
+    public init(kind: Kind, athlete: AthleteID, spot: Vec2, bits: UInt32, startStep: Int, steps: Int, returnSteps: Int,
+                slams: Bool = false) {
         self.kind = kind
         self.athlete = athlete
         self.spot = spot
@@ -30,6 +34,7 @@ public struct BigPlay: Codable, Equatable, Sendable {
         self.startStep = startStep
         self.steps = steps
         self.returnSteps = returnSteps
+        self.slams = slams
     }
 
     /// The first real step after it, the camera's return and all.
@@ -51,9 +56,11 @@ public struct BigPlay: Codable, Equatable, Sendable {
         startStep = try c.decode(Int.self, forKey: .startStep)
         steps = try c.decode(Int.self, forKey: .steps)
         returnSteps = try c.decode(Int.self, forKey: .returnSteps)
+        slams = try c.decode(Bool.self, forKey: .slams)
         guard spot.x.isFinite, spot.z.isFinite, abs(spot.x) <= 100, abs(spot.z) <= 100,
               (0..<RosterGenerator.teamSize).contains(athlete.index), (0...SlowTime.lastTick).contains(startStep),
-              (1...SlowTime.longest).contains(steps), (0...SlowTime.longest).contains(returnSteps) else {
+              (1...SlowTime.longest).contains(steps), (0...SlowTime.longest).contains(returnSteps),
+              !slams || kind == .kill || kind == .bounce else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a match's big play"))
         }
     }
@@ -209,6 +216,7 @@ extension BigPlays {
         var kind: BigPlay.Kind
         var athlete: AthleteID
         var spot: Vec2
+        var slams = false
     }
 
     /// The big play the step just taken made, if it's one, whatever the limits: `events` are the
@@ -262,10 +270,18 @@ extension BigPlays {
                       LocalFrame.toLocal(spot, team: next.team.other).d < Tuning.steepDepth {
                 kind = .bounce
             }
-            return Made(kind: kind, athlete: swing.hitter, spot: spot)
+            return Made(kind: kind, athlete: swing.hitter, spot: spot, slams: slams(kind, swing, ball, s, events))
         default:
             return nil
         }
+    }
+
+    /// Whether a `kind` the ball on `flight` lands for is a hard swing straight to the floor: nobody has touched
+    /// it since `swing`, and it comes down fast.
+    static func slams(_ kind: BigPlay.Kind, _ swing: Swing, _ flight: Flight, _ s: GameState, _ events: [GameEvent]) -> Bool {
+        guard kind == .kill || kind == .bounce, swing.shot == .power, s.lastTouch == swing.hitter,
+              quality(.dig, events) == nil, quality(.block, events) == nil else { return false }
+        return kind == .bounce || flight.velocity(at: flight.endTime).length >= Tuning.slamSpeed
     }
 
     /// The quality of the step's `kind` touch, if it has one.
@@ -338,7 +354,7 @@ extension BigPlays {
         if kind.endsPoint {
             guard s.settings.bigPlays != .off else { return false }
             from = max(s.tick, next.tick - Tuning.bigPlayLeadTicks)
-            s.slow.slowLanding(at: next.tick, from: from)
+            s.slow.slowLanding(at: next.tick, from: from, slams: made.slams)
         } else {
             guard s.settings.bigPlays == .all, !s.bigPlays.inPossession, s.bigPlays.inRally < Tuning.bigPlaysPerRally,
                   let touch = next.kind else { return false }
@@ -354,7 +370,7 @@ extension BigPlays {
         s.bigPlays.newest = BigPlay(kind: kind, athlete: made.athlete, spot: made.spot,
                                     bits: s.bigPlays.bits(kind.pool, next.id, seed: s.settings.seed),
                                     startStep: s.slow.realStep(ofTick: from), steps: plan?.steps ?? kind.steps,
-                                    returnSteps: plan?.backSteps ?? 0)
+                                    returnSteps: plan?.backSteps ?? 0, slams: made.slams)
         return plan != nil
     }
 
@@ -369,13 +385,19 @@ extension BigPlays {
 extension SlowTime {
     /// Slows the ball down into its landing at play tick `landing`, from play tick `from`, and eases
     /// back out of it: slowest as it lands, at a tenth of full speed, and `Tuning.bigPlayPointSteps`
-    /// in all.
-    mutating func slowLanding(at landing: Int, from: Int) {
+    /// in all. One that `slams` is held at its slowest for a moment instead, and then time is back.
+    mutating func slowLanding(at landing: Int, from: Int, slams: Bool = false) {
         // A cubic's steepest is three times its average: n ticks and `ease` × n more steps.
         let ease = Tuning.bigPlayPointSteps / Tuning.bigPlayPointTicks - 1
         let to = from + Tuning.bigPlayPointTicks
         slow(fromTick: from, toTick: landing, extraSteps: ease * (landing - from), shape: .into)
-        slow(fromTick: landing, toTick: to, extraSteps: ease * (to - landing), shape: .outOf)
+        guard slams else {
+            slow(fromTick: landing, toTick: to, extraSteps: ease * (to - landing), shape: .outOf)
+            return
+        }
+        let held = landing + Tuning.slamHoldTicks, back = held + Tuning.slamBackTicks
+        slow(fromTick: landing, toTick: held, extraSteps: Tuning.slamHoldSteps - Tuning.slamHoldTicks, shape: .hold)
+        slow(fromTick: held, toTick: back, extraSteps: Tuning.slamBackSteps - Tuning.slamBackTicks, shape: .outOf)
     }
 
     /// Slows the ball down off a touch on play tick `now` for a big play and what follows it.

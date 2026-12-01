@@ -373,6 +373,15 @@ extension Tuning {
     /// it, so it's slowest, a tenth of full speed, as the ball lands.
     static let bigPlayPointTicks = 27
     static let bigPlayLeadTicks = 13
+    /// A swing coming down at least this fast, in metres a second, slams: every PERFECT one and nearly every
+    /// GOOD one does.
+    public static let slamSpeed: Float = 16
+    /// A slam's ball is squashed on the floor for these play ticks, and real steps; then play is back at full
+    /// speed within these.
+    public static let slamHoldTicks = 2
+    public static let slamHoldSteps = 17
+    public static let slamBackTicks = 3
+    public static let slamBackSteps = 6
     /// Real steps a play tick takes off a touch, and as the camera returns, if
     /// there's play time for that; the most any takes, time to decide included,
     /// in a flight too short for it (a rate of 0.0625); and the real steps of

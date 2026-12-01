@@ -227,6 +227,29 @@ Two kinds, both run by the shared match, so phones always agree:
   to the match. Decision time is the level's and has no separate setting **(my call)**.
 - **Reduce Motion** keeps the slow motion and the banner but not the camera flight.
 
+### The ball slam
+
+JD's son's idea, 2026-11-30: the ball squashes on the floor, time lets go, and it flies off.
+
+- **When:** a power hit that nobody digs, blocks or touches and that lands at 16 m/s or faster, and
+  every BOUNCE! **(my call for the speed)**. Tips, rolls, dumps, tools and stuffs don't slam.
+- **The squash:** slow motion runs right down to the floor. As the ball touches, it flattens to
+  about a third of its height and half as wide again, with a ring of dust, and holds at the slowest
+  for about 0.28 s of real time.
+- **The launch:** then slow motion is over. Time is back to full speed in a tenth of a second, and
+  the ball stretches and rockets off along its real bounce, up and out of the picture, BOUNCE!
+  highest. It happens with all five power effects, and the effect, the word and the celebration carry
+  on without the ball.
+- **One answer for both phones:** the match decides that a landing is a slam and holds time there,
+  so it is the same on both. The squash and the flight off are only drawn: the rules' ball is
+  on the floor as ever, and a match with no humans doesn't change. The drawn path has no jump in it,
+  and is gone by the next huddle, when the ball is back with the server. A correction, a new serve
+  or leaving the match clears it.
+- **The camera** tilts after the ball for a moment, then settles. With Reduce Motion the ball still
+  squashes and flies, and the camera stays still.
+- **Feel:** a rubbery smack, a strong thump and a crowd "ooh" at the squash; a whoosh and a light tap
+  as it leaves.
+
 ### The words
 
 JD, 2026-11-30: use the real words volleyball players use. They come from published volleyball

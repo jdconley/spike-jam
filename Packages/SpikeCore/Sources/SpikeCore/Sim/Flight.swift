@@ -44,6 +44,8 @@ public struct Flight: Codable, Equatable, Sendable {
         return p0 + v0 * s + Flight.g * (0.5 * s * s)
     }
 
+    public func velocity(at t: Double) -> Vec3 { v0 + Flight.g * Float(t - startTime) }
+
     /// The ball's height where it crosses x = 0 during the flight, or nil if
     /// it never does.
     public func heightAtNet() -> Float? {

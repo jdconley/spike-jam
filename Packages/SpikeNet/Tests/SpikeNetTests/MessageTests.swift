@@ -217,6 +217,7 @@ func busyState(seed: UInt64 = 7, bigPlays: BigPlayMode = .off) -> GameState {
         #expect(back.dynamic.bigPlays.newest?.kind == .butter)
         #expect(throws: (any Error).self) { try Wire.decode(try made { $0.startStep = .max }) }
         #expect(throws: (any Error).self) { try Wire.decode(try made { $0.steps = .max }) }
+        #expect(throws: (any Error).self) { try Wire.decode(try made { $0.slams = true }) }
         #expect(throws: (any Error).self) { try Wire.decode(try made { $0.returnSteps = -1 }) }
         #expect(throws: (any Error).self) { try Wire.decode(try made { $0.spot = Vec2(x: .nan, z: 0) }) }
         #expect(throws: (any Error).self) { try Wire.decode(try made { $0.spot = Vec2(x: 0, z: -.infinity) }) }

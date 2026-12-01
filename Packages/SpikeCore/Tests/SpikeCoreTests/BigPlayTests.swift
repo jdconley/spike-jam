@@ -90,6 +90,25 @@ private func started(_ events: [GameEvent]) -> [BigPlay] {
     }
 }
 
+@Test func aSlamIsHeldAndThenOver() {
+    for lead in [1, 3, 8, 13] {
+        var slow = SlowTime(), other = SlowTime()
+        slow.slowLanding(at: 100 + lead, from: 100, slams: true)
+        other.slowLanding(at: 100 + lead, from: 100)
+        let landed = slow.realStep(ofTick: 100 + lead)
+        // Down to the floor as any other.
+        for step in 100..<landed { #expect(slow.rate(atStep: Double(step) + 0.5) == other.rate(atStep: Double(step) + 0.5)) }
+        // Squashed for 0.2 to 0.3 s, as slow as it gets.
+        let held = Tuning.slamHoldSteps, back = Tuning.slamBackSteps
+        #expect((12...18).contains(held))
+        for step in landed..<(landed + held) { #expect(slow.rate(atStep: Double(step) + 0.5) < 0.13) }
+        #expect(slow.realStep(ofTick: 100 + lead + Tuning.slamHoldTicks) == landed + held)
+        // And then full speed within a tenth of a second.
+        #expect(back <= 6)
+        for step in (landed + held + back)..<(landed + 120) { #expect(slow.rate(atStep: Double(step) + 0.5) == 1) }
+    }
+}
+
 @Test func aTouchsPlayFitsOrIsSkipped() {
     for steps in [Tuning.bigPlayDigSteps, Tuning.bigPlayTouchSteps] {
         for extra in [0, 30, 60] {
@@ -227,6 +246,31 @@ private func landing(_ reason: PointReason, at spot: LocalSpot = LocalSpot(d: 6,
             #expect((made.spot - LocalFrame.toWorld(spot, team: .away)).length < 1e-3, "\(name)")
         }
     }
+    // What slams: a hard swing nobody has touched, and any BOUNCE!.
+    func slam(_ spot: LocalSpot, _ swing: Swing?, _ events: [GameEvent], _ was: TouchKind?, duration: Double, by toucher: AthleteID = hitter) -> Bool? {
+        landing(.kill, at: spot, swing: swing, events: events, was: was) { s in
+            s.lastTouch = toucher
+            s.ball = Flight.make(from: Vec3(x: -1, y: 3, z: 0), to: LocalFrame.toWorld(spot, team: .away).atHeight(0), duration: duration,
+                                 startTime: s.time)
+        }?.slams
+    }
+    let digger = AthleteID(team: .away, index: 6)
+    let slams: [(String, Bool?, Bool)] = [
+        ("a hard kill", slam(deep, swing(.power), [], .attack, duration: 0.35), true),
+        ("past the block", slam(deep, swing(.power), [], .block, duration: 0.35), true),
+        ("not so hard", slam(deep, swing(.power), [], .attack, duration: 0.7), false),
+        ("a bounce", slam(steep, swing(.power), [], .block, duration: 0.6), true),
+        ("off a digger", slam(deep, swing(.power), [dug], .dig, duration: 0.35), false),
+        ("off a digger before", slam(deep, swing(.power), [], .set, duration: 0.35, by: digger), false),
+        ("off the hands", slam(deep, swing(.power), [blocked], .block, duration: 0.35), false),
+        ("a tip", slam(steep, swing(.tip), [], .attack, duration: 0.35), false),
+        ("a roll", slam(deep, swing(.roll), [], .attack, duration: 0.35), false),
+        ("a dump", slam(steep, swing(.tip, dump: true), [], .set, duration: 0.35), false),
+        ("a tool", slam(deep, swing(.tool), [blocked], .block, duration: 0.35), false),
+        ("a tool with nobody's hands there", slam(deep, swing(.tool), [], .block, duration: 0.35), false),
+    ]
+    for (name, got, want) in slams { #expect(got == want, "\(name)") }
+    #expect(landing(.ace, events: [.served(hitter)], was: .serve)?.slams == false)
     let stuff = landing(.block) { $0.lastTouch = AthleteID(team: .home, index: 2) }
     #expect(stuff?.kind == .stuff && stuff?.athlete == AthleteID(team: .home, index: 2))
     // A pass over the net isn't the last attack's any more.
@@ -450,7 +494,7 @@ private struct Commentator {
 // MARK: - In the match
 
 @Test func endingsAreSlowAroundTheLanding() {
-    var seen = 0, full = 0
+    var seen = 0, full = 0, slams = 0
     for tempo in Tempo.allCases {
         for seed in UInt64(1)...3 {
             var play: BigPlay?, landed: (step: Int, tick: Int, until: Int)?
@@ -467,6 +511,14 @@ private struct Commentator {
                     if let p = play {
                         seen += 1
                         #expect(s.slow.rate(atStep: Double(s.step)) < 0.2)
+                        if p.slams {
+                            slams += 1
+                            let over = s.step + Tuning.slamHoldSteps + Tuning.slamBackSteps
+                            #expect(s.slow.rate(atStep: Double(s.step + Tuning.slamHoldSteps - 1)) < 0.2)
+                            #expect(s.slow.rate(atStep: Double(over)) == 1 && over < p.endStep)
+                        } else {
+                            #expect(s.slow.rate(atStep: Double(s.step + Tuning.slamHoldSteps + Tuning.slamBackSteps)) < 1)
+                        }
                         #expect(p.startStep < s.step && s.step < p.startStep + p.steps)
                         // Steps left for the after.
                         #expect(p.endStep - s.step >= 50)
@@ -492,7 +544,8 @@ private struct Commentator {
             }
         }
     }
-    #expect(seen > 60 && full > 60)
+    print("endings \(seen), slams \(slams)")
+    #expect(seen > 60 && full > 60 && slams > 20 && slams < seen)
 }
 
 /// A window opened in the middle of a rally, right after a big play.
