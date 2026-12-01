@@ -601,11 +601,8 @@ final class MatchHost {
 
         // A correction shows a play again: it's felt once.
         let felt = f.events.filter { if case .bigPlay(let p) = $0.event { hapticOnce.starts(p, live.bigPlays.contact) } else { true } }
-            .filter { e in
-                // A slam's point is felt as it's squashed.
-                if case .point = e.event { live.bigPlays.newest?.slams != true } else { true }
-            }
-        haptics?.play(Haptics.pulses(for: felt, ownership: ownership, in: live) + bigPlays.takePulses())
+        let pulses = bigPlays.feel(felt, ownership: ownership, in: live)
+        haptics?.play(pulses)
         var cues = Sounds.cues(for: f.events, ownership: ownership) + bigPlays.takeCues()
         let arguer = scenePlay.flatMap { p in live.motion[p.dispute.arguer].map { SIMD3<Float>($0.pos.x, 1.6, $0.pos.z) } }
         if officials.update(live, events: f.events, time: f.time, ball: scene.ballPosition,

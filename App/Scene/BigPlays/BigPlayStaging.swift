@@ -16,10 +16,10 @@ struct BigPlayStaging {
     /// Matches looked through for one by a given team before one by the other will do.
     static let choosy = 10
 
-    /// The first play of `kind` (a kill that slams, as most do) in matches with these settings, by `team` if it's given (or if that's
-    /// rare, by the other).
+    /// The first play of `kind` in matches with these settings, by `team` if it's given (or if that's rare, by
+    /// the other). A kill is one that slams, as most do, or with `slams` false one that doesn't.
     static func find(_ kind: BigPlay.Kind, settings: MatchSettings, team: TeamSide? = .home, human side: TeamSide = .home,
-                     skill: Float = 0.92, matches: Int = matches) -> BigPlayStaging? {
+                     skill: Float = 0.92, slams: Bool = true, matches: Int = matches) -> BigPlayStaging? {
         var other: BigPlayStaging?
         for seed in UInt64(1)...UInt64(matches) {
             if seed > choosy, let other { return other }
@@ -38,7 +38,7 @@ struct BigPlayStaging {
                 let inputs = sim.inputs(for: s)
                 if !inputs.isEmpty { done[s.step] = inputs }
                 _ = step(&s, inputs: inputs)
-                if let p = s.bigPlay, p.startStep == s.step, p.kind == kind, kind != .kill || p.slams {
+                if let p = s.bigPlay, p.startStep == s.step, p.kind == kind, kind != .kill || p.slams == slams {
                     let wanted = team == nil || p.athlete.team == team
                     guard wanted || other == nil else { continue }
                     // Through its end, as the match went.

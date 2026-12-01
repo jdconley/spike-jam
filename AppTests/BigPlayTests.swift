@@ -15,13 +15,13 @@ private let phone = CGSize(width: 874, height: 402)
 enum Staged {
     private static var found: [String: BigPlayStaging] = [:]
 
-    static func play(_ k: BigPlay.Kind, team: TeamSide? = .home, human: TeamSide = .home) -> BigPlayStaging {
-        let key = "\(k) \(team.map { "\($0)" } ?? "any") \(human)"
+    static func play(_ k: BigPlay.Kind, team: TeamSide? = .home, human: TeamSide = .home, slams: Bool = true) -> BigPlayStaging {
+        let key = "\(k) \(team.map { "\($0)" } ?? "any") \(human) \(slams)"
         if let s = found[key] { return s }
         var settings = MatchSettings()
         // Its rallies are longer, so there are more of every kind.
         settings.gameType = .womens
-        let s = BigPlayStaging.find(k, settings: settings, team: team, human: human)!
+        let s = BigPlayStaging.find(k, settings: settings, team: team, human: human, slams: slams)!
         found[key] = s
         return s
     }
@@ -334,15 +334,17 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
 
 @MainActor
 @Suite struct BigPlayDrawingTests {
-    enum How: CaseIterable { case yours, theirs, still }
+    /// `unslammed`: a kill of yours not hard enough to slam.
+    enum How: CaseIterable { case yours, theirs, still, unslammed }
 
     /// Every effect, all through a real play of yours, of the other team's, and with Reduce Motion: it draws
     /// something, makes nothing new, never hides the ball, keeps it in the picture, flashes nothing more than
     /// three times a second, and has taken everything away again before control comes back.
     @Test(arguments: EffectID.allCases, How.allCases)
     func everyEffect(id: EffectID, how: How) {
-        guard how != .still || !id.needsCamera else { return }
-        let d = how == .theirs ? Drawing(Staged.play(kind(for: id), team: .away, human: .away)) : Drawing(Staged.play(kind(for: id)), reduceMotion: how == .still)
+        guard how != .still || !id.needsCamera, how != .unslammed || kind(for: id) == .kill else { return }
+        let d = how == .theirs ? Drawing(Staged.play(kind(for: id), team: .away, human: .away))
+            : Drawing(Staged.play(kind(for: id), slams: how != .unslammed), reduceMotion: how == .still)
         d.plays.forced = id
         #expect(d.toPlay())
         guard let p = d.plays.play else { return }
@@ -350,7 +352,8 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
         #expect(d.plays.effect == id && p.kind == kind(for: id))
         var shown: [ObjectIdentifier: Bool] = [:], turned: [ObjectIdentifier: [Int]] = [:], lines: (turn: Double?, at: [Int]) = (nil, []), big: [Int] = []
         var drawnFrames = 0, hidden = 0, out = 0, frames = 0, most = 0, close = 0, behind = 0, flying = 0
-        let gone = p.kind.endsPoint ? p.endStep : p.startStep + p.steps + p.returnSteps / 2
+        var gone = (frames: 0, behind: 0, inside: 0, out: 0)
+        let over = p.kind.endsPoint ? p.endStep : p.startStep + p.steps + p.returnSteps / 2
         while d.s.bigPlay != nil, frames < 200 {
             frames += 1
             let parts = d.parts
@@ -369,7 +372,7 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
             for id in on { shown[id] = true }
             if let l = d.plays.screen.lines, l.turn != lines.turn { lines = (l.turn, lines.at + [frames]) }
             #expect(parts.allSatisfy { $0.transformMatrix(relativeTo: nil).isFinite })
-            if d.s.step > gone { #expect(parts.isEmpty && d.plays.screen.isClear, "\(id) past \(gone)") }
+            if d.s.step > over { #expect(parts.isEmpty && d.plays.screen.isClear, "\(id) past \(over)") }
             #expect(d.shot.position.y > 0.05 && d.shot.fov > 5 && d.shot.fov < 90, "\(id)")
             let ball = d.scene.ballPosition
             // A slammed ball is on its way out of the arena: in the picture for a moment as it goes.
@@ -389,12 +392,26 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
                 if let spot = d.plays.screen.spotlight { #expect(hypot(spot.center.x - screen.x, spot.center.y - screen.y) < spot.radius - 10) }
                 if let l = d.plays.screen.lines, !flung { #expect(hypot(l.center.x - screen.x, l.center.y - screen.y) < l.inner * phone.height * 0.5) }
             }
+            if flying >= 7, d.plays.weight == 1 {
+                // Where it was slammed, then.
+                gone.frames += 1
+                let spot = SIMD3<Float>(p.spot.x, SceneMapping.ballRadius, p.spot.z)
+                if behindSomeone(spot, from: d.shot.position, d) { gone.behind += 1 }
+                if d.scene.rigs.values.contains(where: { $0.entity.isEnabled && simd_distance($0.entity.position + [0, 1, 0], d.shot.position) < 0.5 }) { gone.inside += 1 }
+                let at = d.shot.project(spot, aspect: Float(phone.width / phone.height))
+                if at.map({ abs($0.x) > 1 || abs($0.y) > 1 }) ?? true { gone.out += 1 }
+            }
             d.frame()
         }
         #expect(frames > 40 && drawnFrames > 20)
         #expect(p.slams == (flying > 0))
+        #expect(p.slams == (p.kind == .kill && how != .unslammed))
         #expect(hidden <= 1, "\(id) \(how): the ball behind it \(hidden) of \(frames) frames")
         #expect(behind <= close / 5, "\(id) \(how): a player in front of the ball \(behind) of \(close) frames")
+        if flying > 0, gone.frames > 0 {
+            // From the floor, looking up after it is looking away from there, for a moment.
+            #expect(gone.inside == 0 && gone.behind <= gone.frames / 5 && (id == .floorCam || gone.out == 0), "\(id) \(how): \(gone)")
+        }
         #expect(out == 0, "\(id) \(how): the ball out of the picture \(out) of \(frames) frames")
         for at in turned.values + [lines.at, big] {
             for i in at.indices where i + 3 < at.count { #expect(at[i + 3] - at[i] >= 60, "\(id) flashes") }

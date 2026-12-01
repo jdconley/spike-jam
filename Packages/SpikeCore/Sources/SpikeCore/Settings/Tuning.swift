@@ -379,7 +379,7 @@ extension Tuning {
     /// A slam's ball is squashed on the floor for these play ticks, and real steps; then play is back at full
     /// speed within these.
     public static let slamHoldTicks = 2
-    public static let slamHoldSteps = 17
+    public static let slamHoldSteps = 18
     public static let slamBackTicks = 3
     public static let slamBackSteps = 6
     /// Real steps a play tick takes off a touch, and as the camera returns, if

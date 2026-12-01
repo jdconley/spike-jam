@@ -34,8 +34,9 @@ final class CourtScene {
     private var holds: [AthleteID: (choice: SceneMapping.PoseChoice, until: Double)] = [:]
     private var lastRenderTime: Double?
     private var lastBall: SIMD3<Float>?
-    /// The newest flight, for how the ball came down.
+    /// The newest flight, for how the ball came down, and the play tick it lands on, if it's to land.
     private var lastFlight: Flight?
+    private var landTick: Int?
     /// The slam on now: whose, its drawing, and the play time drawn.
     private(set) var slam: (play: BigPlay, ball: BallSlam)?
     private(set) var slamTime = 0.0
@@ -176,8 +177,12 @@ final class CourtScene {
         var p: SIMD3<Float>?
         var flying = false
         var shape = BallSlam.Drawn(position: .zero)
-        if let f = cur.ball { lastFlight = f }
+        if let f = cur.ball {
+            lastFlight = f
+            landTick = cur.pending.flatMap { $0.kind == nil ? $0.tick : nil }
+        }
         follow(cur)
+        let fall = fall(cur)
         if let toss = cur.serveToss, let m = cur.motion[toss.server] {
             // A human's toss: up to the contact point as the timing ring closes on it.
             let heightM = cur.rosters[toss.server.team.rawValue][toss.server].heightM
@@ -188,14 +193,14 @@ final class CourtScene {
             let server = cur.lineups[cur.score.serving.rawValue].server()
             let fwd = simd_quatf(angle: yaws[server] ?? 0, axis: [0, 1, 0]).act([0, 0, 1])
             p = rig.entity.position + fwd * 0.32 * rig.scale + [0, 1.05 * rig.scale, 0]
-        } else if let flight = cur.ball, let at = SceneMapping.ballPosition(flight, at: t) {
+        } else if let flight = cur.ball, let at = fall?.position(at: t) ?? SceneMapping.ballPosition(flight, at: t) {
             p = at
             flying = t < flight.endTime
         } else if let slam {
             slamTime = t
-            if t < slam.ball.landTime, let f = lastFlight {
-                // The last of its way down: what's drawn is a step behind.
-                p = SceneMapping.ballPosition(f, at: t)
+            if !slam.ball.hasLanded(at: t), let f = lastFlight {
+                p = fall?.position(at: t) ?? SceneMapping.ballPosition(f, at: t)
+                flying = true
             } else if let drawn = slam.ball.drawn(at: t) {
                 p = drawn.position
                 shape = drawn
@@ -225,7 +230,7 @@ final class CourtScene {
         let hot = flying && (cur.lastTouch.map(onFire.contains) ?? false)
         for (i, e) in ballTrail.enumerated() {
             let back = t - 0.014 * Double(i + 1)
-            guard hot, let f = cur.ball, back > f.startTime, let at = SceneMapping.ballPosition(f, at: back) else {
+            guard hot, let f = lastFlight, back > f.startTime, let at = fall?.position(at: back) ?? SceneMapping.ballPosition(f, at: back) else {
                 if e.isEnabled { e.isEnabled = false }
                 continue
             }
@@ -244,19 +249,31 @@ final class CourtScene {
         let spot = SIMD3<Float>(p.spot.x, 0, p.spot.z)
         var incoming = SIMD3<Float>(p.athlete.team.dir * 14, -10, 0)
         // A phone that has just joined hasn't seen it come down: about when, then.
-        var at = s.slow.playTime(atStep: Double(p.startStep + p.steps / 2))
+        var at = s.slow.playTime(atStep: Double(p.startStep + p.steps / 2)) - Tuning.dt
         if let f = lastFlight {
             let end = f.position(at: f.endTime), v = f.velocity(at: f.endTime)
             if hypot(end.x - spot.x, end.z - spot.z) < 0.5 {
                 incoming = [v.x, v.y, v.z]
-                at = f.endTime
+                at = BallFall.landTime(tick: landTick, f)
             }
         }
         slam = (p, BallSlam(spot: spot, incoming: incoming, landTime: at, high: p.kind == .bounce))
     }
 
+    /// How the ball comes down, if it's to slam.
+    private func fall(_ s: GameState) -> BallFall? {
+        guard let f = lastFlight, let p = s.bigPlays.newest, p.slams, s.step >= p.startStep, s.ball == nil ? slam != nil : landTick != nil else { return nil }
+        return BallFall(flight: f, landTime: BallFall.landTime(tick: landTick, f), from: s.slow.playTime(atStep: Double(p.startStep)) - Tuning.dt)
+    }
+
+    /// The slam's ball is drawn on the floor, or has been.
+    var isSlamDown: Bool { slam.map { $0.ball.hasLanded(at: slamTime) } ?? false }
+
     /// The slam's ball is off the floor, or gone.
     var isFlung: Bool { slam.map { $0.ball.isFlying(at: slamTime) } ?? false }
+
+    /// How long the slam's ball has been off the floor, in play seconds.
+    var slamAir: Double? { slam.flatMap { $0.ball.isFlying(at: slamTime) ? slamTime - $0.ball.landTime - BallSlam.hold : nil } }
 
     /// Where the ball is drawn, if it is.
     var ballPosition: SIMD3<Float>? { ball.isEnabled ? ball.position : nil }
@@ -276,6 +293,7 @@ final class CourtScene {
         holds = [:]
         lastBall = nil
         lastFlight = nil
+        landTick = nil
         slam = nil
         lastRenderTime = nil
         for roster in s.rosters {
@@ -283,6 +301,7 @@ final class CourtScene {
                 let rig = PlayerRig(look: SceneMapping.look(for: a, gameType: s.settings.gameType),
                                     heightM: a.heightM, style: style)
                 rig.entity.isEnabled = false
+                rig.prepareFire()
                 root.addChild(rig.entity)
                 rigs[a.id] = rig
             }

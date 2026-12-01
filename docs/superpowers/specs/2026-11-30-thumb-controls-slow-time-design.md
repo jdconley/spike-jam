@@ -235,7 +235,7 @@ JD's son's idea, 2026-11-30: the ball squashes on the floor, time lets go, and i
   every BOUNCE! **(my call for the speed)**. Tips, rolls, dumps, tools and stuffs don't slam.
 - **The squash:** slow motion runs right down to the floor. As the ball touches, it flattens to
   about a third of its height and half as wide again, with a ring of dust, and holds at the slowest
-  for about 0.28 s of real time.
+  for a quarter of a second of real time, from the very frame of the smack.
 - **The launch:** then slow motion is over. Time is back to full speed in a tenth of a second, and
   the ball stretches and rockets off along its real bounce, up and out of the picture, BOUNCE!
   highest. It happens with all five power effects, and the effect, the word and the celebration carry

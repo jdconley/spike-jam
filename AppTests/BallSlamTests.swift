@@ -40,7 +40,7 @@ private let dt = Tuning.dt
                 // It sits on the floor.
                 #expect(abs(d.position.y - SceneMapping.ballRadius * d.scale.y) < 1e-4)
                 flattest = min(flattest, d.scale.y)
-                if (10...32).contains(k) { #expect((0.3...0.36).contains(d.scale.y) && (1.4...1.55).contains(d.scale.x)) }
+                if (7...34).contains(k) { #expect((0.3...0.36).contains(d.scale.y) && (1.4...1.55).contains(d.scale.x)) }
                 #expect(!b.isFlying(at: t))
             }
             #expect(flattest < 0.35 && flattest > 0.29)
@@ -50,8 +50,6 @@ private let dt = Tuning.dt
                 #expect(d.scale.y < 1.65 && d.scale.x > 0.7)
             }
         }
-        // Held between 0.2 and 0.3 s of your own time.
-        #expect((0.2...0.3).contains(Double(Tuning.slamHoldSteps) * dt))
     }
 
     /// The path never jumps, goes the way the ball was going, up at once, fast, and out of the arena, and it's
@@ -127,15 +125,136 @@ private let dt = Tuning.dt
         #expect(flying > 20 && d.scene.ballPosition == nil)
         #expect(seen >= 6, "in the picture as it leaves: \(seen) frames")
         if let landedStep, let full {
-            #expect(full - landedStep >= 12 && full - landedStep <= 20)
+            #expect(abs(full - landedStep - Tuning.slamHoldSteps) <= 1)
             #expect(d.s.slow.rate(atStep: Double(landedStep + Tuning.slamHoldSteps + Tuning.slamBackSteps)) == 1)
         }
+        // Yours is full strength.
         #expect(pulses == [.init(style: .heavy, intensity: 1), .init(style: .light, intensity: 0.6)])
         // On to the next serve's ball, whole.
         for _ in 0..<(20 * 60) where !CourtScene.isServeWaiting(d.s) && d.s.phase != .matchOver { d.frame() }
         if d.s.phase != .matchOver {
             #expect(d.scene.ballPosition != nil && d.scene.slam == nil && ball()!.scale == .one)
         }
+    }
+
+    /// A ball about to slam, whatever part of a tick it lands on: it goes down its flight, never back, never
+    /// along the floor, and is on its spot at the drawn landing, not before.
+    @Test func comesDown() {
+        for part in stride(from: 0.02, through: 1, by: 0.07) {
+            for (lead, down) in [(13, Float(3)), (13, 20), (6, 8), (3, 12)] {
+                let tick = 300, end = (Double(tick) - 1 + part) * dt, seconds = 0.5
+                let h = down * Float(seconds) - 4.9 * Float(seconds * seconds)
+                let f = Flight.make(from: Vec3(x: 1, y: max(h, 0.5), z: 0), to: Vec3(x: 8, y: 0, z: 2), duration: seconds, startTime: end - seconds)
+                let at = BallFall.landTime(tick: tick, f)
+                #expect(abs(BallFall.landTime(tick: nil, f) - at) < 1e-9)
+                let b = BallFall(flight: f, landTime: at, from: Double(tick - 1 - lead) * dt)
+                let start = SceneMapping.ballPosition(f, at: b.from)!
+                #expect(simd_distance(b.position(at: b.from), start) < 1e-3)
+                var last = start
+                for k in 1...200 {
+                    let p = b.position(at: b.from + (at - b.from) * Double(k) / 200)
+                    #expect(p.x >= last.x - 1e-4 && simd_distance(p, last) < 0.2)
+                    if hypot(p.x - 8, p.z - 2) > 0.02 { #expect(p.y > SceneMapping.ballRadius, "along the floor, \(part) \(lead) \(down)") }
+                    last = p
+                }
+                #expect(simd_distance(last, [8, SceneMapping.ballRadius, 2]) < 2e-3)
+            }
+        }
+    }
+
+    /// Frame by frame, at any frame rate: the smack, the thump, the dust and the "ooh" come with the first frame
+    /// of the squash, the whoosh and the tap with the first in the air, and it's flat for a quarter of a second
+    /// every time.
+    @Test(arguments: [60.0, 120], [TeamSide.home, .away])
+    func flatEveryTime(hz: Double, team: TeamSide) {
+        for (k, watching) in [(BigPlay.Kind.kill, TeamSide.home), (.bounce, .home), (.kill, .away), (.bounce, .away)] {
+            let d = Drawing(Staged.play(k, team: team, human: watching), side: watching, hz: hz)
+            #expect(d.toPlay())
+            guard let p = d.plays.play, p.slams else { Issue.record("\(k) \(team) doesn't slam"); continue }
+            _ = d.plays.takeCues()
+            _ = d.plays.takePulses()
+            let ball = d.scene.root.children.first { $0.name == "ball" }!
+            var frame = 0, flat = 0, at: [String: Int] = [:], thumps: [Haptics.Pulse] = [], cues: [Sounds.Cue] = []
+            func first(_ what: String, _ now: Bool) { if now, at[what] == nil { at[what] = frame } }
+            while d.s.bigPlay != nil {
+                let heard = d.plays.takeCues(), felt = d.plays.takePulses()
+                cues += heard
+                thumps += felt
+                first("squash", ball.isEnabled && ball.scale.y < 0.97)
+                first("smack", heard.contains(.smack))
+                first("ooh", heard.contains(.ooh))
+                first("thump", felt.contains { $0.style == .heavy })
+                first("dust", d.pool.dust.root.isEnabled)
+                first("lands", d.s.ball == nil)
+                first("air", d.scene.isFlung)
+                first("whoosh", heard.contains(.fly))
+                first("tap", felt.contains { $0.style == .light })
+                if ball.isEnabled, ball.scale.y < 0.5 { flat += 1 }
+                // Not along the floor first.
+                if at["squash"] == nil, let b = d.scene.ballPosition, b.y < SceneMapping.ballRadius + 0.004 {
+                    #expect(hypot(b.x - p.spot.x, b.z - p.spot.z) < 0.12)
+                }
+                d.frame()
+                frame += 1
+            }
+            let name = "\(k) \(team) \(watching) \(hz): \(at) flat \(Double(flat) / hz)"
+            guard let squash = at["squash"], let air = at["air"] else { Issue.record("\(name)"); continue }
+            for what in ["smack", "ooh", "thump", "dust", "lands"] { #expect(at[what].map { abs($0 - squash) <= 1 } ?? false, "\(what) \(name)") }
+            for what in ["whoosh", "tap"] { #expect(at[what] == air, "\(what) \(name)") }
+            #expect((0.22...0.28).contains(Double(flat) / hz), "\(name)")
+            #expect(thumps == [.init(style: .heavy, intensity: team == watching ? 1 : 0.7), .init(style: .light, intensity: 0.6)])
+            #expect(cues.filter { $0 == .smack || $0 == .ooh || $0 == .fly } == [.smack, .ooh, .fly])
+        }
+    }
+
+    /// A point's pulse makes way for the slam's, and only if that was felt; nobody to feel them, none.
+    @Test func feltOnce() {
+        let d = Drawing(Staged.play(.kill))
+        #expect(d.toPlay())
+        guard let p = d.plays.play else { return }
+        let point = [FeltEvent(event: .point(p.athlete.team, .kill))]
+        func feel() -> [Haptics.Pulse] { d.plays.feel(point, ownership: d.ownership, in: d.s) }
+        // Not down yet, as drawn.
+        #expect(feel() == [.init(style: .heavy, intensity: 1)])
+        while !d.scene.isSlamDown { d.frame() }
+        // The smack's, and the point's not again.
+        #expect(feel() == [.init(style: .heavy, intensity: 1)])
+        #expect(feel().isEmpty && d.plays.takePulses().isEmpty)
+        while !d.scene.isFlung { d.frame() }
+        #expect(feel() == [.init(style: .light, intensity: 0.6)])
+        // A phone that comes back to it in the air heard and felt none of it: the point's own pulse.
+        let late = BigPlayDirector(pool: d.pool)
+        late.attach(to: d.scene.root)
+        for _ in 0..<20 { d.frame() }
+        _ = late.frame(d.s, realTime: d.client.realTime, scene: d.scene, base: d.base, localSide: .home, size: CGSize(width: 874, height: 402))
+        let cues = late.takeCues()
+        #expect(!cues.contains(.fly) && late.takePulses().isEmpty)
+        if !cues.contains(.smack) { #expect(late.feel(point, ownership: d.ownership, in: d.s) == [.init(style: .heavy, intensity: 1)]) }
+    }
+
+    /// A correction that makes it another kind, in the squash or the air, is heard and felt no more.
+    @Test(arguments: [4, 22])
+    func correctedOnce(after: Int) {
+        let d = Drawing(Staged.play(.kill))
+        #expect(d.toPlay())
+        _ = d.plays.takeCues()
+        while !d.scene.isSlamDown { d.frame() }
+        for _ in 0..<after { d.frame() }
+        var cues = d.plays.takeCues(), pulses = d.plays.takePulses()
+        func turned() -> GameState {
+            var s = d.s
+            s.bigPlays.newest?.kind = .bounce
+            return s
+        }
+        for _ in 0..<60 {
+            // What the client has, a frame on, corrected.
+            _ = d.client.advance(to: { d.now += 1 / d.hz; return d.now }())
+            d.draw(turned())
+            cues += d.plays.takeCues()
+            pulses += d.plays.takePulses()
+        }
+        #expect(cues.filter { $0 == .smack }.count == 1 && cues.filter { $0 == .ooh }.count == 1 && cues.filter { $0 == .fly }.count <= 1)
+        #expect(pulses.filter { $0.style == .heavy }.count == 1 && pulses.filter { $0.style == .light }.count <= 1)
     }
 
     /// Taken back by a correction, in the squash or the air, it's where the state says, whole, at once; and a

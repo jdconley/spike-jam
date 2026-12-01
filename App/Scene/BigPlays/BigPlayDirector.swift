@@ -37,6 +37,8 @@ final class BigPlayDirector {
     private var landed = false
     private var flew = false
     private var pulses: [Haptics.Pulse] = []
+    /// The newest slam felt as it was squashed, which its point's pulse makes way for: its step and contact.
+    private var smacked: (step: Int, contact: ContactID)?
     /// What the camera keeps in view, filled again each frame.
     private var subjects: [SIMD3<Float>] = []
     /// How the players take it: the scene reads it.
@@ -91,24 +93,32 @@ final class BigPlayDirector {
         }
         let shot = own.map { BigPlayCamera.drawn($0, over: base, weight: weight, cut: cuts) } ?? base
         stage.shot = shot
-        if p.kind.endsPoint, !landed, u >= stage.landsAt {
+        let yours = p.athlete.team == localSide
+        // A slam is down when it's drawn down.
+        if p.kind.endsPoint, !landed, p.slams ? scene.isSlamDown : u >= stage.landsAt {
             landed = true
             // Not one that came down before this phone was there to see it.
             if u < stage.landsAt + 0.2, once.lands(p, live.bigPlays.contact) {
                 cues.append(p.slams ? .smack : .boom)
-                if p.slams { pulses.append(.init(style: .heavy, intensity: 1)) }
+                if p.slams {
+                    cues.append(.ooh)
+                    if localSide != nil {
+                        pulses.append(.init(style: .heavy, intensity: yours ? 1 : 0.7))
+                        smacked = (p.startStep, live.bigPlays.contact)
+                    }
+                }
                 if !effect.soundsAtStart { cues.append(.effect(effect)) }
             }
         }
         if p.slams, stage.flung != nil, !flew {
             flew = true
-            // With the smack, and not without it.
-            if landed, stage.flung == 0 {
-                cues += [.fly, .ooh]
-                pulses.append(.init(style: .light, intensity: 0.6))
+            // Nor one that had gone.
+            if let air = scene.slamAir, air < 0.1, once.flies(p, live.bigPlays.contact) {
+                cues.append(.fly)
+                if localSide != nil { pulses.append(.init(style: .light, intensity: 0.6)) }
             }
         }
-        if p.slams, u >= stage.landsAt, u < 1 {
+        if p.slams, landed, u < 1 {
             pool.dust.draw(Float((u - stage.landsAt) * stage.seconds), stage)
         } else {
             pool.dust.hide()
@@ -152,7 +162,17 @@ final class BigPlayDirector {
         return cues
     }
 
-    /// What to feel now: a slam's smack and launch.
+    /// What to feel of a frame, the slams' pulses with the rest: a slam's point is felt as it's squashed, if it
+    /// was, and not again.
+    func feel(_ events: [FeltEvent], ownership: any LocalOwnership, in s: GameState) -> [Haptics.Pulse] {
+        let rest = events.filter { e in
+            guard case .point(_, .kill) = e.event, let p = s.bigPlays.newest, p.slams, let smacked else { return true }
+            return abs(smacked.step - p.startStep) >= 30 && (smacked.contact != s.bigPlays.contact || smacked.contact == .none)
+        }
+        return Haptics.pulses(for: rest, ownership: ownership, in: s) + takePulses()
+    }
+
+    /// A slam's smack and launch, since they were last taken.
     func takePulses() -> [Haptics.Pulse] {
         defer { pulses = [] }
         return pulses
@@ -198,6 +218,7 @@ final class BigPlayDirector {
         once = PlayLatch()
         cues = []
         pulses = []
+        smacked = nil
     }
 
     /// Nothing is drawn.
@@ -214,6 +235,7 @@ struct PlayLatch {
 
     private var started: Mark?
     private var landed: Mark?
+    private var flown: Mark?
 
     private static func take(_ mark: inout Mark?, _ p: BigPlay, _ c: ContactID) -> Bool {
         let isNew = mark.map { abs(p.startStep - $0.step) >= 30 && (c != $0.contact || c == .none) } ?? true
@@ -226,6 +248,9 @@ struct PlayLatch {
 
     /// True once for each, as it lands (or is touched, in the middle of a rally).
     mutating func lands(_ p: BigPlay, _ c: ContactID) -> Bool { Self.take(&landed, p, c) }
+
+    /// True once for each, as its ball flies off.
+    mutating func flies(_ p: BigPlay, _ c: ContactID) -> Bool { Self.take(&flown, p, c) }
 }
 
 /// How the players take a big play's point. Who does is settled once; after that only the poses move on.
