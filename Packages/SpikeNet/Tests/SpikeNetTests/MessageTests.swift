@@ -4,9 +4,10 @@ import Testing
 @testable import SpikeNet
 
 /// A state with everything going: two humans, a rally in progress with the ball in the air.
-func busyState(seed: UInt64 = 7) -> GameState {
+func busyState(seed: UInt64 = 7, bigPlays: BigPlayMode = .off) -> GameState {
     var settings = MatchSettings()
     settings.seed = seed
+    settings.bigPlays = bigPlays
     var humans = [SimHuman(id: HumanID(raw: 1), team: .home, skill: 0.8, seed: seed),
                   SimHuman(id: HumanID(raw: 2), team: .away, skill: 0.8, seed: seed + 1)]
     var s = GameState(settings: settings, humans: humans.map(\.slot))
@@ -71,9 +72,9 @@ func busyState(seed: UInt64 = 7) -> GameState {
         #expect(GameState(settings: s.settings, rosters: s.rosters, dynamic: back.dynamic) == s)
     }
 
-    /// Phones on an earlier build don't play with this one's slow time.
-    @Test func versionCountsSlowTime() {
-        #expect(Wire.version == 4)
+    /// Phones on an earlier build don't play with this one's big plays.
+    @Test func versionCountsBigPlays() {
+        #expect(Wire.version == 5)
     }
 
     /// A tool on its way to the block is part of the snapshot.
@@ -87,6 +88,28 @@ func busyState(seed: UInt64 = 7) -> GameState {
             return
         }
         #expect(back.dynamic.notes.tool == .perfect)
+    }
+
+    /// A jump timed in slow time is carried whole, and one no match makes is refused.
+    @Test func jumpsInASnapshot() throws {
+        let s = busyState()
+        let id = s.motion.keys.sorted { ($0.team.rawValue, $0.index) < ($1.team.rawValue, $1.index) }[3]
+        func sent(_ j: Jump) throws -> Jump? {
+            var s = s
+            s.motion[id]!.jump = j
+            guard case .snapshot(let back) = try Wire.decode(try Wire.encode(.snapshot(Snapshot(
+                step: s.step, dynamic: s.dynamic(), confirmedThrough: [],
+                confirmed: Confirmed(step: 0, points: [0, 0], winner: nil, celebrations: []))))) else { return nil }
+            return back.dynamic.motion.first { $0.id == id }?.motion.jump
+        }
+        let jump = Jump(startTick: s.tick, durationTicks: 28, height: 0.7, lead: 8, rise: 11)
+        #expect(try sent(jump) == jump)
+        for bad in [Int.max, Int.min] {
+            #expect(throws: (any Error).self) { try sent(Jump(startTick: bad, durationTicks: 28, height: 0.7)) }
+            #expect(throws: (any Error).self) { try sent(Jump(startTick: 9, durationTicks: bad, height: 0.7)) }
+            #expect(throws: (any Error).self) { try sent(Jump(startTick: 9, durationTicks: 28, height: 0.7, lead: bad)) }
+            #expect(throws: (any Error).self) { try sent(Jump(startTick: 9, durationTicks: 28, height: 0.7, rise: bad)) }
+        }
     }
 
     /// A touch is judged against the contact its toucher saw, and a dump is one.
@@ -115,13 +138,14 @@ func busyState(seed: UInt64 = 7) -> GameState {
         #expect(throws: (any Error).self) { try Wire.decode(d.prefix(d.count - 3)) }
     }
 
-    /// The busiest snapshot of 50 matches, two simulated humans each, fits a packet.
-    @Test func snapshotFits() throws {
+    /// The busiest snapshot of 50 matches, two simulated humans each, fits a packet, big plays and all.
+    @Test(arguments: [BigPlayMode.off, .all]) func snapshotFits(bigPlays: BigPlayMode) throws {
         var biggest = 0
         var at = ""
         for m in 0..<50 {
             var settings = MatchSettings()
             settings.seed = UInt64(100 + m)
+            settings.bigPlays = bigPlays
             var humans = [SimHuman(id: HumanID(raw: 1), team: .home, skill: 0.7, seed: settings.seed),
                           SimHuman(id: HumanID(raw: 2), team: .away, skill: 0.7, seed: settings.seed + 1)]
             var s = GameState(settings: settings, humans: humans.map(\.slot))
@@ -143,7 +167,7 @@ func busyState(seed: UInt64 = 7) -> GameState {
                 }
             }
         }
-        print("biggest snapshot: \(biggest) bytes (\(at))")
+        print("biggest snapshot, big plays \(bigPlays): \(biggest) bytes (\(at))")
         #expect(biggest > 0 && biggest <= Wire.maxPacket)
     }
 
@@ -170,6 +194,64 @@ func busyState(seed: UInt64 = 7) -> GameState {
         #expect(throws: (any Error).self) { try Wire.decode(swapped(Array(try BinaryEncoder().encode(raw)))) }
     }
 
+    /// Big plays no match has are refused with the snapshot they came in.
+    @Test func badBigPlaysAreRefused() throws {
+        let s = busyState(seed: 3, bigPlays: .all)
+        func packet(_ change: (inout DynamicState) -> Void) throws -> Data {
+            var d = s.dynamic()
+            change(&d)
+            return try Wire.encode(.snapshot(Snapshot(step: s.step, dynamic: d, confirmedThrough: [],
+                                                      confirmed: Confirmed(step: 0, points: [0, 0], winner: nil, celebrations: []))))
+        }
+        func made(_ change: (inout BigPlay) -> Void) throws -> Data {
+            try packet {
+                var p = BigPlay(kind: .butter, athlete: AthleteID(team: .home, index: 0), spot: .zero, bits: 7, startStep: 40, steps: 42, returnSteps: 30)
+                change(&p)
+                $0.bigPlays.newest = p
+            }
+        }
+        guard case .snapshot(let back) = try Wire.decode(try made { _ in }) else {
+            Issue.record("not a snapshot")
+            return
+        }
+        #expect(back.dynamic.bigPlays.newest?.kind == .butter)
+        #expect(throws: (any Error).self) { try Wire.decode(try made { $0.startStep = .max }) }
+        #expect(throws: (any Error).self) { try Wire.decode(try made { $0.steps = .max }) }
+        #expect(throws: (any Error).self) { try Wire.decode(try made { $0.slams = true }) }
+        #expect(throws: (any Error).self) { try Wire.decode(try made { $0.returnSteps = -1 }) }
+        #expect(throws: (any Error).self) { try Wire.decode(try made { $0.spot = Vec2(x: .nan, z: 0) }) }
+        #expect(throws: (any Error).self) { try Wire.decode(try made { $0.spot = Vec2(x: 0, z: -.infinity) }) }
+        #expect(throws: (any Error).self) { try Wire.decode(try made { $0.athlete = AthleteID(team: .away, index: 7) }) }
+    }
+
+    /// A snapshot whose ticks no match has at its step is nothing to go by.
+    @Test func ticksOutOfBoundsAreRefused() throws {
+        let s = busyState(seed: 3, bigPlays: .all)
+        func sane(_ change: (inout Snapshot) -> Void) -> Bool {
+            var snap = Snapshot(step: s.step, dynamic: s.dynamic(), confirmedThrough: [],
+                                confirmed: Confirmed(step: 0, points: [0, 0], winner: nil, celebrations: []))
+            change(&snap)
+            return snap.isSane
+        }
+        #expect(sane { _ in })
+        #expect(!sane { $0.step += 1 })
+        for n in [Int.min, -1, s.tick + 1, Int.max] { #expect(!sane { $0.dynamic.tick = n }) }
+        #expect(!sane { $0.dynamic.tick -= 1 })
+        for n in [Int.min, Int.max] {
+            #expect(!sane { $0.step = n; $0.dynamic.step = n; $0.dynamic.tick = n })
+            #expect(!sane { $0.dynamic.pending?.tick = n })
+            #expect(!sane { $0.dynamic.notes.afterBlock = PendingContact(kind: .dig, team: .home, athlete: nil, tick: n) })
+            #expect(!sane {
+                $0.dynamic.notes.block = BlockWindow(id: ContactID(raw: 1), owner: HumanID(raw: 1), athlete: AthleteID(team: .home, index: 1),
+                                                     attack: ContactID(raw: 2), attackTick: n)
+            })
+            #expect(!sane { $0.dynamic.serveTick = n })
+            for phase in [Phase.preServe(untilTick: n), .deadBall(untilTick: n), .huddle(untilTick: n), .dispute(untilTick: n)] {
+                #expect(!sane { $0.dynamic.phase = phase })
+            }
+        }
+    }
+
     @Test func applyRestores() {
         let s1 = busyState(seed: 3)
         var s2 = GameState(settings: s1.settings)
@@ -178,6 +260,14 @@ func busyState(seed: UInt64 = 7) -> GameState {
         #expect(s1.step > s1.tick && s1.slow != SlowTime())
         s2.apply(s1.dynamic())
         #expect(s2 == s1)
+        // And big plays.
+        var big = busyState(seed: 3, bigPlays: .all)
+        big.bigPlays.newest = BigPlay(kind: .dig, athlete: AthleteID(team: .home, index: 6), spot: .zero, bits: 9, startStep: big.step,
+                                      steps: 54, returnSteps: 30)
+        big.bigPlays.dime = BigPlays.Dime(athlete: AthleteID(team: .home, index: 6), contact: ContactID(raw: 4), step: 3)
+        var s5 = GameState(settings: big.settings)
+        s5.apply(big.dynamic())
+        #expect(s5 == big)
         // A team's system changed in the first huddle: the rosters follow the settings.
         var settings = s1.settings
         settings.teams[1].system = .sixTwo

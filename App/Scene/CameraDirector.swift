@@ -59,15 +59,15 @@ struct CameraShot: Equatable, Sendable {
 /// their team for everything: their serve, the other team's serve coming at them, and the whole
 /// rally whoever has the ball. Those shots are one family, all looking exactly the same way and
 /// only sliding and closing in with the play, so "up" on screen always means over the net. The
-/// last moments of a kill or a stuff get a punch-in, and the huddle and an argument their own shots.
+/// last moments of a kill or a stuff that isn't a big play get a punch-in, and the huddle and an argument
+/// their own shots. A big play's shot comes over these (`BigPlayDirector`, `frame`'s `over`).
 ///
 /// With nobody playing (`-demo autoplay`) it's the TV look (spec §4.4): behind the server,
 /// swooping on attacks, and a wide sideline shot otherwise.
 ///
 /// `shot(for:events:)` is the shot a state calls for; `frame(for:events:dt:)` eases the camera
-/// toward it, cuts to the serve, and shakes it on kills. It moves in real time, however slow the match
-/// runs; only the kill's own slow motion (`Presentation`) slows it too. It only ever sees the state being
-/// drawn.
+/// toward it, cuts to the serve, and shakes it on kills, stuffs and aces. It moves in real time, however
+/// slow the match runs.
 @MainActor
 final class CameraDirector {
     enum Kind: Equatable, Sendable {
@@ -91,7 +91,9 @@ final class CameraDirector {
         /// How far below the middle your server may reach, above the thumbs' room.
         var thumbs: Float = 0.78
     }
-    /// The shot drawn last frame.
+    /// Reduce Motion: no punch-in and no shake.
+    var reduceMotion: () -> Bool = { false }
+    /// The shot drawn last frame, but for a big play's.
     private(set) var current: CameraShot = CameraDirector.wideSideline
     private(set) var kind: Kind = .wide
     /// The kill or stuff close-up, held through the dead ball after it.
@@ -122,7 +124,7 @@ final class CameraDirector {
             return serveOrReceive(s)
         case .rally:
             if let p = s.pending, p.kind == nil, let reason = p.reason, reason == .kill || reason == .block,
-               let landing = landingSpot(s) {
+               !isBigPlay(s, p), !reduceMotion(), let landing = landingSpot(s) {
                 // The attacker is the winner for a kill, the stuffed hitter's team for a block.
                 let attacking = reason == .kill ? p.team : p.team.other
                 let shot = finishShot(attacking: attacking, landing: landing)
@@ -148,6 +150,11 @@ final class CameraDirector {
             finish = nil
             return betweenPlays(s)
         }
+    }
+
+    /// The ball coming down is a big play's, which has a shot of its own.
+    private func isBigPlay(_ s: GameState, _ p: PendingContact) -> Bool {
+        s.bigPlays.newest?.kind.endsPoint == true && s.bigPlays.contact == p.id
     }
 
     /// A rally `local` plays in: the serve until it's over the net, theirs until your pass, then
@@ -422,12 +429,12 @@ final class CameraDirector {
     }
 
     /// The camera for this frame: eased toward `shot(for:events:)` by `dt` seconds
-    /// (`Presentation.Frame.dt`: real ones, slowed only by a kill's slow motion), cut where easing would
-    /// swing it, and shaken on a kill or a stuff.
-    func frame(for s: GameState, events: [GameEvent], dt: Double) -> CameraShot {
+    /// (`Presentation.Frame.dt`: real ones), cut where easing would swing it, and shaken on a kill, a stuff
+    /// or an ace. `over` puts a big play's shot over it.
+    func frame(for s: GameState, events: [GameEvent], dt: Double, over: (CameraShot) -> CameraShot = { $0 }) -> CameraShot {
         clock += dt
-        for e in events {
-            if case .point(_, let reason) = e, reason == .kill || reason == .block {
+        for e in events where !reduceMotion() {
+            if case .point(_, let reason) = e, reason == .kill || reason == .block || reason == .ace {
                 shakeLeft = Self.shakeDuration
             }
         }
@@ -447,12 +454,15 @@ final class CameraDirector {
             current = current.mixed(want, Float(1 - exp(-rate * max(dt, 0))))
         }
         kind = next
-        guard shakeLeft > 0 else { return current }
+        let drawn = over(current)
+        guard shakeLeft > 0 else { return drawn }
         shakeLeft = max(0, shakeLeft - dt)
         let k = Self.shakeAmplitude * Float(shakeLeft / Self.shakeDuration)
         let jolt = SIMD3<Float>(sinf(Float(clock) * 53), sinf(Float(clock) * 71 + 1), sinf(Float(clock) * 37 + 2)) * k
-        var shaken = current
+        var shaken = drawn
         shaken.position += jolt
+        // Never into the floor, from a camera lying on it.
+        shaken.position.y = max(shaken.position.y, min(drawn.position.y, 0.08))
         shaken.target += jolt * 0.5
         return shaken
     }

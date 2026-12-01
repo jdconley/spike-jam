@@ -24,6 +24,9 @@ protocol ClientLoop: AnyObject {
     func send(_ input: PlayerInput, at time: Double)
     /// Runs the simulation up to `now` and returns the events of the steps it took.
     func advance(to now: Double) -> [GameEvent]
+    /// Whether big play `p`, on now, is for good, so that a banner can say so: on two phones, once the
+    /// host has confirmed it.
+    func isConfirmed(_ p: BigPlay) -> Bool
     /// Stops the match clock; `advance` does nothing until `resume`.
     func pause()
     /// Restarts the match clock from `now`, so the paused time never turns into a burst of steps.
@@ -129,6 +132,9 @@ final class LocalClientLoop: ClientLoop {
         accumulator = max(accumulator, 0)
         return events
     }
+
+    /// There's nobody to correct it.
+    func isConfirmed(_ p: BigPlay) -> Bool { true }
 
     func pause() {
         isPaused = true

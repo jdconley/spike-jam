@@ -328,7 +328,8 @@ import Testing
             #expect(lit.count == 1 && lit[0].lit == (d == nil ? .auto : .pushed) 
                     && lit[0].light.alpha == AimGlow.light(lit[0].lit, time: 10).alpha)
             rig.pad.up(.power, at: t)
-            #expect(rig.sink.actions == [.setTo(contact: w.id, hitter: lit[0].hitter)])
+            #expect(rig.sink.actions == [d == nil ? .tap(contact: w.id) : .setTo(contact: w.id, hitter: lit[0].hitter)])
+            #expect(d != nil || lit[0].hitter == AutoAim.hitter(w.id, rig.s))
         }
     }
 
@@ -345,7 +346,8 @@ import Testing
         let lit = glow(rig, &g)
         rig.pad.up(.soft, at: t)
         #expect(lit.zones.isEmpty)
-        #expect(rig.sink.actions == [.setTo(contact: w.id, hitter: lit.lanes.first { $0.lit != .no }!.hitter)])
+        #expect(rig.sink.actions == [.tap(contact: w.id)])
+        #expect(lit.lanes.first { $0.lit != .no }!.hitter == AutoAim.hitter(w.id, rig.s))
     }
 
     /// After the set the chosen lane flashes and the rest fade; then the floor is clear.

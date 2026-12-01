@@ -59,12 +59,21 @@ final class Sounds {
         case bleep
         /// The crowd going "ooooh" (a yellow card).
         case ooh
+        /// A big play: time slowing down.
+        case whoosh
+        /// Its thump.
+        case boom
+        /// A slammed ball squashing on the floor, and flying off.
+        case smack
+        case fly
+        /// Its effect's own sound.
+        case effect(EffectID)
 
         /// It dips with slow time: the ball's, the floor's and the crowd's sounds. The referee's, the
         /// shoes', an argument's and the ding for a perfect touch don't.
         var dips: Bool {
             switch self {
-            case .ball, .set, .net, .floor, .crowd, .ooh: true
+            case .ball, .set, .net, .floor, .crowd, .ooh, .whoosh, .boom, .smack, .fly, .effect: true
             case .perfect, .whistle, .squeak, .babble, .bleep: false
             }
         }
@@ -79,6 +88,7 @@ final class Sounds {
             case .squeak: .squeaks
             case .babble, .bleep: .argument
             case .ooh: .crowd
+            case .whoosh, .boom, .smack, .fly, .effect: .bigPlays
             }
         }
     }
@@ -186,10 +196,29 @@ final class Sounds {
             return
         }
         isRunning = true
+        // A voice's first play takes a while: not in the middle of a rally.
+        for v in voices + dipVoices { v.play() }
         if let b = buffers["bed"] {
             bed.volume = FeelSettings.isOn(.crowd) ? 0.35 : 0
             bed.scheduleBuffer(b, at: nil, options: .loops)
             bed.play()
+        }
+    }
+
+    /// The big plays' sounds, made once for every match, while the first one's first serve is on its way.
+    private static let bigPlaySamples = Task.detached(priority: .utility) { Synth.bigPlays() }
+    private static var bigPlayBuffers: [String: AVAudioPCMBuffer] = [:]
+
+    /// Has the big plays' sounds made ready.
+    func prepareBigPlays() {
+        guard buffers[Synth.boomName] == nil else { return }
+        Task { [weak self] in
+            for (name, samples) in await Self.bigPlaySamples.value {
+                guard let self else { return }
+                let b = Self.bigPlayBuffers[name] ?? Self.buffer(samples)
+                Self.bigPlayBuffers[name] = b
+                buffers[name] = b
+            }
         }
     }
 
@@ -248,6 +277,16 @@ final class Sounds {
                 voice("bleep", volume: 0.3)
             case .ooh:
                 voice("ooh", volume: 0.75)
+            case .whoosh:
+                voice(Synth.whooshName, volume: 0.6)
+            case .boom:
+                voice(Synth.boomName, volume: 0.8)
+            case .smack:
+                voice(Synth.smackName, volume: 0.85)
+            case .fly:
+                voice(Synth.flyName, volume: 0.6)
+            case .effect(let e):
+                voice(Synth.name(e), volume: 0.6)
             }
         }
     }
@@ -282,8 +321,7 @@ final class Sounds {
         let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
         let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))!
         buf.frameLength = AVAudioFrameCount(samples.count)
-        let out = buf.floatChannelData![0]
-        for (i, s) in samples.enumerated() { out[i] = s }
+        samples.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
         return buf
     }
 

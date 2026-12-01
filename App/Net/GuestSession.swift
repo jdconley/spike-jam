@@ -294,6 +294,8 @@ final class GuestClientLoop: ClientLoop {
     var alpha: Double { shown?.alpha ?? 0 }
     var realTime: Double { shown?.realTime ?? 0 }
 
+    func isConfirmed(_ p: BigPlay) -> Bool { shown?.isConfirmed(p) ?? false }
+
     func install(_ client: PredictingClientLoop, sameMatch: Bool) {
         inner = client
         if !sameMatch {

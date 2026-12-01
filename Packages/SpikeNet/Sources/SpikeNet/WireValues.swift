@@ -84,6 +84,8 @@ extension Motion: WireValue {
             s.int(jump.startTick)
             s.int(jump.durationTicks)
             s.float(jump.height)
+            s.int(jump.lead)
+            s.int(jump.rise)
         } else {
             s.bytes.append(0)
         }
@@ -93,7 +95,14 @@ extension Motion: WireValue {
         let pos = try Vec2.read(r), vel = try Vec2.read(r), goal = try Vec2.read(r)
         guard let gait = Gait(rawValue: try r.string()) else { throw r.fail("bad gait") }
         let arrive = try r.bool() ? try r.int() : nil
-        let jump = try r.bool() ? Jump(startTick: try r.int(), durationTicks: try r.int(), height: try r.float()) : nil
+        let jump = try r.bool()
+            ? Jump(startTick: try r.int(), durationTicks: try r.int(), height: try r.float(), lead: try r.int(), rise: try r.int()) : nil
+        // What no match makes could overflow where it's read.
+        if let jump {
+            let ticks = 0...1_000_000
+            guard (-1_000_000...1_000_000_000).contains(jump.startTick), ticks.contains(jump.durationTicks), ticks.contains(jump.lead),
+                  ticks.contains(jump.rise) else { throw r.fail("bad jump") }
+        }
         return Motion(pos: pos, vel: vel, goal: goal, gait: gait, arriveByTick: arrive, jump: jump)
     }
 }

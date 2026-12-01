@@ -124,10 +124,23 @@ final class HUDModel {
         var until: Double
     }
 
+    /// A big play's word, as big as it gets.
+    struct BigWord: Equatable {
+        var text: String
+        var pool: BigPlay.Kind.Pool
+        /// In degrees.
+        var tilt: Double
+        /// Over the ball or under it, so never on it.
+        var high: Bool
+        var serial: Int
+    }
+
     struct Flash: Equatable, Identifiable {
         var id: Int
         var text: String
         var perfect: Bool
+        /// A perfect pass.
+        var dime = false
         var at: CGPoint
         var until: Double
         /// Fading as its time runs out.
@@ -233,6 +246,9 @@ final class HUDModel {
     var followsBall = false
     var score = ScoreLine()
     var banner: Banner?
+    var bigWord: BigWord?
+    /// The first frames of a match.
+    private(set) var warmsWords = true
     /// How much of slow time's look (`SlowLook`) is on, 0...1.
     var slow: Double = 0
     var flashes: [Flash] = []
@@ -257,6 +273,11 @@ final class HUDModel {
     }
     @ObservationIgnored private var goodUses: [TouchKind: Int] = [:]
     @ObservationIgnored private var serial = 0
+    /// The play whose word is up (or was), and the real step it goes.
+    @ObservationIgnored private var wordPlay: (play: BigPlay, until: Int)?
+    @ObservationIgnored private var frames = 0
+    /// A banner waiting for the word to go.
+    @ObservationIgnored private var heldBanner: (text: String, hot: Bool)?
     /// Calls and picks tapped but not yet in the state, so the ring shows them at once.
     @ObservationIgnored var pendingCalls: [AthleteID: PlayCall] = [:]
     @ObservationIgnored var pendingPick: Pick?
@@ -287,12 +308,17 @@ final class HUDModel {
         /// The client loop's newest state, and the events of the steps it just took.
         var live: GameState
         var events: [GameEvent] = []
-        /// The state drawn (behind the live one during a kill's slow motion), between `drawnPrev` and
-        /// `drawn` by `alpha`, and the events whose moment was just drawn.
-        var drawnPrev: GameState
-        var drawn: GameState
+        /// The state a play tick before it: what's drawn is `alpha` of the way from there.
+        var previous: GameState
         var alpha: Double = 1
-        var shownEvents: [GameEvent] = []
+        /// The big play on now is for good (`ClientLoop.isConfirmed`).
+        var confirmed = true
+        /// Where the ball is drawn.
+        var ball: SIMD3<Float>?
+        /// The big play's own view, which the camera is in or going in to: where its word is placed by.
+        var framing: ScreenProjector?
+        /// The big play's effect wants its word under the ball.
+        var wordBelow = false
         /// The live match's real time: the clock touches are judged on.
         var time: Double
         var view: ScreenProjector?
@@ -307,8 +333,7 @@ final class HUDModel {
              choice: ActionPad.Choice? = nil) {
             self.live = live
             self.events = events
-            drawnPrev = live
-            drawn = live
+            previous = live
             self.time = time ?? live.realTime
             self.view = view
             self.choice = choice
@@ -317,25 +342,28 @@ final class HUDModel {
 
     func update(_ f: Frame) {
         live = f.live
+        frames += 1
+        if warmsWords, frames > 20 { warmsWords = false }
         let elapsed = min(max(f.time - now, 0), 0.1)
         now = f.time
         let s = f.live
-        let drawn = f.drawn
+        // No aiming, and nothing but the play to look at, until it's over and the camera is back.
+        let playing = s.bigPlay != nil
         let side = ownership.localSide
 
         let cards = { (side: TeamSide) in
-            drawn.disputes.cards.filter { $0.team == side }.map { drawn.rosters[side.rawValue][$0].number }
+            s.disputes.cards.filter { $0.team == side }.map { s.rosters[side.rawValue][$0].number }
         }
-        set(\.score, ScoreLine(home: drawn.score.points(.home), away: drawn.score.points(.away), serving: drawn.score.serving,
+        set(\.score, ScoreLine(home: s.score.points(.home), away: s.score.points(.away), serving: s.score.serving,
                                homeCards: cards(.home), awayCards: cards(.away)))
 
         // Where each drawn player stands on screen, above their head.
         let a = Float(max(f.alpha, 0))
         func head(_ id: AthleteID, lift: Float = 0.5) -> CGPoint? {
-            guard let view = f.view, let m = drawn.motion[id] else { return nil }
-            let before = f.drawnPrev.motion[id] ?? m
+            guard let view = f.view, let m = s.motion[id] else { return nil }
+            let before = f.previous.motion[id] ?? m
             let p = SceneMapping.lerp(before.pos, m.pos, a)
-            let h = drawn.rosters[id.team.rawValue][id].heightM
+            let h = s.rosters[id.team.rawValue][id].heightM
             return view.point(p, height: h + lift)
         }
         func floor(_ id: AthleteID) -> CGPoint? {
@@ -355,7 +383,9 @@ final class HUDModel {
         var prompt: String?
         var ring: RingState?
         var landing: CGPoint?
-        if let w = ownership.next, s.phase == .rally {
+        if playing {
+            // The next touch's comes up after it.
+        } else if let w = ownership.next, s.phase == .rally {
             let toss = w.kind == .serve ? s.serveToss?.toss : nil
             switch w.kind {
             case .serve:
@@ -393,18 +423,18 @@ final class HUDModel {
 
         // In the huddle the ME badge marks them instead. It's never over the ball, or where the ball
         // is met.
-        let drawnTime = SceneMapping.renderTime(prev: f.drawnPrev, cur: drawn, alpha: f.alpha)
+        let drawnTime = SceneMapping.renderTime(prev: f.previous, cur: s, alpha: f.alpha)
         let ball = s.ball.flatMap { b in f.view?.point(b.position(at: min(max(drawnTime, b.startTime), b.endTime))) }
         func isClear(_ p: CGPoint) -> Bool {
             [ball, ring?.center].compactMap { $0 }.allSatisfy { hypot($0.x - p.x, $0.y - (p.y - 7)) > Self.arrowClear }
         }
-        let arrow = huddling ? nil : controlled.flatMap { $0 == tossing ? nil : head($0, lift: 0.95) }
+        let arrow = huddling || playing ? nil : controlled.flatMap { $0 == tossing ? nil : head($0, lift: 0.95) }
         set(\.arrowAt, arrow.flatMap { isClear($0) ? $0 : nil })
         set(\.landing, landing)
 
         // Set labels over your hitters while your side's set is coming.
         var labels: [SetLabel] = []
-        if let side, s.phase == .rally, let c = s.pending, c.kind == .set, c.team == side {
+        if let side, !playing, s.phase == .rally, let c = s.pending, c.kind == .set, c.team == side {
             for l in Self.setLabels(s, team: side) {
                 guard let at = head(l.id, lift: 0.9) else { continue }
                 var label = SetLabel(id: l.id, call: l.call, text: l.call.display, at: at, live: l.live)
@@ -415,12 +445,12 @@ final class HUDModel {
         set(\.setLabels, labels)
 
         let yours = ownership.open.values.contains { $0.kind != .serve }
-        let want = s.phase == .rally ? SlowLook.wanted(rate: f.rate, yours: yours) : 0
+        let want = s.phase == .rally && !playing ? SlowLook.wanted(rate: f.rate, yours: yours) : 0
         let eased = slow + (want - slow) * (1 - exp(-elapsed / SlowLook.easeSeconds))
         set(\.slow, want == 0 && eased < 0.01 ? 0 : eased)
 
         set(\.thumbs, thumbRings(f))
-        set(\.hints, hints(s, f.choice))
+        set(\.hints, playing ? [] : hints(s, f.choice))
 
         // Grades, as they're judged.
         var flashes = self.flashes.filter { $0.until > f.time }
@@ -432,24 +462,38 @@ final class HUDModel {
                                  at: Self.beside(at, in: f.view?.size ?? viewSize), until: f.time + Self.flashSeconds))
             if grade == .perfect || grade == .good { countGoodUse(w.kind) }
         }
+        // A perfect pass, over the passer.
+        for case .dime(let id) in f.events {
+            guard let at = head(id, lift: 0.7) else { continue }
+            serial += 1
+            flashes.append(Flash(id: serial, text: BigPlayWords.dime, perfect: false, dime: true,
+                                 at: CGPoint(x: at.x, y: max(at.y, HUDLayout.topBand + 18)), until: f.time + Self.dimeSeconds))
+        }
         for i in flashes.indices { flashes[i].opacity = min(1, (flashes[i].until - f.time) / (Self.flashSeconds / 2)) }
         set(\.flashes, flashes)
 
-        // Banners, as the drawn match reaches them.
+        let placed = f.ball.flatMap { (f.framing ?? f.view)?.point($0) } ?? ball
+        bigWord(f, placed)
+        if playing || bigWord != nil { clearFlashes(of: placed) }
+
+        // Banners: a big play's point has its word instead, and the rest wait for that to go.
         var banner = self.banner.flatMap { $0.until > f.time ? $0 : nil }
-        for e in f.shownEvents {
-            if let (text, hot) = Self.banner(for: e) {
-                serial += 1
-                banner = Banner(text: text, hot: hot, serial: serial, until: f.time + 1.4)
-            }
+        for e in f.events {
+            if case .point = e, s.bigPlays.newest?.kind.endsPoint == true { continue }
+            if let (text, hot) = Self.banner(for: e) { heldBanner = (text, hot) }
+        }
+        if let held = heldBanner, bigWord == nil, !playing {
+            heldBanner = nil
+            serial += 1
+            banner = Banner(text: held.text, hot: held.hot, serial: serial, until: f.time + 1.4)
         }
         set(\.banner, banner)
 
         // Where your six stand on screen, for the huddle's tags and ring.
         var spots: [AthleteID: PlayerSpot] = [:]
         if huddling, let side, let view = f.view {
-            for (_, id) in drawn.lineups[side.rawValue].onCourt(isServing: drawn.isServing(side)) {
-                guard let top = head(id), let m = drawn.motion[id], let feet = view.point(m.pos, height: 0),
+            for (_, id) in s.lineups[side.rawValue].onCourt(isServing: s.isServing(side)) {
+                guard let top = head(id), let m = s.motion[id], let feet = view.point(m.pos, height: 0),
                       let mid = view.point(m.pos, height: 1.0) else { continue }
                 spots[id] = PlayerSpot(head: top, body: mid, floor: feet)
             }
@@ -464,6 +508,9 @@ final class HUDModel {
     /// A new match: its clock starts over, so what was timed on the last one's would stay up.
     func startOver() {
         set(\.banner, nil)
+        set(\.bigWord, nil)
+        wordPlay = nil
+        heldBanner = nil
         set(\.flashes, [])
         set(\.thumbs, [])
         set(\.slow, 0)
@@ -475,6 +522,92 @@ final class HUDModel {
     /// Assigns only on change, so SwiftUI redraws only what moved.
     func set<T: Equatable>(_ path: ReferenceWritableKeyPath<HUDModel, T>, _ value: T) {
         if self[keyPath: path] != value { self[keyPath: path] = value }
+    }
+
+    // MARK: The big plays' words
+
+    /// How long a point's word stays up after its play, in real steps: into the dead ball.
+    static let wordLinger = 30
+    /// How long before control is back the word of a play in a rally goes, in real steps: it takes
+    /// `wordOutSeconds` to fade.
+    static let wordOut = 14
+    static let wordOutSeconds = 0.15
+    /// How long DIME! is up.
+    static let dimeSeconds = 1.1
+
+    /// The word for the big play on now, or the one that just won the point: as it's touched, or as it
+    /// lands; once it's for good; and gone before you have control.
+    private func bigWord(_ f: Frame, _ ball: CGPoint?) {
+        let s = f.live
+        if let w = wordPlay, s.step >= w.until || !Self.same(s.bigPlays.newest, w.play) || s.step < w.play.startStep {
+            set(\.bigWord, nil)
+            if !Self.same(s.bigPlays.newest, w.play) { wordPlay = nil }
+        }
+        if let p = s.bigPlay, f.confirmed, !Self.same(wordPlay?.play, p), !p.kind.endsPoint || s.phase != .rally {
+            // It's on its way out `wordOut` before control is back. Confirmed later than that, it isn't shown.
+            let until = p.endStep + (p.kind.endsPoint ? Self.wordLinger : -Self.wordOut)
+            if s.step < until { show(p, until: until, ball, f) }
+        }
+        // The host said it's a point after the play was over: that's for good.
+        for case .point in f.events {
+            guard let p = s.bigPlays.newest, p.kind.endsPoint, s.step >= p.endStep, !Self.same(wordPlay?.play, p) else { continue }
+            show(p, until: s.step + 2 * Self.wordLinger, ball, f)
+        }
+        // Once the play is over it stays put, wherever the camera has gone.
+        if let w = bigWord, let ball, s.bigPlay != nil, f.view?.size.height ?? 0 > 0 {
+            let box = Self.wordRect(w, layout.size)
+            if box.insetBy(dx: -6, dy: -6).contains(ball) {
+                var moved = w
+                moved.high.toggle()
+                if !Self.wordRect(moved, layout.size).insetBy(dx: -6, dy: -6).contains(ball) { set(\.bigWord, moved) }
+            }
+        }
+    }
+
+    private func show(_ p: BigPlay, until: Int, _ ball: CGPoint?, _ f: Frame) {
+        serial += 1
+        wordPlay = (p, until)
+        let height = f.view?.size.height ?? layout.size.height
+        // Over the ball, with room for it.
+        let high = f.wordBelow ? false : ball.map { $0.y > height * 0.4 } ?? true
+        let tilt = Double((p.wordRoll / 16) % 15) - 7
+        set(\.bigWord, BigWord(text: BigPlayWords.word(p), pool: p.kind.pool, tilt: abs(tilt) < 2 ? tilt + 4 : tilt, high: high, serial: serial))
+    }
+
+    /// The same play, if a correction moved it a little.
+    private static func same(_ a: BigPlay?, _ b: BigPlay) -> Bool {
+        a?.isSame(as: b) ?? false
+    }
+
+    /// Where a grade stays on screen while a big play is on: where it came up, but off the word and the
+    /// ball, wherever the camera has gone.
+    private func clearFlashes(of ball: CGPoint?) {
+        let size = layout.size
+        guard size.height > 0 else { return }
+        var moved = flashes
+        for i in moved.indices {
+            var at = moved[i].at
+            if let w = bigWord {
+                let box = Self.wordRect(w, size).insetBy(dx: -Self.flashHalf, dy: -14)
+                if box.contains(at) { at.y = w.high ? box.maxY : box.minY }
+            }
+            if let ball, hypot(at.x - ball.x, at.y - ball.y) < 60 {
+                at.x = ball.x + (ball.x < size.width / 2 ? 1 : -1) * Self.flashOffset * 1.3
+            }
+            at.x = min(max(at.x, Self.flashHalf), size.width - Self.flashHalf)
+            at.y = min(max(at.y, HUDLayout.topBand + 16), size.height * Self.flashBottom)
+            moved[i].at = at
+        }
+        set(\.flashes, moved)
+    }
+
+    static let wordSize: CGFloat = 86
+
+    /// Where a word goes in a view of `size`, about.
+    static func wordRect(_ w: BigWord, _ size: CGSize) -> CGRect {
+        let width = min(CGFloat(w.text.count) * wordSize * 0.66, size.width * 0.9), height = wordSize * 1.05
+        let y = size.height * (w.high ? 0.205 : 0.81)
+        return CGRect(x: size.width / 2 - width / 2, y: y - height / 2, width: width, height: height)
     }
 
     // MARK: Pieces

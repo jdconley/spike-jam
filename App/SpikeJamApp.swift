@@ -29,6 +29,10 @@ struct SpikeJamApp: App {
 /// (tx, ty, tz) with a vertical field of view of `fov` degrees, and `-seed <n>` starts `-demo autoplay`
 /// from match seed n.
 ///
+/// `-bigplay <kind> [effect]`, with `-demo assist`, plays a big play of that kind (`BigPlay.Kind`) with that
+/// effect (`EffectID`); `-hold <0...1>` stops the match that far through the effect, for a screenshot, and
+/// `-loop` plays it again and again, for a recording.
+///
 /// A simulator, a test run and a `-demo` or `-cam` launch are silent unless `-sound` is given
 /// (`FeelSettings.effectiveVolume`).
 struct LaunchOptions: Equatable {
@@ -47,6 +51,11 @@ struct LaunchOptions: Equatable {
     /// `-level <easy|medium|hard>` and `-tempo <fast|faster|stupidFast>`: a `-demo` match's settings.
     var level: Difficulty?
     var tempo: Tempo?
+    /// `-bigplay <kind> [effect]` and `-hold <0...1>`.
+    var bigPlay: BigPlay.Kind?
+    var effect: EffectID?
+    var hold: Double?
+    var loop = false
 
     /// A `-demo solo` or `-demo assist` match's settings.
     var demoSettings: MatchSettings {
@@ -70,6 +79,12 @@ struct LaunchOptions: Equatable {
         }
         if let i = arguments.firstIndex(of: "-level"), i + 1 < arguments.count { level = Difficulty(rawValue: arguments[i + 1]) }
         if let i = arguments.firstIndex(of: "-tempo"), i + 1 < arguments.count { tempo = Tempo(rawValue: arguments[i + 1]) }
+        if let i = arguments.firstIndex(of: "-bigplay"), i + 1 < arguments.count {
+            bigPlay = BigPlay.Kind(rawValue: arguments[i + 1])
+            if i + 2 < arguments.count { effect = EffectID(rawValue: arguments[i + 2]) }
+        }
+        if let i = arguments.firstIndex(of: "-hold"), i + 1 < arguments.count { hold = Double(arguments[i + 1]) }
+        loop = arguments.contains("-loop")
         settings = arguments.contains("-settings")
         if let i = arguments.firstIndex(of: "-seed"), i + 1 < arguments.count { seed = UInt64(arguments[i + 1]) }
         auto = arguments.contains("-auto")

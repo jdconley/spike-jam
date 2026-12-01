@@ -439,6 +439,56 @@ private func fastestQuicks(_ level: Difficulty, count: Int) -> (swings: [GameSta
     #expect(jumpsSeen > 3)
 }
 
+@Test func coverMatchesTheGradeAtEveryLevel() {
+    // A jump so many steps off has its hands as high as the ball crosses as at full speed, however
+    // slow the match was around it, on the quickest set and on a high one; and it's drawn as a jump.
+    var seed: UInt64 = 1
+    var sets: [PlayCall: [GameState]] = [:]
+    while sets[.one, default: []].count < 4 || sets[.four, default: []].count < 4 {
+        var s = slowMatch(.hard, tempo: .stupidFast, seed: seed)
+        seed += 1
+        for _ in 0..<(60 * 60 * 30) where s.phase != .matchOver {
+            let opened = windows(step(&s, inputs: perfectInputs(h1, s))).map(\.kind)
+            if opened.contains(.block), let call = s.notes.play, sets[call, default: []].count < 4 { sets[call, default: []].append(s) }
+        }
+    }
+    var early = 0, slowJumps = 0
+    for call in [PlayCall.one, .four] {
+        for (k, hard) in sets[call]!.enumerated() {
+            let w = hard.notes.block!
+            for level in Difficulty.allCases {
+                var state = hard
+                state.slow.decide(from: hard.tick, to: SlowTime.slowEnd(.block, contact: w.attackTick, now: hard.tick), level)
+                for off in stride(from: -15, through: 15, by: 3) {
+                    var s = state
+                    let contact = s.contactStep(of: w.id)!, at = contact + off - Tuning.blockJumpTicks / 2
+                    guard at >= s.step else { continue }
+                    let jump = PlayerInput(human: h1, tick: at, action: .block(contact: w.id))
+                    var last: Float = 0
+                    while s.tick < w.attackTick + 8 {
+                        let before = s.tick
+                        for case .judged(w.id, let g) in step(&s, inputs: s.step == at ? [jump] : []) where g != .miss {
+                            let want: Grade = abs(off) <= 3 ? .perfect : abs(off) <= 7 ? .good : off < 0 ? .early : .late
+                            #expect(g == want, "\(call) \(level) \(off): \(g)")
+                        }
+                        guard s.notes.block?.grade != nil || s.step > at, let m = s.motion[w.athlete], m.jump != nil else { continue }
+                        let height = m.height(atTick: s.tick)
+                        // Off the floor and back without a pop.
+                        if s.tick > before { #expect(abs(height - last) <= 0.1, "\(call) \(level) \(off): \(last) to \(height)") }
+                        last = height
+                        guard s.tick >= w.attackTick else { continue }
+                        let u = Float(s.tick - (w.attackTick + off - 18)) / 36
+                        #expect(abs(height - max(0, 4 * Tuning.blockJumpHeight * u * (1 - u))) < 1e-4, "\(call) \(k) \(level) \(off) at +\(s.tick - w.attackTick): \(height)")
+                    }
+                    if level == .easy && off <= -9 { early += 1 }
+                    if s.slow != SlowTime() { slowJumps += 1 }
+                }
+            }
+        }
+    }
+    #expect(early > 10 && slowJumps > 60)
+}
+
 @Test func aJumpWayOffBlocksNothing() {
     // However near its peak slow time leaves the blocker as the ball crosses, a jump timed way off
     // has no hands there. A good one has.

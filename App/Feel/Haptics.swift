@@ -39,7 +39,7 @@ enum TouchPower {
 }
 
 /// The haptic per touch (spec §4.4: haptics on every touch, scaled by power and quality), and a
-/// heavy hit for kills and stuffs.
+/// heavy hit for kills, stuffs, aces and the big plays in the middle of a rally.
 @MainActor
 final class Haptics {
     /// One haptic: the generator style and how hard.
@@ -63,8 +63,9 @@ final class Haptics {
     }
 
     /// The pulses `events` call for: one per touch the local player owns, graded by its timing
-    /// (`judged`) when it was timed, a light one for their block jump, and a heavy one when a kill
-    /// or a stuff ends a rally the local team played (full strength when it's their point).
+    /// (`judged`) when it was timed, a light one for their block jump, and a heavy one when a kill,
+    /// a stuff or an ace ends a rally, or a big play starts in the middle of one (full strength when it's
+    /// the local team's).
     static func pulses(for events: [FeltEvent], ownership: any LocalOwnership, in s: GameState) -> [Pulse] {
         guard let local = ownership.localSide else { return [] }
         let windows = ownership as? HumanOwnership
@@ -88,8 +89,10 @@ final class Haptics {
                 let power = TouchPower.of(kind, incoming: e.incoming, outgoing: e.outgoing)
                 let grade = judged.removeValue(forKey: id).map(TouchGrade.init) ?? TouchGrade(quality: quality)
                 out.append(pulse(kind: kind, power: power, grade: grade))
-            case .point(let winner, let reason) where reason == .kill || reason == .block:
+            case .point(let winner, let reason) where reason == .kill || reason == .block || reason == .ace:
                 out.append(Pulse(style: .heavy, intensity: winner == local ? 1 : 0.7))
+            case .bigPlay(let p) where !p.kind.endsPoint:
+                out.append(Pulse(style: .heavy, intensity: p.athlete.team == local ? 1 : 0.7))
             default:
                 break
             }

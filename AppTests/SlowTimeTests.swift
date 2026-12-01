@@ -30,9 +30,9 @@ private func drawn(_ level: Difficulty, _ tempo: Tempo = .faster, seed: UInt64, 
         let events = loop.advance(to: now)
         ownership.observe(events, in: loop.current)
         let f = presentation.frame(prev: loop.previous, cur: loop.current, alpha: loop.alpha, realTime: loop.realTime, events: events)
-        let t = SceneMapping.renderTime(prev: f.prev, cur: f.cur, alpha: f.alpha)
-        if visit(Drawn(loop: loop, presentation: presentation, frame: f, ownership: ownership, events: events, now: now, time: t,
-                       ball: SceneMapping.ballPosition(f.cur.ball, at: t))) { return }
+        let t = f.time
+        if visit(Drawn(loop: loop, frame: f, ownership: ownership, events: events, now: now, time: t,
+                       ball: SceneMapping.ballPosition(loop.current.ball, at: t))) { return }
         now += frame
     }
 }
@@ -45,7 +45,6 @@ private final class Box {
 @MainActor
 private struct Drawn {
     var loop: LocalClientLoop
-    var presentation: Presentation
     var frame: Presentation.Frame
     var ownership: HumanOwnership
     var events: [GameEvent]
@@ -77,7 +76,7 @@ private struct Drawn {
             if loop.alpha > 1 {
                 over += 1
                 // Drawn past the newest tick, not stopped at it.
-                if d.presentation.lag == 0 { #expect(d.time > s.time) }
+                #expect(d.time > s.time)
             }
             return false
         }
@@ -162,8 +161,8 @@ private struct Drawn {
             var last: (flight: Flight, ball: SIMD3<Float>, time: Double, real: Double)?
             var lastStep: (flight: Flight, length: Double, play: Double)?
             drawn(level, seed: seed, frame: 1 / hz, seconds: 120, start: start) { d in
-                guard let f = d.frame.cur.ball, let ball = d.ball, d.time > f.startTime, d.time < f.endTime,
-                      ball.y > SceneMapping.ballRadius + 0.01, d.presentation.lag == 0 else {
+                guard let f = d.s.ball, let ball = d.ball, d.time > f.startTime, d.time < f.endTime,
+                      ball.y > SceneMapping.ballRadius + 0.01 else {
                     last = nil
                     lastStep = nil
                     return false
@@ -205,15 +204,14 @@ private struct Drawn {
         let view = ARView(frame: CGRect(x: 0, y: 0, width: 400, height: 200), cameraMode: .nonAR, automaticallyConfigureSession: false)
         let scene = CourtScene(arView: view)
         drawn(.easy, .stupidFast, seed: 5, frame: 1.0 / 120, seconds: 60) { d in
-            let f = d.frame
-            guard f.alpha > 1.02, d.presentation.lag == 0, let (id, m) = f.cur.motion.max(by: { $0.value.vel.length < $1.value.vel.length }),
-                  let before = f.prev.motion[id], (m.pos - before.pos).length > 0.01 else { return false }
-            scene.update(prev: f.prev, cur: f.cur, alpha: f.alpha, realTime: f.realTime)
-            let want = before.pos + (m.pos - before.pos) * Float(f.alpha)
+            guard d.loop.alpha > 1.02, let (id, m) = d.s.motion.max(by: { $0.value.vel.length < $1.value.vel.length }),
+                  let before = d.loop.previous.motion[id], (m.pos - before.pos).length > 0.01 else { return false }
+            scene.update(prev: d.loop.previous, cur: d.s, alpha: d.loop.alpha, realTime: d.loop.realTime)
+            let want = before.pos + (m.pos - before.pos) * Float(d.loop.alpha)
             let rig = scene.rigs[id]!.entity.position
             #expect(abs(rig.x - want.x) < 1e-3 && abs(rig.z - want.z) < 1e-3)
             #expect(rig.y >= 0)
-            let s = SceneMapping.interpolated(prev: f.prev, cur: f.cur, alpha: f.alpha)
+            let s = SceneMapping.interpolated(prev: d.loop.previous, cur: d.s, alpha: d.loop.alpha)
             #expect((s.motion[id]!.pos - want).length < 1e-3)
             checked += 1
             return checked > 20
@@ -267,63 +265,26 @@ private struct Drawn {
         #expect(rig.ownership.next?.id == c)
     }
 
-    // MARK: The kill's slow motion
+    // MARK: The presentation
 
-    /// It never runs while a human's window or slow time is live: the picture is the live match then.
-    /// And the camera's seconds are real ones in slow time.
-    @Test func thePictureIsLiveInSlowTime() {
-        var live = 0, lagged = 0, camera = 0.0, first: Double?, last = 0.0, lost = 0.0
+    /// The picture is the live match, always: with big plays off nothing but the match's own slow time slows
+    /// it, kills included. The camera's seconds are real ones, and every event comes out in its own frame.
+    @Test func thePictureIsLive() {
+        var kills = 0, camera = 0.0, first: Double?, last = 0.0
         drawn(.easy, seed: 6, frame: 1.0 / 60, seconds: 180) { d in
-            let s = d.s
-            if d.rate < 1 || s.pending?.owner != nil || s.notes.block != nil {
-                live += 1
-                #expect(d.presentation.lag == 0 && !d.presentation.isSlow)
-                #expect(abs(d.time - SceneMapping.renderTime(prev: d.loop.previous, cur: d.loop.current, alpha: d.loop.alpha)) < 1e-9)
+            #expect(abs(d.time - SceneMapping.renderTime(prev: d.loop.previous, cur: d.loop.current, alpha: d.loop.alpha)) < 1e-9)
+            #expect(d.frame.events.map(\.event) == d.events)
+            if let p = d.s.pending, p.kind == nil {
+                #expect(d.rate == 1)
+                kills += p.reason == .kill ? 1 : 0
             }
-            if d.presentation.lag > 0 { lagged += 1 }
             first = first ?? d.loop.realTime
             last = d.loop.realTime
             camera += d.frame.dt
-            lost = d.presentation.lag
             return false
         }
-        #expect(live > 500 && lagged > 30)
-        #expect(abs(camera + lost - (last - first!)) < 0.05)
-    }
-
-    /// A guest's kill that turns out to be a dig of theirs, as the slow motion runs: it's dropped at once,
-    /// and nothing it held is lost.
-    @Test func aWindowEndsTheKillsSlowMotion() {
-        let rig = WindowRig()
-        let p = Presentation()
-        var prev = rig.s, sent = 0, out = 0
-        func frame(_ events: [GameEvent] = []) -> Presentation.Frame {
-            sent += events.count
-            let f = p.frame(prev: prev, cur: rig.s, alpha: 1, realTime: rig.s.realTime, events: events)
-            out += f.events.count
-            prev = rig.s
-            return f
-        }
-        rig.s.pending = PendingContact(kind: nil, team: .away, athlete: nil, tick: rig.s.tick + 8, reason: .kill)
-        for _ in 0..<6 {
-            _ = frame()
-            rig.wait(1)
-        }
-        _ = frame([.setCall(rig.home(.z4), .go)])
-        rig.wait(1)
-        #expect(p.lag > 0 && p.isSlow)
-        rig.open(.dig, 9, athlete: rig.home(.z5), inTicks: 20)
-        let f = frame()
-        #expect(p.lag == 0 && !p.isSlow && f.cur == rig.s)
-        #expect(sent == out)
-        // Nor does it start while slow time runs.
-        let q = Presentation()
-        rig.closeAll()
-        rig.s.pending = PendingContact(kind: nil, team: .away, athlete: nil, tick: rig.s.tick + 8, reason: .kill)
-        rig.s.slow.slow(fromTick: rig.s.tick, toTick: rig.s.tick + 20, extraSteps: 40)
-        rig.s.step += 1
-        _ = q.frame(prev: prev, cur: rig.s, alpha: 1, realTime: rig.s.realTime, events: [])
-        #expect(!q.isSlow)
+        #expect(kills > 50)
+        #expect(abs(camera - (last - first!)) < 0.05)
     }
 
     /// Two teammates on a lossy link at Easy: whenever the state says a touch is this phone's, its window is
@@ -522,7 +483,7 @@ private struct Drawn {
                 rig.go(for: 1.0 / 60)
                 let rate = rig.s.slow.rate(atStep: rig.client.realTime / dt)
                 var f = HUDModel.Frame(live: rig.s, time: rig.client.realTime, view: view)
-                f.drawnPrev = rig.client.previous
+                f.previous = rig.client.previous
                 f.alpha = rig.client.alpha
                 f.rate = rate
                 hud.update(f)

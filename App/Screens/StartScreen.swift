@@ -9,6 +9,8 @@ struct StartChoices: Equatable, Sendable {
     /// The "Team" section (spec §4.1): tucked away, with the 5-1 and rotation 1 as defaults.
     var system: OffenseSystem = .fiveOne
     var startingRotation = 1
+    /// "Big-play slow-mo", from the settings sheet.
+    var bigPlays: BigPlayMode = .all
 
     /// A solo match: you (and your AI teammates) on the home side against the AI. The "Team"
     /// picks are your team's; the AI's team plays the default 5-1 from rotation 1.
@@ -19,6 +21,7 @@ struct StartChoices: Equatable, Sendable {
         s.difficulty = difficulty
         s.seed = seed
         s.humanSides = [.home]
+        s.bigPlays = bigPlays
         s.teams[TeamSide.home.rawValue] = TeamSettings(system: system, startingRotation: min(max(startingRotation, 1), 6))
         return s
     }
@@ -43,6 +46,23 @@ struct StartChoices: Equatable, Sendable {
         case .easy: "EASY"
         case .medium: "MEDIUM"
         case .hard: "HARD"
+        }
+    }
+
+    static func name(_ b: BigPlayMode) -> String {
+        switch b {
+        case .all: "ALL"
+        case .pointsOnly: "POINTS ONLY"
+        case .off: "OFF"
+        }
+    }
+
+    /// The choice as the room's header says it.
+    static func slowMo(_ b: BigPlayMode) -> String {
+        switch b {
+        case .all: "BIG-PLAY SLOW-MO"
+        case .pointsOnly: "SLOW-MO ON POINTS"
+        case .off: "NO SLOW-MO"
         }
     }
 
@@ -71,11 +91,13 @@ struct StartScreen: View {
     @AppStorage("start.difficulty") private var difficulty: Difficulty = .medium
     @AppStorage("start.system") private var system: OffenseSystem = .fiveOne
     @AppStorage("start.rotation") private var rotation = 1
+    @AppStorage(FeelSettings.bigPlaysKey) private var bigPlays: BigPlayMode = .all
     @State private var showTeam = false
     @State private var showSettings = false
 
     var choices: StartChoices {
-        StartChoices(gameType: gameType, tempo: tempo, difficulty: difficulty, system: system, startingRotation: rotation)
+        StartChoices(gameType: gameType, tempo: tempo, difficulty: difficulty, system: system, startingRotation: rotation,
+                     bigPlays: bigPlays)
     }
 
     var body: some View {

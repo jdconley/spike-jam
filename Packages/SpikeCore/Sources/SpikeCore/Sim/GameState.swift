@@ -86,6 +86,37 @@ public enum GameEvent: Equatable, Sendable {
     /// follows the attack's `touched` event. A dump has none: its `setCall`
     /// says so.
     case shot(AthleteID, Shot)
+    /// A big play starts (`GameState.bigPlay`), after the touch that made it and
+    /// before the windows that open on it.
+    case bigPlay(BigPlay)
+    /// A human's team's perfect pass (DIME!): PERFECT timing, or as good as can
+    /// be. A dig that is a big play isn't one too.
+    case dime(AthleteID)
+}
+
+/// The rally's newest attack: who swung, and how.
+public struct Swing: Codable, Equatable, Sendable {
+    public var hitter: AthleteID
+    /// A dump is a tip.
+    public var shot: Shot
+    public var isDump: Bool
+
+    init(hitter: AthleteID, shot: Shot, isDump: Bool) {
+        self.hitter = hitter
+        self.shot = shot
+        self.isDump = isDump
+    }
+
+    /// Refuses a hitter no roster has.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hitter = try c.decode(AthleteID.self, forKey: .hitter)
+        shot = try c.decode(Shot.self, forKey: .shot)
+        isDump = try c.decode(Bool.self, forKey: .isDump)
+        guard (0..<RosterGenerator.teamSize).contains(hitter.index) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "nobody's swing"))
+        }
+    }
 }
 
 /// What the rally remembers between touches that the AI and the
@@ -116,6 +147,9 @@ public struct RallyNotes: Codable, Equatable, Sendable {
     public var tool: Grade?
     /// Who made the rally's latest attack, for the kill streaks.
     public var lastAttacker: AthleteID?
+    /// The attack the ball came off, for what its kill is called; nil once a pass
+    /// puts it over the net instead.
+    public var swing: Swing?
 
     public init() {
         passQuality = 1
@@ -127,6 +161,7 @@ public struct RallyNotes: Codable, Equatable, Sendable {
         block = nil
         tool = nil
         lastAttacker = nil
+        swing = nil
     }
 }
 
@@ -203,6 +238,8 @@ public struct GameState: Codable, Equatable, Sendable {
     public var fire: [AthleteID: FireState]
     /// Arguments with the referee, and the yellow cards they earned.
     public var disputes: Disputes
+    /// The plays worth slowing down for.
+    public var bigPlays: BigPlays
 
     /// A match. With `humans`, their sides count as human sides
     /// (`MatchSettings.humanSides`).
@@ -216,6 +253,7 @@ public struct GameState: Codable, Equatable, Sendable {
         lastToucherHuman = [nil, nil]
         fire = [:]
         disputes = Disputes()
+        bigPlays = BigPlays(seed: settings.seed)
         var rng = SeededRNG(seed: settings.seed)
         let rosters = TeamSide.allCases.map { side in
             RosterGenerator.make(team: side, gameType: settings.gameType, system: settings.team(side).system, rng: &rng)
@@ -318,7 +356,7 @@ extension GameState {
     enum CodingKeys: String, CodingKey {
         case tick, step, slow, settings, rosters, lineups, score, rng, phase, ball, pending, motion, serveTick, lastTouch
         case touchesThisSide, rallyCount, lastFlightWasNetError, calls, notes, humans, nextContactID
-        case inputBuffer, lastToucherHuman, fire, disputes
+        case inputBuffer, lastToucherHuman, fire, disputes, bigPlays
     }
 
     struct Streak: Codable {
@@ -360,6 +398,7 @@ extension GameState {
         let streaks = try c.decode([Streak].self, forKey: .fire)
         fire = Dictionary(streaks.map { ($0.id, $0.fire) }, uniquingKeysWith: { _, last in last })
         disputes = try c.decode(Disputes.self, forKey: .disputes)
+        bigPlays = try c.decode(BigPlays.self, forKey: .bigPlays)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -395,5 +434,6 @@ extension GameState {
             .map { Streak(id: $0.key, fire: $0.value) }
         try c.encode(streaks, forKey: .fire)
         try c.encode(disputes, forKey: .disputes)
+        try c.encode(bigPlays, forKey: .bigPlays)
     }
 }

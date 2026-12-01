@@ -30,7 +30,8 @@ enum LobbyMessage: Codable, Equatable, Sendable {
     }
 }
 
-/// The room as one phone sees it.
+/// The room as one phone sees it. A phone on an older build sends rooms without the newest choices, and
+/// has to be understood: it's how it says it can't play with this one.
 struct Room: Codable, Equatable, Sendable {
     struct Player: Codable, Equatable, Sendable, Identifiable {
         var nickname: String
@@ -47,6 +48,8 @@ struct Room: Codable, Equatable, Sendable {
     var gameType: GameType
     var tempo: Tempo
     var difficulty: Difficulty
+    /// Which big plays slow the match.
+    var bigPlays: BigPlayMode
     var players: [Player]
     /// The match has started (a guest that isn't in it can still join, mid-match).
     var started: Bool
@@ -59,5 +62,19 @@ struct Room: Codable, Equatable, Sendable {
     /// What the two phones are to each other, for the lobby: teammates or opponents.
     static func relation(_ a: TeamSide, _ b: TeamSide) -> String {
         a == b ? "TEAMMATES" : "OPPONENTS"
+    }
+}
+
+extension Room {
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        host = try c.decode(String.self, forKey: .host)
+        gameType = try c.decode(GameType.self, forKey: .gameType)
+        tempo = try c.decode(Tempo.self, forKey: .tempo)
+        difficulty = try c.decode(Difficulty.self, forKey: .difficulty)
+        bigPlays = (try? c.decode(BigPlayMode.self, forKey: .bigPlays)) ?? .off
+        players = try c.decode([Player].self, forKey: .players)
+        started = try c.decode(Bool.self, forKey: .started)
+        refused = try c.decodeIfPresent(String.self, forKey: .refused)
     }
 }

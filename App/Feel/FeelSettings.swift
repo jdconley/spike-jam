@@ -15,6 +15,8 @@ enum SoundGroup: String, CaseIterable, Sendable {
     case netFloor
     /// The players' and referees' babble when a call is argued.
     case argument
+    /// A big play's whoosh and thump, and its effect's own sounds.
+    case bigPlays
 
     /// Where it's stored (`@AppStorage`), on by default.
     var key: String { "sound.\(rawValue)" }
@@ -27,6 +29,7 @@ enum SoundGroup: String, CaseIterable, Sendable {
         case .crowd: "Crowd"
         case .netFloor: "Net and floor"
         case .argument: "Ref argument voices"
+        case .bigPlays: "Big plays"
         }
     }
 }
@@ -39,6 +42,13 @@ enum FeelSettings {
     static let volumeKey = "sound.volume"
     /// The left half of the screen is the power thumb.
     static let swapThumbsKey = "controls.swapThumbs"
+
+    /// Which big plays slow the match (`BigPlayMode`), for this phone's solo matches and the ones it hosts.
+    static let bigPlaysKey = "match.bigPlays"
+
+    static func bigPlays(in defaults: UserDefaults = .standard) -> BigPlayMode {
+        defaults.string(forKey: bigPlaysKey).flatMap(BigPlayMode.init(rawValue:)) ?? .all
+    }
 
     static func isOn(_ group: SoundGroup, in defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: group.key) as? Bool ?? true

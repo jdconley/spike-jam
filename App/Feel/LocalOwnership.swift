@@ -46,8 +46,8 @@ final class HumanOwnership: LocalOwnership {
     let localSide: TeamSide?
     /// Open windows by contact.
     private(set) var open: [ContactID: OwnedWindow] = [:]
-    /// Windows closed in the last couple of seconds, newest last: the drawn match can run up to
-    /// `Presentation.maxLag` behind, and haptics follow the drawn moment.
+    /// Windows closed in the last couple of seconds, newest last: their grades and touches can come a
+    /// little after.
     private(set) var recent: [OwnedWindow] = []
     /// The local human's grades, by contact, for the recent windows.
     private(set) var grades: [ContactID: Grade] = [:]

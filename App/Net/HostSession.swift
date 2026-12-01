@@ -183,7 +183,7 @@ final class HostSession {
             players.append(Room.Player(nickname: g.nickname, team: g.team, isHost: false, isYou: g.token == token, connected: isPresent(g)))
         }
         return Room(host: identity.nickname, gameType: settings.gameType, tempo: settings.tempo, difficulty: settings.difficulty,
-                    players: players, started: phase == .playing)
+                    bigPlays: settings.bigPlays, players: players, started: phase == .playing)
     }
 
     private func sendRooms() {
@@ -353,6 +353,8 @@ final class HostClientLoop: ClientLoop {
     var current: GameState { own.current }
     var alpha: Double { own.alpha }
     var realTime: Double { own.realTime }
+
+    func isConfirmed(_ p: BigPlay) -> Bool { own.isConfirmed(p) }
 
     func send(_ input: PlayerInput, at time: Double) {
         own.send(input, at: time)

@@ -461,7 +461,8 @@ private func finite(_ f: Flight?) -> Bool {
     var s = GameState(settings: settings, humans: [sim.slot])
     var serves = Set<Shot>(), attacks = Set<Shot>()
     var dumps = 0
-    for match in UInt64(0)..<4 {
+    // (Few passes can be dumped off, and it dumps one in twenty of them.)
+    for match in UInt64(0)..<12 {
         settings.seed = 200 + match
         s = GameState(settings: settings, humans: [sim.slot])
         for _ in 0..<(60 * 60 * 30) where s.phase != .matchOver {

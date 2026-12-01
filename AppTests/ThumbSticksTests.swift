@@ -230,7 +230,7 @@ import Testing
     /// the client loop stamps them, and SpikeCore judges real touches of every kind.
     @Test func robotThumbsPlayEverything() {
         var grades: [Grade] = [], kinds: Set<TouchKind> = [], counts: [String: Int] = [:], rallies = 0
-        for seed in UInt64(21)...23 {
+        for seed in UInt64(21)...25 {
             let settings = StartChoices().matchSettings(seed: seed)
             let client = LocalClientLoop(state: GameState(settings: settings, humans: [HumanSlot(id: soloHuman, team: .home)]))
             let ownership = HumanOwnership(human: soloHuman, side: .home)
@@ -245,7 +245,7 @@ import Testing
             }
             var clock = 1000.0
             _ = client.advance(to: clock)
-            for _ in 0..<(180 * 60) {
+            for _ in 0..<(300 * 60) {
                 clock += Tuning.dt
                 let events = client.advance(to: clock)
                 ownership.observe(events, in: client.current)

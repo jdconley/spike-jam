@@ -358,6 +358,57 @@ extension Tuning {
     public static let disputeWalkBack: Double = 3.0
 }
 
+// MARK: - Big plays (thumb controls spec §3; Claude's numbers, tuned with
+// spikesim).
+extension Tuning {
+    /// The real steps of slow motion: around a landing that ends the point…
+    public static let bigPlayPointSteps = 108
+    /// …off a great dig…
+    public static let bigPlayDigSteps = 54
+    /// …and off a butter set or a block touch; then, in the middle of a rally,
+    /// for the camera to come back.
+    public static let bigPlayTouchSteps = 42
+    public static let bigPlayReturnSteps = 30
+    /// A landing's are this many play ticks, at most this many of them before
+    /// it, so it's slowest, a tenth of full speed, as the ball lands.
+    static let bigPlayPointTicks = 27
+    static let bigPlayLeadTicks = 13
+    /// A swing coming down at least this fast, in metres a second, slams: every PERFECT one and nearly every
+    /// GOOD one does.
+    public static let slamSpeed: Float = 16
+    /// A slam's ball is squashed on the floor for these play ticks, and real steps; then play is back at full
+    /// speed within these.
+    public static let slamHoldTicks = 2
+    public static let slamHoldSteps = 18
+    public static let slamBackTicks = 3
+    public static let slamBackSteps = 6
+    /// Real steps a play tick takes off a touch, and as the camera returns, if
+    /// there's play time for that; the most any takes, time to decide included,
+    /// in a flight too short for it (a rate of 0.0625); and the real steps of
+    /// the shortest play and return (one tick) a flight too short even for that
+    /// has.
+    static let bigPlayStepsPerTick = 9
+    static let bigPlayReturnStepsPerTick = 4
+    static let bigPlaySlowest = 16
+    static let bigPlayShortestSteps = 24
+    static let bigPlayShortestReturn = 18
+    /// Big plays in the middle of one rally, at most.
+    public static let bigPlaysPerRally = 3
+
+    /// An attack this powerful is hard-driven: a swing, not a tip, a roll, a
+    /// tool or a ball off the block.
+    public static let hardHit: Float = 0.6
+    /// A dig of one this good is a great dig, by a human, or by the AI, which
+    /// has no timing to dig with and hardly ever gets near that…
+    public static let greatDig: Float = 0.75
+    public static let greatDigAI: Float = 0.55
+    /// …and at full stretch with this many seconds or fewer to spare getting
+    /// there.
+    public static let pancakeSlack: Double = 0.085
+    /// A kill this near the net, in metres, came down steep.
+    public static let steepDepth: Float = 3
+}
+
 // MARK: - On fire (spec §4.4, from the spike; the builder tunes them).
 extension Tuning {
     /// Kills in a row, or a libero's perfect passes and digs in a row.

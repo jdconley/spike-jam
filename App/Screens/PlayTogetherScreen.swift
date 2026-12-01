@@ -30,6 +30,7 @@ struct PlayTogetherScreen: View {
     @AppStorage("start.gameType") private var gameType: GameType = .mens
     @AppStorage("start.tempo") private var tempo: Tempo = .faster
     @AppStorage("start.difficulty") private var difficulty: Difficulty = .medium
+    @AppStorage(FeelSettings.bigPlaysKey) private var bigPlays: BigPlayMode = .all
     @AppStorage("together.team") private var team: TeamSide = .home
 
     var body: some View {
@@ -156,6 +157,7 @@ struct PlayTogetherScreen: View {
             OptionRow(label: "GAME", options: GameType.allCases, selection: $gameType, name: StartChoices.name)
             OptionRow(label: "SPEED", options: Tempo.allCases, selection: $tempo, name: StartChoices.name)
             OptionRow(label: "LEVEL", options: Difficulty.allCases, selection: $difficulty, name: StartChoices.name)
+            OptionRow(label: "SLOW-MO", options: BigPlayMode.allCases, selection: $bigPlays, name: StartChoices.name)
             BigButton(title: "OPEN THE ROOM", action: openRoom)
                 .accessibilityIdentifier("openRoom")
                 .padding(.top, 6)
@@ -234,6 +236,7 @@ struct PlayTogetherScreen: View {
         choices.gameType = gameType
         choices.tempo = tempo
         choices.difficulty = difficulty
+        choices.bigPlays = bigPlays
         let s = HostSession(identity: me, settings: choices.matchSettings(seed: 1), port: loopbackPort ?? 0)
         s.hostTeam = team
         browser.stop()
@@ -346,7 +349,7 @@ private struct RoomHeader: View {
             Text("\(room.host.uppercased())'S ROOM")
                 .font(.system(size: 22, weight: .black).italic())
                 .foregroundStyle(.white)
-            Text("\(StartChoices.name(room.gameType)) · \(StartChoices.name(room.tempo)) · \(StartChoices.name(room.difficulty))")
+            Text("\(StartChoices.name(room.gameType)) · \(StartChoices.name(room.tempo)) · \(StartChoices.name(room.difficulty)) · \(StartChoices.slowMo(room.bigPlays))")
                 .font(.system(size: 12, weight: .heavy)).tracking(1.2)
                 .foregroundStyle(.white.opacity(0.6))
             if let waiting {

@@ -14,8 +14,11 @@ struct EasyReport: Sendable {
     var finished = false
     var inStep = false
     var sameCelebrations = false
-    /// Both guests' clock jumps.
+    /// Both guests' clock jumps, and how far ahead of the host they ran, in steps: on average, and
+    /// the share of frames outside 3 steps of that.
     var clockJumps = 0
+    var lead: [Double] = []
+    var leadOff: [Double] = []
     var slowSteps = 0
 }
 
@@ -26,8 +29,20 @@ let easyMatches: [EasyReport] = {
     DispatchQueue.concurrentPerform(iterations: count) { i in
         var r = EasyReport()
         var confirmed: [[GameEvent]] = []
+        var leads: [[Double]] = [[], []]
         let (match, rig) = playMatch(seed: 6000 + UInt64(i) * 7, link: rough, guestTeam: i % 2 == 0 ? .away : .home, pointsToWin: 7,
-                                     level: .easy, homeLink: rough)
+                                     level: .easy, homeLink: rough) { rig, a, b in
+            for (k, g) in [a, b].enumerated() {
+                g.onFrameDebug = { g in
+                    if rig.now > 5, let loop = g.loop { leads[k].append(loop.clockStep(rig.now) - rig.server.clockStep(rig.now)) }
+                }
+            }
+        }
+        for l in leads {
+            let mean = l.reduce(0, +) / Double(l.count)
+            r.lead.append(mean)
+            r.leadOff.append(Double(l.filter { abs($0 - mean) > 3 }.count) / Double(l.count))
+        }
         let host = rig.server.state
         let loops = rig.guests.map { $0.loop! }
         for step in rig.hostEvents.keys.sorted() {
@@ -73,13 +88,20 @@ let easyMatches: [EasyReport] = {
         #expect(ball <= 0.5)
     }
 
-    /// The clock jumps as often as it did before slow time (7.2 times a minute a guest over 300
-    /// matches like these on main, as packets bunch up; 6.6 here): the guests keep to real steps.
-    @Test func clockJumpsNoMoreOften() {
+    /// The guests' clocks keep to the host's real steps through slow time: they jump about as often
+    /// as before it (7.2 times a minute a guest over 300 matches on main, as packets bunch up), and
+    /// between jumps run as far ahead of the host as the network takes and no further. (A clock that
+    /// never jumped would pass the first alone, however far off it ran.)
+    @Test func clocksKeepToTheHosts() {
         let minutes = Double(easyMatches.map(\.match.ticks).reduce(0, +)) / 3600
         let jumps = Double(easyMatches.map(\.clockJumps).reduce(0, +)) / 2 / minutes
         print("clock jumps a minute: \(jumps)")
+        let leads = easyMatches.flatMap(\.lead), off = easyMatches.flatMap(\.leadOff)
+        print("lead \(leads.min()!) to \(leads.max()!) steps, off by 3 at most \(off.max()! * 100)% of the time")
         #expect(jumps < 8.5)
+        // 40 ms there and up to 20 ms of jitter is 2.4 to 3.6 steps, and the host wants them 1.5 early.
+        #expect(leads.allSatisfy { (4.0...6.5).contains($0) })
+        #expect(off.allSatisfy { $0 < 0.05 })
     }
 
     /// A dig tapped as its window opens, or while it's still held behind the block, reaches the host
@@ -271,8 +293,8 @@ let easyMatches: [EasyReport] = {
         return s.pending?.id == i.contact ? s.pending?.kind : nil
     }
 
-    /// Later than that it's a miss at any speed: slow time doesn't stretch the cap.
-    @Test func beyondTheCapIsAMissInSlowTime() throws {
+    /// Later than that a touch at its contact is a miss.
+    @Test func beyondTheCapIsAMiss() throws {
         let settings = Self.settings(seed: 71)
         let played = Played(settings, skill: 0.95, steps: 60 * 60)
         let i = try #require(played.log.firstIndex { i in
@@ -281,6 +303,32 @@ let easyMatches: [EasyReport] = {
         let host = playLate(played, settings, late: i, by: 0.200)
         #expect(host.grades[played.log[i].contact!] == .miss)
         #expect(host.server.stats[host.human]?.rewound == 0)
+    }
+
+    /// The cap is in real time: a touch made and arriving where the match has all but stopped, 200 ms
+    /// late but hardly a tick of play, isn't rewound for. (Its contact is still to come, so it's
+    /// judged by when it was made.)
+    @Test func beyondTheCapIsTooLateInSlowTime() throws {
+        var late = 0
+        for seed in UInt64(70)...75 {
+            let settings = Self.settings(seed: seed)
+            let played = Played(settings, skill: 0.9, steps: 60 * 100)
+            for (i, input) in played.log.enumerated() {
+                let arrives = Int(((input.time + 0.200) / Tuning.dt).rounded(.up))
+                guard let id = input.contact, let kind = Self.kind(input, played.states[input.tick]), [.receive, .set].contains(kind),
+                      let grade = played.grades[id], arrives + 200 < played.states.count, late < 8,
+                      !played.log.contains(where: { $0.contact == id && $0.tick < input.tick }),
+                      (input.tick...arrives).allSatisfy({ played.isSlow($0) }),
+                      played.states[arrives].tick - played.states[input.tick].tick < ServerLoop.capSteps else { continue }
+                late += 1
+                let after = max(40, played.states[input.tick].contactStep(of: id)! + 12 - arrives)
+                let host = playLate(played, settings, late: i, by: 0.200, after: after)
+                #expect(host.server.stats[host.human]?.rewound == 0 && host.server.stats[host.human]?.tooLate == 1, "seed \(seed) \(kind)")
+                #expect(host.grades[id] == grade, "seed \(seed) \(kind)")
+            }
+        }
+        print("late in slow time: \(late)")
+        #expect(late >= 4)
     }
 
     // MARK: Pauses, drops and rejoins in the middle of slow time (Review Focus 5)
@@ -352,6 +400,7 @@ let easyMatches: [EasyReport] = {
             let rig = try Self.inSlowTime(seed: seed)
             let g = rig.guests[0]
             let loop = try #require(g.loop)
+            let rate = loop.current.slow.rate(atStep: loop.clockStep(rig.now))
             rig.server.pause()
             let paused = rig.server.state
             rig.run(seconds: 0.2)
@@ -366,9 +415,23 @@ let easyMatches: [EasyReport] = {
             rig.frame()
             rig.frame()
             #expect(rig.server.state.slow == h.slow && rig.server.state.step - h.step <= 1)
-            // Back at the rate it left, and on from where it stopped.
-            let moves = Self.drawnMoves(rig, g, seconds: 0.5)
+            for _ in 0..<60 where loop.hostPaused { rig.frame() }
+            // Back at the rate it left: a step or two on, the ease has moved it a little.
             #expect(!loop.hostPaused)
+            let now = loop.current.slow.rate(atStep: loop.clockStep(rig.now))
+            #expect(rate < 0.5 && now < 0.6 && abs(now - rate) < 0.15, "seed \(seed): \(rate) to \(now)")
+            // The host and the guest both run at what slow time says: so many steps, so many ticks.
+            let from = rig.server.state, drawn = Self.drawn(loop), at = loop.clockStep(rig.now), jumps = loop.clockJumps
+            rig.run(seconds: 0.15)
+            let to = rig.server.state
+            #expect(to.step > from.step && to.tick - from.tick == to.slow.tick(atStep: to.step) - from.slow.tick(atStep: from.step))
+            #expect(to.tick - from.tick <= (to.step - from.step) * 2 / 3, "seed \(seed)")
+            if loop.clockJumps == jumps {
+                let want = loop.current.slow.playTime(atStep: loop.clockStep(rig.now)) - loop.current.slow.playTime(atStep: at)
+                #expect(abs(Self.drawn(loop) - drawn - want) < 1e-6)
+            }
+            // And on from where it stopped.
+            let moves = Self.drawnMoves(rig, g, seconds: 0.35)
             #expect(moves.forward < 1.5 * Tuning.dt / 2 && moves.back < 1e-3, "seed \(seed): \(moves)")
             Self.expectInStep(rig, "seed \(seed)")
         }
@@ -422,7 +485,7 @@ let easyMatches: [EasyReport] = {
             if let span = after.slow.spans.last, after.slow.realStep(ofTick: span.end) > after.step {
                 let end = after.slow.realStep(ofTick: span.end)
                 var h = after
-                while rig.server.state.step < end, rig.server.state.phase == .rally {
+                for _ in 0..<(120 * 30) where rig.server.state.step < end && rig.server.state.phase == .rally {
                     rig.frame()
                     h = rig.server.state
                     #expect(checkInvariants(h).isEmpty)
@@ -440,9 +503,10 @@ let easyMatches: [EasyReport] = {
             }
             guard found else { continue }
             let back = rig.rejoin(gone, link: .init(oneWayDelay: 0.020, jitter: 0.004))
-            while back.loop?.snapshotStep == nil { rig.frame() }
-            let loop = back.loop!, h = rig.server.state
+            for _ in 0..<(120 * 5) where back.loop?.snapshotStep == nil { rig.frame() }
+            let loop = try #require(back.loop), h = rig.server.state
             if h.slow.rate(atStep: Double(h.step)) < 0.8 { rejoinedInSlow += 1 }
+            try #require(loop.snapshotStep != nil)
             #expect(loop.current.slow == h.slow && loop.current.settings == h.settings)
             // It draws the match where the host is, and as slow.
             #expect(abs(Self.drawn(loop) - h.time) < 8 * Tuning.dt, "seed \(seed)")

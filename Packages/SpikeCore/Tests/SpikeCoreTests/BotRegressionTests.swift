@@ -14,10 +14,13 @@ private func botSettings(_ i: Int) -> MatchSettings {
 }
 
 /// With no humans the same seed plays the same plays and scores as on `main` (commit c0562bb):
-/// who won each point and how, and how many times the game rolled its dice.
-@Test func botMatchesUnchanged() {
+/// who won each point and how, and how many times the game rolled its dice. Big plays only take
+/// time, the longer dead ball included: they change nothing.
+@Test(arguments: BigPlayMode.allCases) func botMatchesUnchanged(bigPlays: BigPlayMode) {
     for i in 0..<20 {
-        var s = GameState(settings: botSettings(i))
+        var settings = botSettings(i)
+        settings.bigPlays = bigPlays
+        var s = GameState(settings: settings)
         var points = ""
         for _ in 0..<(60 * 60 * 30) where s.phase != .matchOver {
             for case .point(let w, let reason) in step(&s, inputs: []) {
@@ -32,8 +35,9 @@ private func botSettings(_ i: Int) -> MatchSettings {
                 points += w == .home ? letter.uppercased() : letter
             }
             // Nobody to slow down for.
-            if s.step != s.tick { Issue.record("match \(i): step \(s.step), tick \(s.tick)") }
+            if bigPlays == .off, s.step != s.tick { Issue.record("match \(i): step \(s.step), tick \(s.tick)") }
         }
+        #expect((s.step > s.tick) == (bigPlays != .off))
         let played = "\(s.score.points(.home))-\(s.score.points(.away)) \(points) \(s.rng.state)"
         #expect(played == recorded[i], "match \(i)")
     }

@@ -26,8 +26,9 @@ final class Rig {
             set { welcomeBox.withLock { $0 = newValue } }
         }
         let welcomeBox = LockedBox<Message?>(nil)
-        /// What each `advance` returned, with the predicted tick it returned at.
-        var events: [(tick: Int, event: GameEvent)] = []
+        /// What each `advance` returned, with the predicted step it returned at, and in a frame the
+        /// clock jumped in the first it took (the jump takes several at once), else that again.
+        var events: [(tick: Int, event: GameEvent, from: Int)] = []
         var onFrame: ((Guest) -> Void)?
         var onFrameDebug: ((Guest) -> Void)?
 
@@ -105,7 +106,11 @@ final class Rig {
                 g.loop = loop
             }
             guard let loop = g.loop else { continue }
-            for e in loop.advance(to: now * g.clockRate) { g.events.append((loop.predicted.step, e)) }
+            let first = loop.predicted.step + 1, jumps = loop.clockJumps
+            for e in loop.advance(to: now * g.clockRate) {
+                let last = loop.predicted.step
+                g.events.append((last, e, loop.clockJumps == jumps ? last : min(first, last)))
+            }
             g.onFrame?(g)
             g.onFrameDebug?(g)
         }

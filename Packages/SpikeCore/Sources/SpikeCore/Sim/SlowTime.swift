@@ -7,6 +7,18 @@
 /// It's part of the shared state and all integers, so it predicts, rewinds and
 /// replays with the rest. Only `playTime` and `rate`, for drawing, aren't.
 public struct SlowTime: Codable, Equatable, Sendable {
+    /// How a span spreads its extra over its ticks.
+    public enum Shape: UInt8, Codable, Sendable {
+        /// Out of full speed and back into it, slowest half way.
+        case ease
+        /// The same rate throughout.
+        case hold
+        /// Out of full speed, slowest at the end.
+        case into
+        /// Slowest at the start, back into full speed.
+        case outOf
+    }
+
     public struct Span: Codable, Equatable, Sendable {
         /// It runs from the taking of play tick `from` to that of `to`…
         public var from: Int
@@ -15,6 +27,7 @@ public struct SlowTime: Codable, Equatable, Sendable {
         public var extra: Int
         /// `to`, or where a later span or the rally's end cut it short.
         public var end: Int
+        public var shape = Shape.ease
 
         /// The real steps it has added by play tick `t` (`from...`).
         func added(by t: Int) -> Int {
@@ -22,9 +35,9 @@ public struct SlowTime: Codable, Equatable, Sendable {
             guard i > 0 else { return 0 }
             guard i < n else { return extra }
             let k = i * SlowTime.segments / n, r = i * SlowTime.segments % n
-            let share = SlowTime.eased(k) * n + (SlowTime.eased(k + 1) - SlowTime.eased(k)) * r
+            let share = SlowTime.eased(k, shape) * n + (SlowTime.eased(k + 1, shape) - SlowTime.eased(k, shape)) * r
             // Rounded up: a tick is never taken before its time (`playTime`).
-            let whole = n * SlowTime.eased(SlowTime.segments)
+            let whole = n * SlowTime.eased(SlowTime.segments, shape)
             return (extra * share + whole - 1) / whole
         }
 
@@ -45,7 +58,7 @@ public struct SlowTime: Codable, Equatable, Sendable {
     /// they would. It replaces what's left of any span it overlaps, so a flight
     /// never gets more than one extra. `fromTick` is the tick just taken, or
     /// one to come.
-    public mutating func slow(fromTick: Int, toTick: Int, extraSteps: Int) {
+    public mutating func slow(fromTick: Int, toTick: Int, extraSteps: Int, shape: Shape = .ease) {
         guard fromTick >= 0, toTick > fromTick, toTick - fromTick <= Self.longest, (1...Self.longest).contains(extraSteps)
         else { return }
         var kept = spans.compactMap { s -> Span? in
@@ -53,7 +66,7 @@ public struct SlowTime: Codable, Equatable, Sendable {
             return s.from < fromTick ? Self.cut(s, at: fromTick) : nil
         }
         let i = kept.firstIndex { $0.from > fromTick } ?? kept.count
-        kept.insert(Span(from: fromTick, to: toTick, extra: extraSteps, end: toTick), at: i)
+        kept.insert(Span(from: fromTick, to: toTick, extra: extraSteps, end: toTick, shape: shape), at: i)
         spans = kept
     }
 
@@ -82,6 +95,8 @@ public struct SlowTime: Codable, Equatable, Sendable {
     static let memory = 60
     /// The most ticks a span covers, and the most real steps it adds.
     static let longest = 3600
+    /// The last play tick, or real step, taken from a peer or a file.
+    static let lastTick = 1_000_000_000
 
     // MARK: From a peer or a file
 
@@ -90,7 +105,7 @@ public struct SlowTime: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         spans = try c.decode([Span].self, forKey: .spans)
         past = try c.decode(Int.self, forKey: .past)
-        let ticks = 0...1_000_000_000
+        let ticks = 0...Self.lastTick
         var sane = spans.count <= 16 && ticks.contains(past)
         var last = 0
         for s in spans where sane {
@@ -164,10 +179,10 @@ public struct SlowTime: Codable, Equatable, Sendable {
     /// Where span `s` is `x` real steps in: ticks in, and the rate.
     private func locate(_ s: Span, _ x: Double) -> (ticks: Double, rate: Double) {
         let n = Double(s.to - s.from), extra = Double(s.extra)
-        let whole = Double(Self.eased(Self.segments)), width = n / Double(Self.segments)
+        let whole = Double(Self.eased(Self.segments, s.shape)), width = n / Double(Self.segments)
         for k in 0..<Self.segments {
-            let a = Double(k) * width + extra * Double(Self.eased(k)) / whole
-            let b = Double(k + 1) * width + extra * Double(Self.eased(k + 1)) / whole
+            let a = Double(k) * width + extra * Double(Self.eased(k, s.shape)) / whole
+            let b = Double(k + 1) * width + extra * Double(Self.eased(k + 1, s.shape)) / whole
             if x < b || k == Self.segments - 1 {
                 return ((Double(k) + (x - a) / (b - a)) * width, width / (b - a))
             }
@@ -178,11 +193,17 @@ public struct SlowTime: Codable, Equatable, Sendable {
     // MARK: The ease
 
     /// The share of a span's extra added by `k` of `segments` equal parts of its
-    /// ticks, out of `eased(segments)`: gently from full speed, to the slowest
-    /// half way, and back out the same.
-    static func eased(_ k: Int) -> Int {
-        let back = segments - k
-        return k <= segments / 2 ? k * k * k : segments * segments * segments / 4 - back * back * back
+    /// ticks, out of `eased(segments)`. An ease is a cubic: gently from full
+    /// speed, to the slowest at three times as many extra steps a tick as it
+    /// averages.
+    static func eased(_ k: Int, _ shape: Shape) -> Int {
+        let back = segments - k, cube = segments * segments * segments
+        return switch shape {
+        case .ease: k <= segments / 2 ? k * k * k : cube / 4 - back * back * back
+        case .hold: k
+        case .into: k * k * k
+        case .outOf: cube - back * back * back
+        }
     }
 
     static let segments = 64
@@ -205,6 +226,15 @@ extension SlowTime {
         let half = max(left / 2, 1)
         if toAct >= 2 * tail { return now + toAct - tail }
         return now + max(toAct / 2, min(half, Tuning.slowEaseTicks))
+    }
+
+    /// Where a big play at the start of the flight, and the camera's return,
+    /// must be over: a play leaves as much at full speed as `slowEnd` does, and
+    /// before a block's jump however quick the set.
+    static func playEnd(_ kind: TouchKind, contact: Int, now: Int) -> Int {
+        guard kind == .block else { return slowEnd(kind, contact: contact, now: now) }
+        let toAct = contact - now - Tuning.blockJumpTicks / 2, tail = ticks(Tuning.fullSpeedTail)
+        return now + (toAct >= 2 * tail ? toAct - tail : max(toAct, 0) / 2)
     }
 
     /// Adds `level`'s time to decide, between play ticks `from` and `to`.

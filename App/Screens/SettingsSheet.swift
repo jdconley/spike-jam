@@ -1,13 +1,15 @@
+import SpikeCore
 import SwiftUI
 
 /// Settings, from the gear on the start screen: each group of sounds on or off, the master volume,
-/// haptics, and which thumb is which. Stored on this phone only (`FeelSettings`), and read live by `Sounds`,
+/// haptics, which thumb is which, and which big plays slow the match. Stored on this phone only (`FeelSettings`), and read live by `Sounds`,
 /// `Haptics` and `ThumbSticks`.
 struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(FeelSettings.volumeKey) private var volume = 1.0
     @AppStorage(FeelSettings.hapticsKey) private var haptics = true
     @AppStorage(FeelSettings.swapThumbsKey) private var swapThumbs = false
+    @AppStorage(FeelSettings.bigPlaysKey) private var bigPlays: BigPlayMode = .all
 
     var body: some View {
         ZStack {
@@ -53,6 +55,17 @@ struct SettingsSheet: View {
                             section("FEEL") {
                                 row("Haptics", isOn: $haptics, id: "feel.haptics")
                             }
+                            section("BIG-PLAY SLOW-MO") {
+                                HStack(spacing: 6) {
+                                    ForEach(BigPlayMode.allCases, id: \.self) { mode in
+                                        choice(StartChoices.name(mode), picked: bigPlays == mode) { bigPlays = mode }
+                                            .accessibilityIdentifier("match.bigPlays.\(mode.rawValue)")
+                                    }
+                                }
+                                Text(Self.meaning(bigPlays))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.6))
+                            }
                             section("CONTROLS") {
                                 row("Swap thumbs", isOn: $swapThumbs, id: FeelSettings.swapThumbsKey)
                                 Text(swapThumbs ? "Left is power, right is soft." : "Right is power, left is soft.")
@@ -69,12 +82,33 @@ struct SettingsSheet: View {
         .preferredColorScheme(.dark)
     }
 
+    static func meaning(_ b: BigPlayMode) -> String {
+        switch b {
+        case .all: "Kills, aces and stuffs, and great digs, sets and block touches."
+        case .pointsOnly: "Only plays that win the point."
+        case .off: "The match never stops for one."
+        }
+    }
+
+    private func choice(_ title: String, picked: Bool, _ pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            Text(title)
+                .font(.system(size: 13, weight: .black))
+                .lineLimit(1).fixedSize()
+                .foregroundStyle(picked ? .black : .white)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(picked ? Color(red: 1, green: 0.85, blue: 0.3) : .white.opacity(0.12), in: Capsule())
+        }
+        .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.system(size: 12, weight: .heavy)).tracking(1.5)
                 .foregroundStyle(.white.opacity(0.6))
             VStack(alignment: .leading, spacing: 4) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
         }

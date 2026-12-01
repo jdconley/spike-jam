@@ -57,6 +57,7 @@ enum Rally {
         s.notes.afterBlock = nil
         s.notes.tool = nil
         s.notes.lastAttacker = nil
+        s.notes.swing = nil
         events.append(.served(server))
 
         let r = touch(.serve, server, &s, src, quality: 1, power: 0, slack: 1, blockers: 0, play: play)
@@ -331,6 +332,7 @@ enum Rally {
         events.append(.touched(.attack, hitter, quality: r.quality))
         let shot: Shot = call == .dump ? .tip : play?.shot ?? (r.tip ? .tip : .power)
         let soft = shot == .tip || shot == .roll
+        s.notes.swing = Swing(hitter: hitter, shot: shot, isDump: call == .dump)
         let power = call == .dump ? Tuning.tipPower : r.power
         // How a human's tip or roll fools the defense; nil for anything else.
         let fooling = play.flatMap { soft && call != .dump ? Tuning.softShot($0.grade) : nil }
@@ -512,15 +514,22 @@ enum Rally {
         return covers.filter { $0.id != mistimed && $0.cover >= Tuning.toolCover }
     }
 
-    /// A human's block jump, at once: it starts on the play tick of its step and
-    /// peaks half a block jump later, and that peak is judged against the
-    /// attack, as if at full speed, in real time.
+    /// A human's block jump, at once: it takes off on the play tick of its step,
+    /// and its peak, half a block jump later, is judged against the attack in
+    /// real time, as if at full speed. Its height is timed the same: as many play
+    /// ticks from the attack as it's real steps off, so by the attack the hands
+    /// are where the grade says, however few ticks slow time left to get there.
     static func jump(_ input: PlayerInput, _ s: inout GameState, _ events: inout [GameEvent]) {
         guard var w = s.notes.block, s.motion[w.athlete] != nil else { return }
-        s.motion[w.athlete]!.jump = Jump(startTick: s.slow.tick(atStep: input.tick), durationTicks: Tuning.blockJumpTicks,
-                                            height: Tuning.blockJumpHeight)
         let peak = input.time + Double(Tuning.blockJumpTicks / 2) * Tuning.dt
-        let grade = TimingJudge.grade(inputTime: peak, contactTime: Double(s.slow.realStep(ofTick: w.attackTick)) * Tuning.dt)
+        let contact = s.slow.realStep(ofTick: w.attackTick)
+        let grade = TimingJudge.grade(inputTime: peak, contactTime: Double(contact) * Tuning.dt)
+        // One way off has no hands there anyway: it's a whole jump from now.
+        let start = s.slow.tick(atStep: input.tick)
+        let wayOff = grade == .wayEarly || grade == .wayLate
+        let lead = wayOff ? 0 : max(start - (w.attackTick - (contact - input.tick)), 0)
+        s.motion[w.athlete]!.jump = Jump(startTick: start, durationTicks: Tuning.blockJumpTicks - lead, height: Tuning.blockJumpHeight,
+                                         lead: lead, rise: lead > 0 ? max(w.attackTick - start, 1) : 0)
         w.grade = grade
         s.notes.block = w
         events.append(.judged(w.id, grade))
@@ -716,8 +725,10 @@ enum Rally {
         let before = s.score
         s.ball = nil
         s.pending = nil
-        // Between rallies everything runs at full speed.
-        s.slow.stop(atTick: s.tick)
+        // Between rallies everything runs at full speed, once a big play that
+        // ended this one is over.
+        let full = BigPlays.pointEnd(s, now: s.tick)
+        s.slow.stop(atTick: full)
         s.touchesThisSide = 0
         s.lastTouch = nil
         s.rallyCount += 1
@@ -731,9 +742,9 @@ enum Rally {
             s.phase = .matchOver
             events.append(.matchWon(winner))
         } else {
-            s.phase = .deadBall(untilTick: s.tick + ticks(Tuning.deadBall))
+            s.phase = .deadBall(untilTick: full + ticks(Tuning.deadBall))
             s.disputes.consider(s, winner: winner, reason: reason, landing: landing, intoNet: intoNet, lastTouch: lastTouch,
-                                before: before, startTick: s.tick + ticks(Tuning.deadBall))
+                                before: before, startTick: full + ticks(Tuning.deadBall))
         }
     }
 
@@ -771,6 +782,7 @@ enum Rally {
     /// A pass or dig that floats over the net: a free ball for the other side.
     static func overpass(_ s: inout GameState, from: Vec3, team: TeamSide, _ events: inout [GameEvent]) {
         s.touchesThisSide = 0
+        s.notes.swing = nil
         let other = team.other
         let spot = LocalFrame.toWorld(LocalSpot(d: s.rng.float(in: 2...7), l: s.rng.float(in: -3.5...3.5)), team: other)
         incoming(.dig, to: other, spot: spot, from: from, duration: Tuning.freeBallDuration * s.settings.tempo.flightScale,
