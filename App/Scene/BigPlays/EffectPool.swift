@@ -24,6 +24,13 @@ final class EffectPool {
     /// Frames each is drawn unseen for, so that its first frame in a play isn't the first time it's drawn.
     static let warmFrames = 3
 
+    /// A slam's, whatever the effect.
+    private(set) lazy var dust: ImpactDust = {
+        let d = ImpactDust()
+        root.addChild(d.root)
+        return d
+    }()
+
     init() { root.name = "BigPlays" }
 
     var isComplete: Bool { made.count == EffectID.allCases.count && building == nil }
@@ -38,7 +45,7 @@ final class EffectPool {
     }
 
     /// Nothing is drawn.
-    var isClear: Bool { made.values.allSatisfy { !$0.root.isEnabled } }
+    var isClear: Bool { made.values.allSatisfy { !$0.root.isEnabled } && !dust.root.isEnabled }
 
     /// A frame of a match seen from `shot`: makes the next, if it's time for that.
     func prepare(_ s: GameState, _ shot: CameraShot) {
@@ -100,6 +107,7 @@ final class EffectPool {
     private func clear() {
         stopWarming()
         for e in made.values where e.root.isEnabled { e.end() }
+        dust.hide()
         frames = 0
     }
 

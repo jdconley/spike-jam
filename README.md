@@ -39,7 +39,10 @@ the same on both phones, and it's all over and the camera back behind your team 
 "Big-play slow-mo" in the settings picks All, Points only or Off; with two phones the host's choice counts.
 With Reduce Motion on the phone the camera stays where it is. A perfect pass flashes DIME!
 
-![A crater](docs/art/bigplays/kill-crater.png)
+A hard kill nobody touches, and every BOUNCE!, slams: the ball squashes flat on the floor, slow motion
+lets go, and it rockets off out of sight.
+
+![A crater, the ball squashed in it](docs/art/bigplays/bounce-squash.png)
 
 On a gamepad, the right trigger or A is the right thumb, the left trigger or X the left one, and the
 left stick or d-pad pushes.

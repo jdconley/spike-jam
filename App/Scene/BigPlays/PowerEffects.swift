@@ -55,7 +55,8 @@ final class CraterEffect: PooledEffect {
             p.y = max(p.y, 0.06)
             // Never in front of the ball: it lies at the spot.
             let away = simd_normalize(SIMD3<Float>(s.way.x, 0, s.way.z))
-            e.put(p + away * 0.5, scale: s.size * gone, turn: .turn(t * 5, simd_normalize(s.spin + [0.01, 0.02, 0])))
+            let q = p + away * 0.5
+            e.put(q, scale: stage.covers(q, 0.14 * s.size) ? 0 : s.size * gone, turn: .turn(t * 5, simd_normalize(s.spin + [0.01, 0.02, 0])))
         }
     }
 }
@@ -158,9 +159,7 @@ final class CometEffect: PooledEffect {
 
     override func camera(_ u: Double) -> CameraShot? {
         // Low, and round the ball.
-        let ball = stage.ball
-        let p = place(u, ball)
-        return CameraShot(position: p, target: ball + [0, 0.12, 0], fov: 46)
+        return CameraShot(position: place(u, stage.anchor), target: stage.eye + [0, 0.12, 0], fov: 46)
     }
 }
 
@@ -209,11 +208,13 @@ final class ComicEffect: PooledEffect {
         }
         // The lines stand still like a panel, and change twice a second.
         // With Reduce Motion there are none: they're motion.
-        guard !stage.still, let c = ScreenProjector(shot: stage.shot, size: stage.screen.size).point(stage.ball) else {
+        guard !stage.still, let c = ScreenProjector(shot: stage.shot, size: stage.screen.size).point(stage.anchor) else {
             if stage.screen.lines != nil { stage.screen.lines = nil }
             return
         }
-        let strength = Double(Curve.smooth(u, 0.02, 0.1) * Curve.gone(u, from: 0.8))
+        // And out of a slammed ball's way.
+        let clear = 1 - Curve.smooth(stage.flung ?? 0, 0, 0.12)
+        let strength = Double(Curve.smooth(u, 0.02, 0.1) * Curve.gone(u, from: 0.8) * clear)
         let hit = u > land ? 0.5 : 0.62
         stage.screen.lines = strength > 0.01 ? .init(center: c, inner: hit, strength: strength * 0.8, turn: (t * 2).rounded(.down) * 0.37) : nil
     }
@@ -265,7 +266,10 @@ final class FloorCamEffect: PooledEffect {
         let h = stage.heading
         let side = simd_cross(h, [0, 1, 0]) * (stage.spot.z > 0 ? (h.x > 0 ? -1 : 1) : (h.x > 0 ? 1 : -1))
         let p = stage.spot + h * 1.35 + side * 0.5 + [0, 0.13, 0]
-        let look = simd_mix(stage.ball, stage.spot + [0, 0.25, 0], SIMD3(repeating: 0.15))
+        // With a ball that flies off at first, and then only part of the way: from the floor, the rest is dark roof.
+        let share = 1 - 0.55 * Curve.smooth(stage.flung ?? 0, 0.1, 0.25)
+        let after = simd_mix(stage.anchor, stage.eye, SIMD3(repeating: share))
+        let look = simd_mix(after, stage.spot + [0, 0.25, 0], SIMD3(repeating: 0.15))
         return CameraShot(position: p, target: look + [0, 0.5, 0], fov: 62)
     }
 }
@@ -299,7 +303,7 @@ final class ConfettiEffect: PooledEffect {
     override func camera(_ u: Double) -> CameraShot? {
         let up = stage.up, near = min(stage.spot.x * up, 0)
         let shot = CameraShot(position: [up * (near - 8.2), 3.3 - 0.4 * Float(u), stage.spot.z * 0.3], target: [up * 1.2, 1.5, stage.spot.z * 0.12], fov: 34)
-        stage.keep(stage.ball, stage.ball + [0, 0.3, 0], post(0) + [0, 0.9, 0], post(1) + [0, 0.9, 0])
+        stage.keep(stage.anchor, stage.anchor + [0, 0.3, 0], post(0) + [0, 0.9, 0], post(1) + [0, 0.9, 0])
         return shot.fitting(stage.kept, aspect: stage.aspect, edge: 0.8, top: 0.75, bottom: 0.78, maxFov: 64)
     }
 
@@ -323,7 +327,7 @@ final class ConfettiEffect: PooledEffect {
             p.x += 0.12 * sinf(t * 6 + b.late * 30)
             // Round the ball, not over it.
             let off = p - stage.ball
-            if simd_length(off) < 0.7 { p = stage.ball + simd_normalize(off + [0, 0.05, 0]) * 0.7 }
+            if stage.ballIsThere, simd_length(off) < 0.7 { p = stage.ball + simd_normalize(off + [0, 0.05, 0]) * 0.7 }
             p.y = max(p.y, 0.03)
             b.e.put(p, scale: stage.covers(p, 0.16) ? 0 : gone * 1.6, turn: .turn(t * 7 + b.late * 20, b.spin))
         }

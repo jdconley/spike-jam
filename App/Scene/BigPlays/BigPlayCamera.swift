@@ -174,11 +174,13 @@ struct BigPlayCamera {
         let f = Self.focus(stage)
         // A slow push in.
         let push = 1 - 0.1 * Curve.smooth(u, 0, 1)
-        let ball = stage.ball
+        let ball = stage.anchor
         let lean: Float = stage.play.kind.endsPoint ? 0.3 : 0.45
         var target = simd_mix(f, ball, SIMD3(repeating: lean))
         // No lower than it stands, and not far from where it's going.
         target.y = max(target.y, 0.3)
+        // After a slammed ball, for a moment.
+        target += (stage.eye - stage.anchor) * 0.75
         let shot = CameraShot(position: f + offset * push, target: target, fov: stage.play.kind.endsPoint ? 33 : 34)
         subjects.append(ball)
         subjects.append(ball + [0, 0.35, 0])

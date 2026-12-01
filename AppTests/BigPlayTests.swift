@@ -12,7 +12,7 @@ private let phone = CGSize(width: 874, height: 402)
 
 /// Real big plays to draw, found once (`BigPlayStaging`).
 @MainActor
-private enum Staged {
+enum Staged {
     private static var found: [String: BigPlayStaging] = [:]
 
     static func play(_ k: BigPlay.Kind, team: TeamSide? = .home, human: TeamSide = .home) -> BigPlayStaging {
@@ -29,7 +29,7 @@ private enum Staged {
 
 /// A match drawn frame by frame as the match view draws it.
 @MainActor
-private final class Drawing {
+final class Drawing {
     let client: LocalClientLoop
     let ownership: HumanOwnership
     let cameras: CameraDirector
@@ -103,6 +103,9 @@ private final class Drawing {
         for _ in 0..<Int(10 * hz) {
             frame()
             if plays.play?.kind == kind { return true }
+            // What another play before it called for.
+            _ = plays.takeCues()
+            _ = plays.takePulses()
         }
         return false
     }
@@ -346,7 +349,7 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
         let made = Drawing.count(d.pool.root)
         #expect(d.plays.effect == id && p.kind == kind(for: id))
         var shown: [ObjectIdentifier: Bool] = [:], turned: [ObjectIdentifier: [Int]] = [:], lines: (turn: Double?, at: [Int]) = (nil, []), big: [Int] = []
-        var drawnFrames = 0, hidden = 0, out = 0, frames = 0, most = 0, close = 0, behind = 0
+        var drawnFrames = 0, hidden = 0, out = 0, frames = 0, most = 0, close = 0, behind = 0, flying = 0
         let gone = p.kind.endsPoint ? p.endStep : p.startStep + p.steps + p.returnSteps / 2
         while d.s.bigPlay != nil, frames < 200 {
             frames += 1
@@ -369,8 +372,11 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
             if d.s.step > gone { #expect(parts.isEmpty && d.plays.screen.isClear, "\(id) past \(gone)") }
             #expect(d.shot.position.y > 0.05 && d.shot.fov > 5 && d.shot.fov < 90, "\(id)")
             let ball = d.scene.ballPosition
-            #expect(ball != nil)
-            if let ball {
+            // A slammed ball is on its way out of the arena: in the picture for a moment as it goes.
+            let flung = d.scene.isFlung
+            if flung { flying += 1 }
+            #expect(ball != nil || flung)
+            if let ball, flying < 7 {
                 if covered(ball, from: d.shot, by: parts) { hidden += 1 }
                 if d.plays.weight == 1 {
                     close += 1
@@ -381,11 +387,12 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
                 if how != .still, at.map({ abs($0.x) > 0.95 || abs($0.y) > 0.95 }) ?? true { out += 1 }
                 let screen = ScreenProjector(shot: d.shot, size: phone).point(ball)!
                 if let spot = d.plays.screen.spotlight { #expect(hypot(spot.center.x - screen.x, spot.center.y - screen.y) < spot.radius - 10) }
-                if let l = d.plays.screen.lines { #expect(hypot(l.center.x - screen.x, l.center.y - screen.y) < l.inner * phone.height * 0.5) }
+                if let l = d.plays.screen.lines, !flung { #expect(hypot(l.center.x - screen.x, l.center.y - screen.y) < l.inner * phone.height * 0.5) }
             }
             d.frame()
         }
         #expect(frames > 40 && drawnFrames > 20)
+        #expect(p.slams == (flying > 0))
         #expect(hidden <= 1, "\(id) \(how): the ball behind it \(hidden) of \(frames) frames")
         #expect(behind <= close / 5, "\(id) \(how): a player in front of the ball \(behind) of \(close) frames")
         #expect(out == 0, "\(id) \(how): the ball out of the picture \(out) of \(frames) frames")
@@ -486,8 +493,11 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
         let d = Drawing(BigPlayStaging(kind: k, state: first.s, inputs: [:]), fresh: true)
         d.frame()
         #expect(d.plays.effect == first.plays.effect && abs(d.plays.u - first.plays.u) < 0.05)
-        #expect(d.scene.ballPosition != nil)
-        if k.endsPoint { #expect(hypot(d.scene.ballPosition!.x - d.plays.play!.spot.x, d.scene.ballPosition!.z - d.plays.play!.spot.z) < 0.05) }
+        if k.endsPoint, d.plays.play?.slams == false {
+            #expect(hypot(d.scene.ballPosition!.x - d.plays.play!.spot.x, d.scene.ballPosition!.z - d.plays.play!.spot.z) < 0.05)
+        } else {
+            #expect(d.scene.ballPosition != nil || d.scene.isFlung)
+        }
         #expect(!d.plays.takeCues().contains(.whoosh))
     }
 
@@ -699,7 +709,8 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
             d.frame()
             cues += d.plays.takeCues()
         }
-        #expect(cues.filter { $0 == .whoosh }.count == 1 && cues.filter { $0 == .boom }.count == 1)
+        #expect(cues.filter { $0 == .whoosh }.count == 1 && cues.filter { $0 == .boom || $0 == .smack }.count == 1)
+        #expect(cues.filter { $0 == .fly }.count == (k == .kill ? 1 : 0) && cues.contains(.ooh) == (k == .kill))
         #expect(cues.filter { $0 == .effect(k == .kill ? .crater : .ripple) }.count == 1)
         #expect(cues.contains(.crowd(level: 0.8)) == (k == .dig))
     }
@@ -802,8 +813,7 @@ extension simd_float4x4 {
     /// A kill that's a big play gets its own shot, not the punch-in; with big plays off, the punch-in and the
     /// shake are as they were.
     @Test func thePunchIn() {
-        let staged = Staged.play(.kill)
-        let d = Drawing(staged)
+        let d = Drawing(Staged.play(.kill))
         d.plays.forced = .crater
         var finished = false, shaken = false
         #expect(d.toPlay())
@@ -813,11 +823,28 @@ extension simd_float4x4 {
             d.frame()
         }
         #expect(!finished && shaken)
-        var off = staged
-        off.state.settings.bigPlays = .off
-        let e = Drawing(off)
+        // A kill in a match with them off, played through from a second and a half before it.
+        var settings = MatchSettings()
+        settings.gameType = .womens
+        settings.bigPlays = .off
+        settings.seed = 1
+        var sim = SimHuman(id: soloHuman, team: .home, skill: 0.92, seed: 1)
+        var s = GameState(settings: settings, humans: [sim.slot])
+        var states = [s], done: [Int: [PlayerInput]] = [:]
+        func play() -> [GameEvent] {
+            let inputs = sim.inputs(for: s)
+            if !inputs.isEmpty { done[s.step] = inputs }
+            return step(&s, inputs: inputs)
+        }
+        var killed = false
+        while !killed, s.phase != .matchOver {
+            killed = play().contains { if case .point(.home, .kill) = $0 { true } else { false } }
+            states.append(s)
+        }
+        #expect(killed)
+        let e = Drawing(BigPlayStaging(kind: .kill, state: states[max(0, states.count - 90)], inputs: done))
         var punched = false
-        for _ in 0..<400 {
+        for _ in 0..<120 {
             e.frame()
             #expect(e.s.bigPlay == nil && e.plays.play == nil)
             if e.cameras.kind == .killFinish { punched = true }
@@ -1136,7 +1163,7 @@ extension simd_float4x4 {
     /// Every sound is there, short, not loud, starts and ends quietly, and hisses no more than the arguments do.
     @Test func sounds() {
         let made = Synth.bigPlays()
-        #expect(made.count == EffectID.allCases.count + 2)
+        #expect(made.count == EffectID.allCases.count + 4)
         for (name, x) in made {
             #expect(x.allSatisfy { $0.isFinite && abs($0) <= 0.8 }, "\(name)")
             #expect(x.count > Int(0.2 * Synth.rate) && x.count <= Int(1.2 * Synth.rate), "\(name)")
@@ -1145,7 +1172,7 @@ extension simd_float4x4 {
             #expect(x.contains { abs($0) > 0.3 }, "\(name)")
         }
         // Their own group, and they dip with slow time; the swell is the crowd's.
-        for c in [Sounds.Cue.whoosh, .boom, .effect(.pinball)] { #expect(c.group == .bigPlays && c.dips) }
+        for c in [Sounds.Cue.whoosh, .boom, .smack, .fly, .effect(.pinball)] { #expect(c.group == .bigPlays && c.dips) }
         #expect(Sounds.filter([.whoosh, .boom, .effect(.gem), .crowd(level: 1)], enabled: [.crowd]) == [.crowd(level: 1)])
         #expect(SoundGroup.bigPlays.title == "Big plays")
     }

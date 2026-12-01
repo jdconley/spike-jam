@@ -16,6 +16,15 @@ final class EffectStage {
     let up: Float
     /// Where the ball is drawn.
     private(set) var ball: SIMD3<Float>
+    /// There's a ball to see: a slam's flies out of the arena.
+    private(set) var ballIsThere = true
+    /// What the camera stands by: the ball, or where it was slammed.
+    private(set) var anchor: SIMD3<Float>
+    /// What it looks at: the same, and after a slammed ball for a moment as it goes.
+    private(set) var eye: SIMD3<Float>
+    /// Real seconds since a slammed ball left the floor; nil before.
+    private(set) var flung: Double?
+    private var flungAt: Double?
     /// Its flight, kept once it's down.
     private(set) var flight: Flight?
     /// Where the touch was that the play is (or whose ball comes down).
@@ -58,6 +67,8 @@ final class EffectStage {
         flight = state.ball
         ball = [play.spot.x, SceneMapping.ballRadius, play.spot.z]
         touch = ball
+        anchor = ball
+        eye = ball
         landsAt = 0
         update(play, state)
         touch = state.ball.map { [$0.p0.x, $0.p0.y, $0.p0.z] } ?? ball
@@ -76,12 +87,30 @@ final class EffectStage {
     }
 
     /// Takes a frame: the play (a correction can move it a little), the state, and the ball as drawn.
-    func update(_ p: BigPlay, _ s: GameState) {
+    func update(_ p: BigPlay, _ s: GameState, now: Double? = nil) {
         play = p
         state = s
         if let f = s.ball { flight = f }
         if s.pending != nil { landsAt = Self.landing(p, s) }
         if let b = scene?.ballPosition { ball = b }
+        ballIsThere = scene?.ballPosition != nil
+        guard scene?.isFlung == true else {
+            flung = nil
+            flungAt = nil
+            anchor = ball
+            eye = ball
+            return
+        }
+        let now = now ?? 0
+        let at = flungAt ?? now
+        flungAt = at
+        flung = now - at
+        anchor = spot + [0, SceneMapping.ballRadius, 0]
+        let way = ball - anchor, far = simd_length(way)
+        guard far > 0.01 else { return eye = anchor }
+        // Quick, and settling.
+        let k = Curve.smooth(now - at, 0, 0.07) * (1 - Curve.smooth(now - at, 0.35, 0.85))
+        eye = anchor + way / far * min(far, 1.7) * k
     }
 
     // MARK: Where things are
@@ -171,6 +200,7 @@ final class EffectStage {
 
     /// Whether a piece `size` across at `p` would come over the ball.
     func covers(_ p: SIMD3<Float>, _ size: Float) -> Bool {
+        guard ballIsThere else { return false }
         let d = ball - shot.position, k = simd_dot(p - shot.position, d) / max(simd_length_squared(d), 0.01)
         return k < 1 && simd_distance(p, shot.position + d * k) < size + 0.15
     }

@@ -26,7 +26,7 @@ final class CourtScene {
 
     private let ball: ModelEntity
     private let ballShadow: ModelEntity
-    private let ballTrail = Entity()
+    private var ballTrail: [ModelEntity] = []
     private var builtRosters: [Roster] = []
     private var yaws: [AthleteID: Float] = [:]
     private var strides: [AthleteID: Float] = [:]
@@ -34,6 +34,11 @@ final class CourtScene {
     private var holds: [AthleteID: (choice: SceneMapping.PoseChoice, until: Double)] = [:]
     private var lastRenderTime: Double?
     private var lastBall: SIMD3<Float>?
+    /// The newest flight, for how the ball came down.
+    private var lastFlight: Flight?
+    /// The slam on now: whose, its drawing, and the play time drawn.
+    private(set) var slam: (play: BigPlay, ball: BallSlam)?
+    private(set) var slamTime = 0.0
     private var fireTick = -1
     private var onFire: Set<AthleteID> = []
     /// Poses that take over from the match's, for players arguing a call (`ArgumentPlayer`):
@@ -55,9 +60,16 @@ final class CourtScene {
                               color: [1, 0.93, 0.6], outlineWidth: 0.012, style: style, name: "ball")
         ball.isEnabled = false
         root.addChild(ball)
-        ballTrail.name = "ballTrail"
-        ballTrail.components.set(Self.trailEmitter())
-        ball.addChild(ballTrail)
+        // The same for each, smaller and redder the further back.
+        let colors: [SIMD3<Float>] = [[1, 0.86, 0.1], [1, 0.68, 0.1], [1, 0.5, 0.08], [0.98, 0.34, 0.1], [0.96, 0.18, 0.14]]
+        for (i, c) in colors.enumerated() {
+            let e = ModelEntity(mesh: LowPolyMesh.sphere(radii: SIMD3(repeating: 0.15 - 0.018 * Float(i)), segments: 10, rings: 7).resource(),
+                                materials: [ToonMaterial.flat(c)])
+            e.name = "ballTrail"
+            e.isEnabled = false
+            root.addChild(e)
+            ballTrail.append(e)
+        }
         ballShadow = ModelEntity(mesh: .generateCylinder(height: 0.004, radius: 0.2),
                                  materials: [UnlitMaterial(color: UIColor(white: 0, alpha: 0.4))])
         ballShadow.name = "ballShadow"
@@ -154,6 +166,7 @@ final class CourtScene {
                 rig.pose(choice.pose, phase: choice.phase)
             }
             if rig.isOnFire != onFire.contains(id) { rig.setOnFire(onFire.contains(id)) }
+            rig.flickerFire(Float(t.truncatingRemainder(dividingBy: 1000)))
         }
         // A step behind the clock, like everything drawn.
         drawBall(cur, at: t, realTime: (realTime ?? cur.realTime) - Tuning.dt)
@@ -162,6 +175,9 @@ final class CourtScene {
     private func drawBall(_ cur: GameState, at t: Double, realTime: Double) {
         var p: SIMD3<Float>?
         var flying = false
+        var shape = BallSlam.Drawn(position: .zero)
+        if let f = cur.ball { lastFlight = f }
+        follow(cur)
         if let toss = cur.serveToss, let m = cur.motion[toss.server] {
             // A human's toss: up to the contact point as the timing ring closes on it.
             let heightM = cur.rosters[toss.server.team.rawValue][toss.server].heightM
@@ -175,6 +191,15 @@ final class CourtScene {
         } else if let flight = cur.ball, let at = SceneMapping.ballPosition(flight, at: t) {
             p = at
             flying = t < flight.endTime
+        } else if let slam {
+            slamTime = t
+            if t < slam.ball.landTime, let f = lastFlight {
+                // The last of its way down: what's drawn is a step behind.
+                p = SceneMapping.ballPosition(f, at: t)
+            } else if let drawn = slam.ball.drawn(at: t) {
+                p = drawn.position
+                shape = drawn
+            }
         } else if let last = lastBall {
             // Dead ball: it lies where it came down.
             p = [last.x, SceneMapping.ballRadius, last.z]
@@ -182,24 +207,56 @@ final class CourtScene {
             // A phone that has just joined.
             p = [play.spot.x, SceneMapping.ballRadius, play.spot.z]
         }
-        lastBall = p
+        // A slam that's taken back leaves the ball where it came down.
+        lastBall = slam.map { $0.ball.spot } ?? p
         guard let p else {
             ball.isEnabled = false
             ballShadow.isEnabled = false
+            for e in ballTrail where e.isEnabled { e.isEnabled = false }
             return
         }
         ball.isEnabled = true
-        ball.position = p
+        ball.transform = Transform(scale: shape.scale, rotation: shape.turn, translation: p)
         ballShadow.isEnabled = true
         ballShadow.position = [p.x, 0.004, p.z]
-        let s = max(0.3, 1 - p.y / 8)
+        let s = max(0.3, 1 - p.y / 8) * shape.scale.x
         ballShadow.scale = [s, 1, s]
         // A flaming trail off an on-fire hitter's touch.
         let hot = flying && (cur.lastTouch.map(onFire.contains) ?? false)
-        if ballTrail.components[ParticleEmitterComponent.self]?.isEmitting != hot {
-            ballTrail.components[ParticleEmitterComponent.self]?.isEmitting = hot
+        for (i, e) in ballTrail.enumerated() {
+            let back = t - 0.014 * Double(i + 1)
+            guard hot, let f = cur.ball, back > f.startTime, let at = SceneMapping.ballPosition(f, at: back) else {
+                if e.isEnabled { e.isEnabled = false }
+                continue
+            }
+            e.position = at
+            if !e.isEnabled { e.isEnabled = true }
         }
     }
+
+    /// Starts the slam the state has, or ends the one that's over or taken back.
+    private func follow(_ s: GameState) {
+        guard s.ball == nil, !Self.isServeWaiting(s), let p = s.bigPlays.newest, p.slams, s.step >= p.startStep else {
+            slam = nil
+            return
+        }
+        if let on = slam, on.play.isSame(as: p), on.play.spot == p.spot { return }
+        let spot = SIMD3<Float>(p.spot.x, 0, p.spot.z)
+        var incoming = SIMD3<Float>(p.athlete.team.dir * 14, -10, 0)
+        // A phone that has just joined hasn't seen it come down: about when, then.
+        var at = s.slow.playTime(atStep: Double(p.startStep + p.steps / 2))
+        if let f = lastFlight {
+            let end = f.position(at: f.endTime), v = f.velocity(at: f.endTime)
+            if hypot(end.x - spot.x, end.z - spot.z) < 0.5 {
+                incoming = [v.x, v.y, v.z]
+                at = f.endTime
+            }
+        }
+        slam = (p, BallSlam(spot: spot, incoming: incoming, landTime: at, high: p.kind == .bounce))
+    }
+
+    /// The slam's ball is off the floor, or gone.
+    var isFlung: Bool { slam.map { $0.ball.isFlying(at: slamTime) } ?? false }
 
     /// Where the ball is drawn, if it is.
     var ballPosition: SIMD3<Float>? { ball.isEnabled ? ball.position : nil }
@@ -218,6 +275,8 @@ final class CourtScene {
         strides = [:]
         holds = [:]
         lastBall = nil
+        lastFlight = nil
+        slam = nil
         lastRenderTime = nil
         for roster in s.rosters {
             for a in roster.athletes {
@@ -229,20 +288,5 @@ final class CourtScene {
             }
         }
         builtRosters = s.rosters
-    }
-
-    private static func trailEmitter() -> ParticleEmitterComponent {
-        var pe = ParticleEmitterComponent()
-        pe.emitterShape = .point
-        pe.mainEmitter.birthRate = 500
-        pe.mainEmitter.lifeSpan = 0.35
-        pe.mainEmitter.size = 0.2
-        pe.mainEmitter.sizeMultiplierAtEndOfLifespan = 0.05
-        pe.mainEmitter.blendMode = .additive
-        pe.mainEmitter.color = .evolving(start: .single(Palette.color([1, 0.9, 0.3])),
-                                         end: .single(Palette.color([1, 0.1, 0])))
-        pe.speed = 0.05
-        pe.isEmitting = false
-        return pe
     }
 }

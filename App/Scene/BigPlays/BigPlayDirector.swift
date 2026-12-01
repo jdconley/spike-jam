@@ -35,6 +35,8 @@ final class BigPlayDirector {
     /// The newest play whose sounds were called for, and whether its landing's were.
     private var once = PlayLatch()
     private var landed = false
+    private var flew = false
+    private var pulses: [Haptics.Pulse] = []
     /// What the camera keeps in view, filled again each frame.
     private var subjects: [SIMD3<Float>] = []
     /// How the players take it: the scene reads it.
@@ -72,7 +74,7 @@ final class BigPlayDirector {
         }
         guard let stage, let effect else { return base }
         play = p
-        stage.update(p, live)
+        stage.update(p, live, now: realTime)
         u = max(age, 0) / Double(EffectStage.life(p))
         let drawing = pool.effect(effect)
         // A clock that goes back (a guest's) can be before its end again.
@@ -93,9 +95,23 @@ final class BigPlayDirector {
             landed = true
             // Not one that came down before this phone was there to see it.
             if u < stage.landsAt + 0.2, once.lands(p, live.bigPlays.contact) {
-                cues.append(.boom)
+                cues.append(p.slams ? .smack : .boom)
+                if p.slams { pulses.append(.init(style: .heavy, intensity: 1)) }
                 if !effect.soundsAtStart { cues.append(.effect(effect)) }
             }
+        }
+        if p.slams, stage.flung != nil, !flew {
+            flew = true
+            // With the smack, and not without it.
+            if landed, stage.flung == 0 {
+                cues += [.fly, .ooh]
+                pulses.append(.init(style: .light, intensity: 0.6))
+            }
+        }
+        if p.slams, u >= stage.landsAt, u < 1 {
+            pool.dust.draw(Float((u - stage.landsAt) * stage.seconds), stage)
+        } else {
+            pool.dust.hide()
         }
         if u < 1 {
             drawing.frame(u)
@@ -118,6 +134,7 @@ final class BigPlayDirector {
         own = nil
         pool.effect(id).start(p, in: s)
         landed = false
+        flew = false
         // A play a correction turns into another has been heard.
         guard once.starts(p, live.bigPlays.contact), live.step - p.startStep < Tuning.stepsPerSecond / 3 else { return }
         cues.append(.whoosh)
@@ -133,6 +150,12 @@ final class BigPlayDirector {
     func takeCues() -> [Sounds.Cue] {
         defer { cues = [] }
         return cues
+    }
+
+    /// What to feel now: a slam's smack and launch.
+    func takePulses() -> [Haptics.Pulse] {
+        defer { pulses = [] }
+        return pulses
     }
 
     // MARK: The players
@@ -157,6 +180,7 @@ final class BigPlayDirector {
         if pool.owner === self {
             let drawing = pool.effect(effect)
             if drawing.root.isEnabled { drawing.end() }
+            pool.dust.hide()
         }
         screen.clear()
         stage = nil
@@ -173,6 +197,7 @@ final class BigPlayDirector {
         end()
         once = PlayLatch()
         cues = []
+        pulses = []
     }
 
     /// Nothing is drawn.

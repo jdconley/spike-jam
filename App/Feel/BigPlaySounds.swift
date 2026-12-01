@@ -5,12 +5,14 @@ import Foundation
 extension Synth {
     static let whooshName = "bigWhoosh"
     static let boomName = "bigBoom"
+    static let smackName = "bigSmack"
+    static let flyName = "bigFly"
 
     static func name(_ e: EffectID) -> String { "big-\(e.rawValue)" }
 
     /// All of them by name. Made off the main thread, as a match starts.
     static func bigPlays() -> [String: [Float]] {
-        var out = [whooshName: whoosh(), boomName: boom()]
+        var out = [whooshName: whoosh(), boomName: boom(), smackName: smack(), flyName: fly()]
         for e in EffectID.allCases { out[name(e)] = effect(e) }
         return out
     }
@@ -91,6 +93,18 @@ extension Synth {
     /// The thump.
     static func boom() -> [Float] {
         normalized(render(0.4) { t in thump(t, from: 130, to: 52, decay: 9) + 0.4 * thump(t, from: 240, to: 110, decay: 26) }, peak: 0.75)
+    }
+
+    /// A rubber ball flat on a wooden floor: a deep thump, and the rubber giving.
+    static func smack() -> [Float] {
+        let rubber = glide(0.22, 320, 120, level: { 0.5 * min($0 / 0.03, 1) * (1 - $0) * (1 - $0) }, wobble: { 0.1 * sin(2 * .pi * 18 * $0) })
+        return normalized(mix(render(0.34) { t in thump(t, from: 210, to: 62, decay: 13) + 0.35 * thump(t, from: 520, to: 260, decay: 45) }, rubber), peak: 0.78)
+    }
+
+    /// Off it goes: up and away.
+    static func fly() -> [Float] {
+        let body = glide(0.55, 170, 640, level: { 0.5 * hump($0, peak: 0.18) * (1 - 0.3 * $0) })
+        return normalized(mix(body, air(0.55, seed: 733, hz: { 900 - 600 * min($0 / 0.55, 1) }, level: { hump($0, peak: 0.15) }), 0.7), peak: 0.6)
     }
 
     // MARK: The effects'

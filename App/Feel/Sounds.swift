@@ -63,6 +63,9 @@ final class Sounds {
         case whoosh
         /// Its thump.
         case boom
+        /// A slammed ball squashing on the floor, and flying off.
+        case smack
+        case fly
         /// Its effect's own sound.
         case effect(EffectID)
 
@@ -70,7 +73,7 @@ final class Sounds {
         /// shoes', an argument's and the ding for a perfect touch don't.
         var dips: Bool {
             switch self {
-            case .ball, .set, .net, .floor, .crowd, .ooh, .whoosh, .boom, .effect: true
+            case .ball, .set, .net, .floor, .crowd, .ooh, .whoosh, .boom, .smack, .fly, .effect: true
             case .perfect, .whistle, .squeak, .babble, .bleep: false
             }
         }
@@ -85,7 +88,7 @@ final class Sounds {
             case .squeak: .squeaks
             case .babble, .bleep: .argument
             case .ooh: .crowd
-            case .whoosh, .boom, .effect: .bigPlays
+            case .whoosh, .boom, .smack, .fly, .effect: .bigPlays
             }
         }
     }
@@ -278,6 +281,10 @@ final class Sounds {
                 voice(Synth.whooshName, volume: 0.6)
             case .boom:
                 voice(Synth.boomName, volume: 0.8)
+            case .smack:
+                voice(Synth.smackName, volume: 0.85)
+            case .fly:
+                voice(Synth.flyName, volume: 0.6)
             case .effect(let e):
                 voice(Synth.name(e), volume: 0.6)
             }
