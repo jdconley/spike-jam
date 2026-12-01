@@ -1,47 +1,34 @@
 import SpikeCore
 
-/// What the local player is aiming right now: the serve or an attack. The camera keeps the other team's court in view for
-/// both (spec §4.4).
-enum AimWindow: Equatable, Sendable {
-    case serve
-    case attack
-}
-
 /// The seam between the app and "who is the local human, and what do they own right now". The
 /// camera, haptics and sound read it; `HumanOwnership` is the real one.
 @MainActor
 protocol LocalOwnership {
     /// The local human's team; nil when nobody is playing (`-demo autoplay`).
     var localSide: TeamSide? { get }
-    /// The aimed touch the local human owns in `s`, if any.
-    func aimWindow(in s: GameState) -> AimWindow?
     /// Whether `athlete`'s touch around `s` is the local human's own (for haptics).
     func owns(_ athlete: AthleteID, in s: GameState) -> Bool
 }
 
-extension LocalOwnership {
-    func isAiming(in s: GameState) -> Bool { aimWindow(in: s) != nil }
-}
-
-/// A touch the local human owns (spec §4.1: decided as the flight toward it starts), from its
-/// `.window` event.
+/// A touch the local human owns (spec §4.1: decided as the flight toward it starts): opened by its
+/// `.window` event or, without one, by the state, which it follows.
 struct OwnedWindow: Equatable, Sendable {
     var id: ContactID
     var kind: TouchKind
-    /// The contact's tick: the serve clock, then the toss's top once tossed; the attack's for a
-    /// block.
-    var contactTick: Int
+    /// The contact's real step, as the state has it now: the serve clock, then the toss's top once
+    /// tossed; the attack's for a block.
+    var contactStep: Int
     /// Who makes the touch: the contact's athlete, or the block window's blocker.
     var athlete: AthleteID?
-    /// The tick the window first opened on.
-    var openedTick: Int
+    /// The real step the window first opened on.
+    var openedStep: Int
     /// A serve whose toss is up (its window came again with the toss's top).
     var tossed = false
-    /// The tick it closed on; nil while open.
-    var closedTick: Int?
+    /// The real step it closed on; nil while open.
+    var closedStep: Int?
 
-    var contactTime: Double { Double(contactTick) * Tuning.dt }
-    var openedTime: Double { Double(openedTick) * Tuning.dt }
+    var contactTime: Double { Double(contactStep) * Tuning.dt }
+    var openedTime: Double { Double(openedStep) * Tuning.dt }
 
     /// When the thumb should act for the touch to be on time: the contact itself, except a block,
     /// whose jump peaks half a jump after the tap.
@@ -50,8 +37,8 @@ struct OwnedWindow: Equatable, Sendable {
     }
 }
 
-/// The real ownership (spec §4.1, §5.3): the local human, the windows SpikeCore opened for them
-/// (`GameEvent.window`) that are still open in the state, and who they control (`controlled(by:)`).
+/// The real ownership (spec §4.1, §5.3): the local human, the windows open for them
+/// (from `GameEvent.window` and the state), and who they control (`controlled(by:)`).
 /// Fed the live client loop's events each frame with `observe`.
 @MainActor
 final class HumanOwnership: LocalOwnership {
@@ -80,14 +67,14 @@ final class HumanOwnership: LocalOwnership {
         guard let human else { return }
         for e in events {
             switch e {
-            case .window(let id, let kind, let owner, let tick) where owner == human:
+            case .window(let id, let kind, let owner, let step) where owner == human:
                 if var w = open[id], w.kind == kind {
-                    w.tossed = w.tossed || (kind == .serve && tick != w.contactTick)
-                    w.contactTick = tick
+                    w.tossed = w.tossed || (kind == .serve && step != w.contactStep)
+                    w.contactStep = step
                     open[id] = w
                 } else {
-                    open[id] = OwnedWindow(id: id, kind: kind, contactTick: tick, athlete: Self.athlete(for: id, s),
-                                           openedTick: s.tick)
+                    open[id] = OwnedWindow(id: id, kind: kind, contactStep: step, athlete: Self.athlete(for: id, s),
+                                           openedStep: s.step)
                 }
             case .judged(let id, let grade) where open[id] != nil || recent.contains(where: { $0.id == id }):
                 grades[id] = grade
@@ -95,17 +82,62 @@ final class HumanOwnership: LocalOwnership {
                 break
             }
         }
-        let live = Self.openContacts(s)
-        for (id, w) in open where !live.contains(id) {
+        follow(s, human)
+        let keep = s.step - Int(Self.recentSeconds * Double(Tuning.stepsPerSecond))
+        // A guest's step can slip back a few; a new match's starts over.
+        recent.removeAll { ($0.closedStep ?? s.step) < keep || $0.closedStep! > s.step + Tuning.stepsPerSecond }
+        let known = Set(open.keys).union(recent.map(\.id))
+        grades = grades.filter { known.contains($0.key) }
+    }
+
+    /// Makes the open windows the ones `s` has for this human, as a guest's corrected prediction can move
+    /// them without an event: a contact's number goes to another touch, or to nobody's (a shank); its
+    /// athlete or its time changes; or it opens again after a teammate's guessed touch was taken back, and
+    /// the networked loop doesn't always have the event.
+    private func follow(_ s: GameState, _ human: HumanID) {
+        let mine = Self.contacts(of: human, in: s)
+        for (id, w) in open where !mine.contains(where: { $0.id == id && $0.kind == w.kind }) {
             var closed = w
-            closed.closedTick = s.tick
+            closed.closedStep = s.step
             recent.append(closed)
             open[id] = nil
         }
-        let keep = s.tick - Int(Self.recentSeconds * Double(Tuning.stepsPerSecond))
-        recent.removeAll { ($0.closedTick ?? s.tick) < keep || $0.closedTick! > s.tick }
-        let known = Set(open.keys).union(recent.map(\.id))
-        grades = grades.filter { known.contains($0.key) }
+        for c in mine {
+            if open[c.id] != nil {
+                open[c.id]!.contactStep = c.step
+                open[c.id]!.athlete = c.athlete
+            } else if !c.held {
+                let before = recent.last { $0.id == c.id && $0.kind == c.kind }
+                recent.removeAll { $0.id == c.id }
+                open[c.id] = OwnedWindow(id: c.id, kind: c.kind, contactStep: c.step, athlete: c.athlete,
+                                         openedStep: before?.openedStep ?? s.step, tossed: c.kind == .serve && s.serveToss != nil)
+            }
+        }
+    }
+
+    /// A contact `human` has still to play.
+    private struct Coming {
+        var id: ContactID
+        var kind: TouchKind
+        var step: Int
+        var athlete: AthleteID?
+        /// Behind a block: its window isn't open yet.
+        var held: Bool
+    }
+
+    /// Those in `s`: the block window, the pending touch and the dig held behind a block.
+    private static func contacts(of human: HumanID, in s: GameState) -> [Coming] {
+        var out: [Coming] = []
+        if let w = s.notes.block, w.owner == human, w.id != .none {
+            out.append(Coming(id: w.id, kind: .block, step: s.slow.realStep(ofTick: w.attackTick), athlete: w.athlete, held: false))
+        }
+        for (c, held) in [(s.pending, false), (s.notes.afterBlock, true)] {
+            guard let c, let kind = c.kind, c.owner == human, c.id != .none, !out.contains(where: { $0.id == c.id }) else { continue }
+            // A block's own contact is its window's, above.
+            let step = s.contactStep(of: c.id) ?? s.contactStep(c)
+            out.append(Coming(id: c.id, kind: kind, step: step, athlete: c.athlete, held: held || kind == .block || s.phase != .rally))
+        }
+        return out
     }
 
     /// Forgets everything, as at the start of a new match.
@@ -113,12 +145,6 @@ final class HumanOwnership: LocalOwnership {
         open = [:]
         recent = []
         grades = [:]
-    }
-
-    /// The contacts still to come in `s`: the pending one, the dig held behind a block, and the
-    /// human block window.
-    static func openContacts(_ s: GameState) -> Set<ContactID> {
-        Set([s.pending?.id, s.notes.afterBlock?.id, s.notes.block?.id].compactMap { $0 }.filter { $0 != .none })
     }
 
     static func athlete(for id: ContactID, _ s: GameState) -> AthleteID? {
@@ -146,16 +172,6 @@ final class HumanOwnership: LocalOwnership {
     }
 
     // MARK: LocalOwnership
-
-    /// The serve or attack the local human owns in `s`: the contact coming next is theirs.
-    func aimWindow(in s: GameState) -> AimWindow? {
-        guard let human, let p = s.pending, p.owner == human else { return nil }
-        switch p.kind {
-        case .serve?: return .serve
-        case .attack?: return .attack
-        default: return nil
-        }
-    }
 
     func owns(_ athlete: AthleteID, in s: GameState) -> Bool {
         guard human != nil else { return false }

@@ -302,7 +302,7 @@ import Testing
         let t = rig.clock(rig.s.time)
         rig.pad.down(.soft, at: t)
         rig.pad.up(.soft, at: t + 0.1)
-        rig.ownership.observe([.window(c, .serve, owner: soloHuman, contactTick: rig.s.tick + 60)], in: rig.s)
+        rig.ownership.observe([.window(c, .serve, owner: soloHuman, contactStep: rig.s.tick + 60)], in: rig.s)
         let lit = glow(rig, &g)
         #expect(lit.side == .away && lit.zones.filter { $0.lit != .no }.count == 1)
     }
@@ -399,7 +399,7 @@ import Testing
             var g = AimGlow()
             let p = PlayRig(Moment.theirs(.set))
             let hitters = Set(AimPad.reads(p.s, against: .away).values)
-            func frame() -> GlowState { g.frame(live: p.s, ownership: p.ownership, choice: p.pad.choice, time: p.s.time) }
+            func frame() -> GlowState { g.frame(live: p.s, ownership: p.ownership, choice: p.pad.choice, time: p.s.realTime) }
             let rest = frame()
             #expect(Set(rest.lanes.map(\.hitter)) == hitters && rest.lanes.allSatisfy { $0.lit == .no && $0.from == $0.to })
             p.down(.power, at: p.now)

@@ -249,8 +249,8 @@ import Testing
                 clock += Tuning.dt
                 let events = client.advance(to: clock)
                 ownership.observe(events, in: client.current)
-                pad.update(client.current, now: clock - client.alpha * Tuning.dt)
-                thumbs.frame(client.current, time: client.current.time + client.alpha * Tuning.dt, clock: clock)
+                pad.update(client.current, time: client.realTime, now: clock)
+                thumbs.frame(client.current, time: client.realTime, clock: clock)
                 // READY in the huddle, as a person would.
                 if case .huddle = client.current.phase, client.current.human(soloHuman)?.ready == false {
                     client.send(PlayerInput(human: soloHuman, tick: 0, action: .ready), at: clock)

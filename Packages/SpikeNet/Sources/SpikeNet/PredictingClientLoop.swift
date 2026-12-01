@@ -9,7 +9,7 @@ import SpikeCore
 /// host's input buffer, so its own inputs reach the host just in time, and it predicts every
 /// step itself, so its own touches play at once.
 ///
-/// - Each snapshot is checked against what it predicted for that tick. If they differ, it
+/// - Each snapshot is checked against what it predicted for that step. If they differ, it
 ///   restores the snapshot and replays the inputs the host hadn't played yet (its own and the
 ///   other humans' it has heard of), and the `Smoother` eases the drawn ball and players from
 ///   the old prediction to the new. Inputs are placed as the host places them (`Placement`).
@@ -28,7 +28,7 @@ public final class PredictingClientLoop {
     public static let ringSize = 60
     /// The most steps one `advance` takes; a longer gap is caught up over the next frames.
     public static let maxStepsPerAdvance = 30
-    /// How far ahead of the snapshot's tick to start before the host has measured anything.
+    /// How far ahead of the snapshot's step to start before the host has measured anything.
     public static let initialLead = 4.0
     /// Inputs per packet: each goes again in every packet until confirmed, oldest first.
     public static let maxItemsPerPacket = 32
@@ -37,19 +37,25 @@ public final class PredictingClientLoop {
     public static func isCelebration(_ e: GameEvent) -> Bool { Celebration.kind(of: e) != nil }
 
     public let human: HumanID
-    /// Drawn: the state before the newest step, and the newest, with corrections eased and the
-    /// confirmed score.
+    /// Drawn: the state before the newest play tick, and the newest, with corrections eased and the
+    /// confirmed score. In slow time they are several real steps apart.
     public private(set) var previous: GameState
     public private(set) var current: GameState
-    /// How far the clock is from `previous` to `current`, 0..<1.
+    /// How far play time is from `previous` to `current`: 0...1, and in slow time now and then a
+    /// little more (`GameState.drawAlpha`).
     public private(set) var alpha: Double = 0
-    /// The prediction itself, undrawn.
+    /// The prediction itself, undrawn, and the state before its newest play tick.
     public private(set) var predicted: GameState
     private var predictedBefore: GameState
+    /// How far the clock is past the newest step, 0...1 of a step.
+    private var fraction: Double = 0
+    /// Where the match is in real time, in seconds: what inputs are stamped and judged in
+    /// (`GameState.contactStep`), and what timing rings and other real timers run on.
+    public var realTime: Double { (Double(predicted.step) + fraction) * Tuning.dt }
     /// Every celebration the host confirmed this match, in order.
     public private(set) var confirmedEvents: [GameEvent] = []
-    /// The newest snapshot's tick; nil before the first.
-    public private(set) var snapshotTick: Int?
+    /// The newest snapshot's real step; nil before the first.
+    public private(set) var snapshotStep: Int?
     /// The host said bye.
     public private(set) var hostLeft = false
     public private(set) var isPaused = false
@@ -64,7 +70,7 @@ public final class PredictingClientLoop {
     public private(set) var replayedSteps = 0
     /// Times the clock jumped to get back in step with the host.
     public private(set) var clockJumps = 0
-    /// Called before each new step (not replays) for inputs stamped with ticks, such as a
+    /// Called before each new step (not replays) for inputs already stamped, such as a
     /// `SimHuman`'s; they go in as `enqueue` would put them.
     public var inputSource: ((GameState) -> [PlayerInput])?
     /// Each predicted celebration, held back until confirmed (for tests and logs).
@@ -76,17 +82,17 @@ public final class PredictingClientLoop {
     private let server: PeerID
     private let inbox = Inbox()
 
-    // The clock: the tick `anchorTick` was at `anchorTime`, running at `rate`.
+    // The clock: the real step `anchorStep` was at `anchorTime`, running at `rate`.
     private var anchorTime: Double?
-    private var anchorTick: Double = 0
+    private var anchorStep: Double = 0
     private var rate: Double = 1
-    /// The clock jumped to this tick: don't jump again until the host has a packet sent since
-    /// (one from before has a tick below it, or, after a jump back, above the clock).
+    /// The clock jumped to this step: don't jump again until the host has a packet sent since
+    /// (one from before has a step below it, or, after a jump back, above the clock).
     private var jumpedAt: Int?
-    /// While the host is paused: the tick the clock stopped at.
-    private var frozenTick: Double?
-    /// The newest tick the host said it paused at.
-    private var pausedTick: Int?
+    /// While the host is paused: the step the clock stopped at.
+    private var frozenStep: Double?
+    /// The newest step the host said it paused at.
+    private var pausedStep: Int?
 
     struct Own {
         var seq: UInt32
@@ -110,17 +116,19 @@ public final class PredictingClientLoop {
     private var nextReliable: UInt32 = 1
     private var reliableIncluded: UInt32 = 0
 
-    /// A predicted state and the inputs still waiting as it was reached.
+    /// A predicted state, the inputs still waiting as it was reached, and the state before its
+    /// newest play tick.
     struct Entry {
         var state: GameState
         var waiting: [NetInput]
+        var before: GameState
     }
 
-    /// One per tick, oldest first.
+    /// One per real step, oldest first.
     private var ring: [Entry] = []
-    private var smoother = Smoother()
-    /// Events already shown, by tick, so a replay doesn't show them twice.
-    private var shown: [(tick: Int, event: GameEvent)] = []
+    private(set) var smoother = Smoother()
+    /// Events already shown, by step, so a replay doesn't show them twice.
+    private var shown: [(step: Int, event: GameEvent)] = []
     private var lastCelebration: UInt32 = 0
     private var points: [Int]
     private var winner: TeamSide?
@@ -128,12 +136,13 @@ public final class PredictingClientLoop {
 
     /// A guest of the host at `server`, as `human`, from the welcome. It shows nothing until
     /// the first snapshot.
-    public init(transport: any Transport, server: PeerID, human: HumanID, settings: MatchSettings, startTick: Int) {
+    public init(transport: any Transport, server: PeerID, human: HumanID, settings: MatchSettings, startStep: Int) {
         self.transport = transport
         self.server = server
         self.human = human
         var s = GameState(settings: settings)
-        s.tick = startTick
+        s.tick = startStep
+        s.step = startStep
         previous = s
         current = s
         predicted = s
@@ -145,29 +154,29 @@ public final class PredictingClientLoop {
 
     /// From a welcome message, else nil.
     public convenience init?(welcome: Message, transport: any Transport, server: PeerID) {
-        guard case .welcome(let h, let settings, let startTick) = welcome else { return nil }
-        self.init(transport: transport, server: server, human: h, settings: settings, startTick: startTick)
+        guard case .welcome(let h, let settings, let startStep) = welcome else { return nil }
+        self.init(transport: transport, server: server, human: h, settings: settings, startStep: startStep)
     }
 
     // MARK: - The clock
 
-    /// The tick the clock is at, with the fraction into it.
-    public func clockTick(_ now: Double) -> Double {
-        if let frozenTick { return frozenTick }
-        guard let anchorTime else { return Double(predicted.tick) }
-        return anchorTick + (now - anchorTime) / Tuning.dt * rate
+    /// The real step the clock is at, with the fraction into it.
+    public func clockStep(_ now: Double) -> Double {
+        if let frozenStep { return frozenStep }
+        guard let anchorTime else { return Double(predicted.step) }
+        return anchorStep + (now - anchorTime) / Tuning.dt * rate
     }
 
-    /// The tick an input at `time` belongs to, and how far into it.
+    /// The stamp of an input at `time`: the real step it belongs to, and how far into it.
     public func stamp(at time: Double) -> (tick: Int, offset: Double) {
-        let t = clockTick(time)
+        let t = clockStep(time)
         let tick = Int((t + 1e-7).rounded(.down))
         let offset = (t - Double(tick)) * Tuning.dt
         return (tick, min(max(offset, 0), Tuning.dt.nextDown))
     }
 
     func reanchor(_ now: Double) {
-        anchorTick = clockTick(now)
+        anchorStep = clockStep(now)
         anchorTime = now
     }
 
@@ -176,11 +185,11 @@ public final class PredictingClientLoop {
         guard paused != hostPaused else { return }
         hostPaused = paused
         if paused {
-            frozenTick = clockTick(now)
-        } else if let f = frozenTick {
-            frozenTick = nil
+            frozenStep = clockStep(now)
+        } else if let f = frozenStep {
+            frozenStep = nil
             if anchorTime != nil {
-                anchorTick = f
+                anchorStep = f
                 anchorTime = now
             }
         }
@@ -189,7 +198,7 @@ public final class PredictingClientLoop {
     // MARK: - Inputs
 
     /// Queues an input that happened at `time` (the app's `ClientLoop.send`). Huddle actions go
-    /// reliably; the rest are stamped with the tick and offset of `time`.
+    /// reliably; the rest are stamped with the real step and offset of `time`.
     public func send(_ input: PlayerInput, at time: Double) {
         var input = input
         input.human = human
@@ -197,7 +206,7 @@ public final class PredictingClientLoop {
         case .pick, .call, .combo, .ready, .teamSettings:
             reliable.append(Reliable(seq: nextReliable, action: input.action, sent: -.infinity))
             nextReliable += 1
-            input.tick = predicted.tick
+            input.tick = predicted.step
             input.offset = 0
             waiting.append(NetInput(input))
             sendReliable(now: time)
@@ -209,24 +218,24 @@ public final class PredictingClientLoop {
         }
     }
 
-    /// Queues an input already stamped with its tick and offset. A touch is sent with the
-    /// contact's tick as predicted now, which the host judges it against. One for a step already
+    /// Queues an input already stamped with its step and offset. A touch is sent with the
+    /// contact's real step as predicted now, which the host judges it against. One for a step already
     /// taken is played from that step: the prediction rewinds to it, as the host will.
     public func enqueue(_ input: PlayerInput) {
         var input = input
         input.human = human
-        let item = NetInput(input, seen: input.contact.flatMap { Placement.contactTick($0, predicted) })
+        let item = NetInput(input, seen: input.contact.flatMap { Placement.contactStep($0, predicted) })
         own.append(Own(seq: nextSeq, input: item))
         nextSeq += 1
         onInputSent?(input)
-        if input.tick < predicted.tick, input.tick >= (snapshotTick ?? .min), let i = ring.lastIndex(where: { $0.state.tick == input.tick }) {
-            let old = predicted
+        if input.tick < predicted.step, input.tick >= (snapshotStep ?? .min), let i = ring.lastIndex(where: { $0.state.step == input.tick }) {
+            let old = picture
             var start = ring[i]
             // What came in since that step waits there too.
             start.waiting += waiting.filter { !start.waiting.contains($0) }
             start.waiting.append(item)
-            replay(from: start, to: predicted.tick)
-            smoother.correct(from: old, to: predicted)
+            replay(from: start, to: predicted.step)
+            smoother.correct(from: old, to: picture, at: realTime)
         } else {
             waiting.append(item)
         }
@@ -235,7 +244,7 @@ public final class PredictingClientLoop {
     /// What another human's touch most likely is until the host says: on time, with the AI's
     /// choices. Their serves and blocks aren't guessed.
     func guesses(_ s: GameState, _ waiting: [NetInput]) -> [PlayerInput] {
-        guard let c = s.pending, let owner = c.owner, owner != human, let kind = c.kind, c.tick == s.tick + 1,
+        guard let c = s.pending, let owner = c.owner, owner != human, let kind = c.kind, s.contactStep(c) == s.step + 1,
               !s.inputBuffer.contains(where: { $0.human == owner && $0.contact == c.id }),
               !waiting.contains(where: { $0.input.human == owner && $0.input.contact == c.id }) else { return [] }
         let action: InputAction
@@ -244,7 +253,7 @@ public final class PredictingClientLoop {
         case .attack: action = .release(contact: c.id, aim: nil, shot: .power)
         case .serve, .block: return []
         }
-        return [PlayerInput(human: owner, tick: s.tick, offset: Float(Tuning.dt).nextDown, action: action)]
+        return [PlayerInput(human: owner, tick: s.step, offset: Float(Tuning.dt).nextDown, action: action)]
     }
 
     // MARK: - Stepping
@@ -256,20 +265,20 @@ public final class PredictingClientLoop {
         receive(now)
         var events = pendingEvents
         pendingEvents = []
-        guard snapshotTick != nil else { return events }
-        let target = clockTick(now)
+        guard snapshotStep != nil else { return events }
+        let target = clockStep(now)
         let goal = Int((target + 1e-9).rounded(.down))
         var steps = 0
-        while predicted.tick < goal && steps < Self.maxStepsPerAdvance {
+        while predicted.step < goal && steps < Self.maxStepsPerAdvance {
             events += stepLive()
             steps += 1
         }
         events += pendingEvents
         pendingEvents = []
-        alpha = predicted.tick == goal ? min(max(target - Double(goal), 0), 1) : (predicted.tick < goal ? 1 : 0)
+        fraction = predicted.step == goal ? min(max(target - Double(goal), 0), 1) : (predicted.step < goal ? 1 : 0)
         if steps > 0 { sendInputs() }
         sendReliable(now: now)
-        smoother.advance(to: predicted.time)
+        smoother.advance(to: realTime)
         draw()
         return events
     }
@@ -279,10 +288,11 @@ public final class PredictingClientLoop {
         if let source = inputSource {
             for i in source(predicted) { enqueue(i) }
         }
-        predictedBefore = predicted
+        let was = predicted
         let raw = stepOnce(&predicted, &waiting)
-        remember(predicted, waiting)
-        return show(raw, at: predicted.tick)
+        if predicted.tick > was.tick { predictedBefore = was }
+        remember(predicted, waiting, before: predictedBefore)
+        return show(raw, at: predicted.step)
     }
 
     /// One step of a prediction: the inputs due, then the guesses.
@@ -292,43 +302,52 @@ public final class PredictingClientLoop {
         return step(&s, inputs: inputs)
     }
 
-    /// Predicts again from `start` to `tick` with what it knows now.
-    func replay(from start: Entry, to tick: Int) {
+    /// Predicts again from `start` to real step `last` with what it knows now.
+    func replay(from start: Entry, to last: Int) {
         var s = start.state
         var w = start.waiting
-        ring.removeAll { $0.state.tick >= s.tick }
-        remember(s, w)
-        var before = s
-        while s.tick < tick {
-            before = s
+        ring.removeAll { $0.state.step >= s.step }
+        var before = start.before
+        remember(s, w, before: before)
+        while s.step < last {
+            let was = s
             let raw = stepOnce(&s, &w)
+            if s.tick > was.tick { before = was }
             replayedSteps += 1
-            remember(s, w)
-            pendingEvents += show(raw, at: s.tick)
+            remember(s, w, before: before)
+            pendingEvents += show(raw, at: s.step)
         }
-        predictedBefore = s.tick > start.state.tick ? before : (state(at: s.tick - 1) ?? s)
+        predictedBefore = before
         predicted = s
         waiting = w
     }
 
-    func remember(_ s: GameState, _ w: [NetInput]) {
-        if let last = ring.last, last.state.tick >= s.tick { ring.removeAll { $0.state.tick >= s.tick } }
-        ring.append(Entry(state: s, waiting: w))
+    /// About the state before `s`'s newest play tick, for drawing up to `s` (a snapshot has no more).
+    static func tickBefore(_ s: GameState) -> GameState {
+        var b = s
+        b.tick &-= 1
+        for id in b.motion.keys { b.motion[id]!.pos = b.motion[id]!.pos - b.motion[id]!.vel * Float(Tuning.dt) }
+        return b
+    }
+
+    func remember(_ s: GameState, _ w: [NetInput], before: GameState) {
+        if let last = ring.last, last.state.step >= s.step { ring.removeAll { $0.state.step >= s.step } }
+        ring.append(Entry(state: s, waiting: w, before: before))
         if ring.count > Self.ringSize { ring.removeFirst(ring.count - Self.ringSize) }
     }
 
     /// The events of one step that haven't been shown: celebrations are held for the host, and a
     /// replay's repeats of what was already shown are dropped.
-    func show(_ raw: [GameEvent], at tick: Int) -> [GameEvent] {
+    func show(_ raw: [GameEvent], at step: Int) -> [GameEvent] {
         var out: [GameEvent] = []
         for e in raw {
             if Self.isCelebration(e) {
-                onPredictedCelebration?(e, tick)
+                onPredictedCelebration?(e, step)
                 continue
             }
             let key = Self.key(e)
-            if shown.contains(where: { abs($0.tick - tick) <= 12 && $0.event == key }) { continue }
-            shown.append((tick, key))
+            if shown.contains(where: { abs($0.step - step) <= 12 && $0.event == key }) { continue }
+            shown.append((step, key))
             out.append(e)
         }
         if shown.count > 256 { shown.removeFirst(shown.count - 256) }
@@ -342,6 +361,12 @@ public final class PredictingClientLoop {
         return e
     }
 
+    /// What the prediction shows now.
+    var picture: Picture {
+        Picture(previous: predictedBefore, current: predicted,
+                alpha: predicted.drawAlpha(from: predictedBefore, atStep: Double(predicted.step) + fraction))
+    }
+
     /// The states the app draws.
     func draw() {
         func shown(_ s: GameState) -> GameState {
@@ -350,13 +375,15 @@ public final class PredictingClientLoop {
             d.score.winner = winner
             return d
         }
-        previous = shown(predictedBefore)
-        current = shown(predicted)
+        let p = picture
+        previous = shown(p.previous)
+        current = shown(p.current)
+        alpha = p.alpha
     }
 
-    /// The predicted state at `tick`, if the ring still has it.
-    public func state(at tick: Int) -> GameState? {
-        ring.last { $0.state.tick == tick }?.state
+    /// The predicted state at real step `step`, if the ring still has it.
+    public func state(at step: Int) -> GameState? {
+        ring.last { $0.state.step == step }?.state
     }
 
     // MARK: - Receiving
@@ -367,7 +394,8 @@ public final class PredictingClientLoop {
             guard let m = try? Wire.decode(data) else { continue }
             switch m {
             case .snapshot(let s):
-                if s.tick > (newest?.tick ?? snapshotTick ?? Int.min) { newest = s }
+                // One whose state isn't from the step it says is nothing to go by.
+                if s.dynamic.step == s.step, s.step > (newest?.step ?? snapshotStep ?? Int.min) { newest = s }
             case .timeHint(let ppm):
                 if anchorTime != nil { reanchor(now) }
                 rate = 1 + Double(ppm) / 1_000_000
@@ -375,28 +403,28 @@ public final class PredictingClientLoop {
                 reliable.removeAll { $0.seq <= seq }
             case .bye:
                 hostLeft = true
-            case .paused(let tick):
+            case .paused(let step):
                 // One that comes after a later snapshot is old news: the host is back.
-                if !ignoresHostPause, tick >= (snapshotTick ?? .min) { pausedTick = max(pausedTick ?? tick, tick) }
+                if !ignoresHostPause, step >= (snapshotStep ?? .min) { pausedStep = max(pausedStep ?? step, step) }
             case .welcome, .hello, .inputs, .reliable:
                 break
             }
         }
-        // A snapshot after the pause's tick means the host is back.
-        if let p = pausedTick, let newest, newest.tick > p { pausedTick = nil }
-        setHostPaused(pausedTick != nil, now)
+        // A snapshot after the pause's step means the host is back.
+        if let p = pausedStep, let newest, newest.step > p { pausedStep = nil }
+        setHostPaused(pausedStep != nil, now)
         if let newest { take(newest, now) }
     }
 
     func take(_ snap: Snapshot, _ now: Double) {
-        let firstOne = snapshotTick == nil
-        snapshotTick = snap.tick
-        var packetTick: Int?
+        let firstOne = snapshotStep == nil
+        snapshotStep = snap.step
+        var packetStep: Int?
         if let c = snap.confirmedThrough.first(where: { $0.human == human }) {
             confirmedSeq = max(confirmedSeq, c.input)
             reliableIncluded = max(reliableIncluded, c.reliable)
             reliable.removeAll { $0.seq <= c.reliable }
-            if c.packetTick >= 0 { packetTick = c.packetTick }
+            if c.packetStep >= 0 { packetStep = c.packetStep }
         }
         own.removeAll { $0.seq <= confirmedSeq }
         for c in snap.confirmed.celebrations.sorted(by: { $0.seq < $1.seq }) where c.seq > lastCelebration {
@@ -412,31 +440,32 @@ public final class PredictingClientLoop {
         // What the host has yet to play: what it holds, then what it hasn't heard yet (own inputs
         // and huddle actions), as it will get them.
         let waitingNow = snap.pending + own.map(\.input) + reliable.filter { $0.seq > reliableIncluded }.map {
-            NetInput(PlayerInput(human: human, tick: snap.tick, action: $0.action))
+            NetInput(PlayerInput(human: human, tick: snap.step, action: $0.action))
         }
         if firstOne {
             ring = []
             waiting = waitingNow
-            remember(host, waiting)
+            remember(host, waiting, before: Self.tickBefore(host))
             predicted = host
-            predictedBefore = host
-            anchorTick = Double(snap.tick) + Self.initialLead
+            predictedBefore = Self.tickBefore(host)
+            anchorStep = Double(snap.step) + Self.initialLead
             anchorTime = now
             draw()
             return
         }
-        let target = Int((clockTick(now) + 1e-9).rounded(.down))
-        let to = max(snap.tick, min(predicted.tick, target))
-        if to == predicted.tick, let mine = ring.last(where: { $0.state.tick == snap.tick }),
+        let target = Int((clockStep(now) + 1e-9).rounded(.down))
+        let to = max(snap.step, min(predicted.step, target))
+        if to == predicted.step, let mine = ring.last(where: { $0.state.step == snap.step }),
            mine.state == host, Self.same(mine.waiting, waitingNow) {
-            syncClock(snap, packetTick, now)
+            syncClock(snap, packetStep, now)
             return
         }
         corrections += 1
-        let old = predicted
-        replay(from: Entry(state: host, waiting: waitingNow), to: to)
-        if old.tick == predicted.tick { smoother.correct(from: old, to: predicted) }
-        syncClock(snap, packetTick, now)
+        // A window already open in `host` isn't announced: no step replayed from here opens it. Go by the state.
+        let old = picture
+        replay(from: Entry(state: host, waiting: waitingNow, before: Self.tickBefore(host)), to: to)
+        if old.current.step == predicted.step { smoother.correct(from: old, to: picture, at: realTime) }
+        syncClock(snap, packetStep, now)
     }
 
     /// The same inputs, whatever the order they came in.
@@ -446,17 +475,17 @@ public final class PredictingClientLoop {
 
     /// The coarse clock: the time hints keep the lead right, but far off (at the start, or after
     /// a stall) the clock jumps so the host gets inputs about two steps early.
-    func syncClock(_ snap: Snapshot, _ packetTick: Int?, _ now: Double) {
-        guard let p = packetTick else { return }
+    func syncClock(_ snap: Snapshot, _ packetStep: Int?, _ now: Double) {
+        guard let p = packetStep else { return }
         if let j = jumpedAt {
-            guard p >= j, Double(p) <= clockTick(now) + 2 else { return }
+            guard p >= j, Double(p) <= clockStep(now) + 2 else { return }
             jumpedAt = nil
         }
-        let early = Double(p - snap.tick)
+        let early = Double(p - snap.step)
         guard early < 0 || early > 5 else { return }
         reanchor(now)
-        anchorTick += ServerLoop.targetSlack + 0.5 - early
-        jumpedAt = Int(anchorTick.rounded(.down))
+        anchorStep += ServerLoop.targetSlack + 0.5 - early
+        jumpedAt = Int(anchorStep.rounded(.down))
         clockJumps += 1
     }
 
@@ -469,7 +498,7 @@ public final class PredictingClientLoop {
 
     func sendInputs() {
         let unconfirmed = own.prefix(Self.maxItemsPerPacket)
-        send(.inputs(tick: predicted.tick, ack: snapshotTick ?? -1, first: unconfirmed.first?.seq ?? nextSeq,
+        send(.inputs(step: predicted.step, ack: snapshotStep ?? -1, first: unconfirmed.first?.seq ?? nextSeq,
                      items: unconfirmed.map(\.input)))
     }
 
@@ -491,8 +520,8 @@ public final class PredictingClientLoop {
     /// snapshot bring it back to the host's time.
     public func resume(at now: Double) {
         isPaused = false
-        if anchorTime != nil, frozenTick == nil {
-            anchorTick = Double(predicted.tick) + alpha
+        if anchorTime != nil, frozenStep == nil {
+            anchorStep = Double(predicted.step) + fraction
             anchorTime = now
         }
     }

@@ -140,7 +140,7 @@ private func play(seed: UInt64, humans: [HumanSlot] = [], inputs: (GameState) ->
             var inputs: [PlayerInput] = []
             if case .dispute = s.phase {
                 if started == nil { started = s.tick }
-                if s.tick == started! + 30 { inputs = [PlayerInput(human: me.id, tick: s.tick - 1, action: .ready)] }
+                if s.tick == started! + 30 { inputs = [PlayerInput(human: me.id, tick: s.step - 1, action: .ready)] }
             }
             _ = step(&s, inputs: inputs)
             if let st = started, case .huddle = s.phase {
@@ -157,7 +157,7 @@ private func play(seed: UInt64, humans: [HumanSlot] = [], inputs: (GameState) ->
             var inputs: [PlayerInput] = []
             if case .dispute = two.phase {
                 if opened == nil { opened = two.tick }
-                if two.tick == opened! + 30 { inputs = [PlayerInput(human: me.id, tick: two.tick - 1, action: .ready)] }
+                if two.tick == opened! + 30 { inputs = [PlayerInput(human: me.id, tick: two.step - 1, action: .ready)] }
             }
             _ = step(&two, inputs: inputs)
             if let o = opened, case .huddle = two.phase {

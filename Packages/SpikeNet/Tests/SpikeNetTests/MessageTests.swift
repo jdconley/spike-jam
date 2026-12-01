@@ -13,7 +13,7 @@ func busyState(seed: UInt64 = 7) -> GameState {
     for _ in 0..<(60 * 20) {
         let inputs = humans.indices.flatMap { humans[$0].inputs(for: s) }
         _ = step(&s, inputs: inputs)
-        if s.tick > 60 * 12, s.ball != nil, s.phase == .rally, !s.inputBuffer.isEmpty || s.notes.block != nil { break }
+        if s.step > 60 * 12, s.ball != nil, s.phase == .rally, !s.inputBuffer.isEmpty || s.notes.block != nil { break }
     }
     return s
 }
@@ -23,13 +23,13 @@ func busyState(seed: UInt64 = 7) -> GameState {
         let s = busyState()
         let h = HumanID(raw: 3)
         let snap = Snapshot(
-            tick: s.tick, dynamic: s.dynamic(),
-            confirmedThrough: [Confirmation(human: h, input: 9, reliable: 2, packetTick: s.tick + 2)],
-            confirmed: Confirmed(tick: s.tick - 9, points: [3, 4], winner: nil,
-                                 celebrations: [Celebration(seq: 1, tick: 40, kind: .point(.home, .kill)),
-                                                Celebration(seq: 2, tick: 41, kind: .sideOut(.home, rotation: 2)),
-                                                Celebration(seq: 3, tick: 41, kind: .fire(AthleteID(team: .home, index: 2), on: true)),
-                                                Celebration(seq: 4, tick: 99, kind: .matchWon(.away))]))
+            step: s.step, dynamic: s.dynamic(),
+            confirmedThrough: [Confirmation(human: h, input: 9, reliable: 2, packetStep: s.step + 2)],
+            confirmed: Confirmed(step: s.step - 9, points: [3, 4], winner: nil,
+                                 celebrations: [Celebration(seq: 1, step: 40, kind: .point(.home, .kill)),
+                                                Celebration(seq: 2, step: 41, kind: .sideOut(.home, rotation: 2)),
+                                                Celebration(seq: 3, step: 41, kind: .fire(AthleteID(team: .home, index: 2), on: true)),
+                                                Celebration(seq: 4, step: 99, kind: .matchWon(.away))]))
         let c = ContactID(raw: 77)
         let a = AthleteID(team: .away, index: 3)
         let actions: [InputAction] = [
@@ -42,16 +42,16 @@ func busyState(seed: UInt64 = 7) -> GameState {
         ]
         var messages: [Message] = [
             .hello(nickname: "Pancake Pete", version: Wire.version),
-            .welcome(human: h, settings: s.settings, startTick: 1234),
-            .inputs(tick: 99, ack: 97, first: 12,
+            .welcome(human: h, settings: s.settings, startStep: 1234),
+            .inputs(step: 99, ack: 97, first: 12,
                     items: actions.enumerated().map { NetInput(PlayerInput(human: h, tick: 90 + $0.offset, offset: 0.004, action: $0.element), seen: $0.offset % 2 == 0 ? 95 : nil) }),
-            .inputs(tick: -1, ack: -1, first: 0, items: []),
+            .inputs(step: -1, ack: -1, first: 0, items: []),
             .snapshot(snap),
             .timeHint(adjustPPM: -1000),
             .timeHint(adjustPPM: Int16.max),
             .ack(seq: 41),
             .bye,
-            .paused(tick: 4321),
+            .paused(step: 4321),
         ]
         messages += actions.map { .reliable(seq: 5, $0) }
         for m in messages {
@@ -71,14 +71,17 @@ func busyState(seed: UInt64 = 7) -> GameState {
         #expect(GameState(settings: s.settings, rosters: s.rosters, dynamic: back.dynamic) == s)
     }
 
-    /// The new actions change the protocol, and a tool on its way to the block is part of the
-    /// snapshot.
+    /// Phones on an earlier build don't play with this one's slow time.
+    @Test func versionCountsSlowTime() {
+        #expect(Wire.version == 4)
+    }
+
+    /// A tool on its way to the block is part of the snapshot.
     @Test func toolInASnapshot() throws {
-        #expect(Wire.version == 3)
         var s = busyState()
         s.notes.tool = .perfect
-        let snap = Snapshot(tick: s.tick, dynamic: s.dynamic(), confirmedThrough: [],
-                            confirmed: Confirmed(tick: 0, points: [0, 0], winner: nil, celebrations: []))
+        let snap = Snapshot(step: s.step, dynamic: s.dynamic(), confirmedThrough: [],
+                            confirmed: Confirmed(step: 0, points: [0, 0], winner: nil, celebrations: []))
         guard case .snapshot(let back) = try Wire.decode(try Wire.encode(.snapshot(snap))) else {
             Issue.record("not a snapshot")
             return
@@ -90,6 +93,7 @@ func busyState(seed: UInt64 = 7) -> GameState {
     @Test func dumpIsPlacedWithItsContact() throws {
         var s = busyState()
         s.pending?.id = ContactID(raw: 900)
+        s.slow = SlowTime()
         s.pending?.tick = 500
         let dump = PlayerInput(human: HumanID(raw: 1), tick: 480, action: .dump(contact: ContactID(raw: 900), aim: nil))
         #expect(Placement.placed(NetInput(dump, seen: 498), s)?.tick == 482)
@@ -106,8 +110,8 @@ func busyState(seed: UInt64 = 7) -> GameState {
         bad[bad.count - 1] = 9
         #expect(throws: (any Error).self) { try Wire.decode(bad) }
         // A truncated snapshot.
-        let d = try! Wire.encode(.snapshot(Snapshot(tick: 1, dynamic: busyState().dynamic(), confirmedThrough: [],
-                                                    confirmed: Confirmed(tick: 0, points: [0, 0], winner: nil, celebrations: []))))
+        let d = try! Wire.encode(.snapshot(Snapshot(step: 1, dynamic: busyState().dynamic(), confirmedThrough: [],
+                                                    confirmed: Confirmed(step: 0, points: [0, 0], winner: nil, celebrations: []))))
         #expect(throws: (any Error).self) { try Wire.decode(d.prefix(d.count - 3)) }
     }
 
@@ -121,21 +125,21 @@ func busyState(seed: UInt64 = 7) -> GameState {
             var humans = [SimHuman(id: HumanID(raw: 1), team: .home, skill: 0.7, seed: settings.seed),
                           SimHuman(id: HumanID(raw: 2), team: .away, skill: 0.7, seed: settings.seed + 1)]
             var s = GameState(settings: settings, humans: humans.map(\.slot))
-            while s.phase != .matchOver && s.tick < 60 * 60 * 20 {
+            while s.phase != .matchOver && s.step < 60 * 60 * 20 {
                 let inputs = humans.indices.flatMap { humans[$0].inputs(for: s) }
                 _ = step(&s, inputs: inputs)
                 // Sampled when everything is in play: the ball in the air and all twelve moving.
-                guard s.tick % 7 == 0, s.ball != nil, s.motion.values.filter({ $0.vel != .zero }).count == 12 else { continue }
-                let snap = Snapshot(tick: s.tick, dynamic: s.dynamic(),
-                                    confirmedThrough: humans.map { Confirmation(human: $0.id, input: 99_999, reliable: 999, packetTick: s.tick + 3) },
-                                    confirmed: Confirmed(tick: s.tick - 9, points: s.score.points, winner: nil,
+                guard s.step % 7 == 0, s.ball != nil, s.motion.values.filter({ $0.vel != .zero }).count == 12 else { continue }
+                let snap = Snapshot(step: s.step, dynamic: s.dynamic(),
+                                    confirmedThrough: humans.map { Confirmation(human: $0.id, input: 99_999, reliable: 999, packetStep: s.step + 3) },
+                                    confirmed: Confirmed(step: s.step - 9, points: s.score.points, winner: nil,
                                                          celebrations: (0..<ServerLoop.celebrationsPerSnapshot).map {
-                                                             Celebration(seq: UInt32(1000 + $0), tick: s.tick - 30, kind: .fire(AthleteID(team: .home, index: 5), on: true))
+                                                             Celebration(seq: UInt32(1000 + $0), step: s.step - 30, kind: .fire(AthleteID(team: .home, index: 5), on: true))
                                                          }))
                 let n = try Wire.encode(.snapshot(snap)).count
                 if n > biggest {
                     biggest = n
-                    at = "match \(m) tick \(s.tick)"
+                    at = "match \(m) step \(s.step)"
                 }
             }
         }
@@ -143,10 +147,35 @@ func busyState(seed: UInt64 = 7) -> GameState {
         #expect(biggest > 0 && biggest <= Wire.maxPacket)
     }
 
+    /// Slow time no match has is refused with the snapshot it came in, before anything reads it.
+    @Test func badSlowTimeIsRefused() throws {
+        struct Raw: Codable {
+            var spans: [SlowTime.Span]
+            var past: Int
+        }
+        let s = busyState(seed: 3)
+        #expect(!s.slow.spans.isEmpty)
+        var raw = Raw(spans: s.slow.spans, past: s.slow.past)
+        let good = try BinaryEncoder().encode(s.slow)
+        #expect(Array(good) == Array(try BinaryEncoder().encode(raw)))
+        let packet = [UInt8](try Wire.encode(.snapshot(Snapshot(
+            step: s.step, dynamic: s.dynamic(), confirmedThrough: [],
+            confirmed: Confirmed(step: 0, points: [0, 0], winner: nil, celebrations: [])))))
+        let at = try #require((0...(packet.count - good.count)).first { Array(packet[$0..<($0 + good.count)]) == Array(good) })
+        func swapped(_ bytes: [UInt8]) -> Data { Data(packet[..<at] + bytes + packet[(at + good.count)...]) }
+        _ = try Wire.decode(swapped(Array(good)))
+        raw.spans[0].extra = .max
+        #expect(throws: (any Error).self) { try Wire.decode(swapped(Array(try BinaryEncoder().encode(raw)))) }
+        raw = Raw(spans: [], past: .max)
+        #expect(throws: (any Error).self) { try Wire.decode(swapped(Array(try BinaryEncoder().encode(raw)))) }
+    }
+
     @Test func applyRestores() {
         let s1 = busyState(seed: 3)
         var s2 = GameState(settings: s1.settings)
         #expect(s2 != s1)
+        // Slow time with it.
+        #expect(s1.step > s1.tick && s1.slow != SlowTime())
         s2.apply(s1.dynamic())
         #expect(s2 == s1)
         // A team's system changed in the first huddle: the rosters follow the settings.

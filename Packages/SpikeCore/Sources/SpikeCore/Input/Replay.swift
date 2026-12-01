@@ -3,7 +3,7 @@
 /// switches, reads and every touch.
 public struct InputLog: Codable, Equatable, Sendable {
     public struct Entry: Codable, Equatable, Sendable {
-        /// The tick of the state the step started from.
+        /// The real step of the state the step started from.
         public var step: Int
         public var input: PlayerInput
 
@@ -22,11 +22,11 @@ public struct InputLog: Codable, Equatable, Sendable {
 
     /// Records `inputs` as given to the step from `s`.
     public mutating func record(_ inputs: [PlayerInput], before s: GameState) {
-        for i in inputs { entries.append(Entry(step: s.tick, input: i)) }
+        for i in inputs { entries.append(Entry(step: s.step, input: i)) }
     }
 }
 
-/// Plays a recorded match again from its start, for at most `maxTicks` steps
+/// Plays a recorded match again from its start, for at most `maxTicks` real steps
 /// or to the end of the match. Returns the final state and every event.
 public func replay(_ settings: MatchSettings, humans: [HumanSlot], log: InputLog,
                    maxTicks: Int = 60 * 60 * 30) -> (state: GameState, events: [GameEvent]) {
@@ -35,8 +35,8 @@ public func replay(_ settings: MatchSettings, humans: [HumanSlot], log: InputLog
     var next = 0
     for _ in 0..<maxTicks where s.phase != .matchOver {
         var inputs: [PlayerInput] = []
-        while next < log.entries.count && log.entries[next].step <= s.tick {
-            if log.entries[next].step == s.tick { inputs.append(log.entries[next].input) }
+        while next < log.entries.count && log.entries[next].step <= s.step {
+            if log.entries[next].step == s.step { inputs.append(log.entries[next].input) }
             next += 1
         }
         events += step(&s, inputs: inputs)

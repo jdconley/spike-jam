@@ -11,7 +11,9 @@ struct FeltEvent: Equatable, Sendable {
 
 /// The visual-only slow motion (spec §4.4: slow motion on the last moments of a kill).
 ///
-/// SpikeCore always steps at full rate. This keeps the last moments of states the client loop
+/// This isn't the match's own slow time (`SlowTime`), which the picture follows as it is: while that
+/// runs, or a human's touch is coming, this one never does, and the drawn match is the live one.
+/// Otherwise it keeps the last moments of states the client loop
 /// produced and draws a little in the past: on a kill or a stuff coming down, its clock eases from
 /// full speed down to `slowFloor` and back over `slowDuration` of wall time, then runs at
 /// `catchUpRate` until it is live again, which happens in the dead ball after the point, where
@@ -24,9 +26,12 @@ final class Presentation {
         var prev: GameState
         var cur: GameState
         var alpha: Double
-        /// The match time drawn.
+        /// The play time drawn.
         var time: Double
-        /// Presentation seconds since the last frame (slow during slow motion).
+        /// The live match's real time.
+        var realTime: Double
+        /// Real seconds since the last frame, less what the slow motion holds back (and more as it
+        /// catches up). Slow time doesn't slow it: the camera moves at its own speed.
         var dt: Double
         /// Events whose moment has now been drawn.
         var events: [FeltEvent]
@@ -52,7 +57,7 @@ final class Presentation {
     private var buffer: [GameState] = []
     private var held: [(time: Double, event: FeltEvent)] = []
     private var lastLive: Double?
-    private var lastShown: Double?
+    private var lastReal: Double?
     private var triggeredTick: Int?
 
     var isSlow: Bool { slowElapsed != nil }
@@ -70,14 +75,22 @@ final class Presentation {
         return r == .kill || r == .block
     }
 
-    /// Takes the client loop's frame (`prev`, `cur`, `alpha` and the events of its steps) and
-    /// returns what to draw.
-    func frame(prev: GameState, cur: GameState, alpha: Double, events: [GameEvent]) -> Frame {
+    /// The picture has to be the live match: a human's touch is coming (or a block of theirs is on), or
+    /// slow time runs.
+    static func mustBeLive(_ s: GameState, realTime: Double) -> Bool {
+        s.pending?.owner != nil || s.notes.block != nil || s.slow.rate(atStep: realTime / Tuning.dt) < 1
+    }
+
+    /// Takes the client loop's frame (`prev`, `cur`, `alpha`, `realTime` and the events of its steps)
+    /// and returns what to draw.
+    func frame(prev: GameState, cur: GameState, alpha: Double, realTime: Double, events: [GameEvent]) -> Frame {
         let live = SceneMapping.renderTime(prev: prev, cur: cur, alpha: alpha)
         // A new match starts the clock over.
         if let last = lastLive, live < last - 1 { reset() }
-        let wallDt = min(max(live - (lastLive ?? live), 0), 0.1)
+        // A guest's clock can be moved back a little.
+        let wallDt = min(max(realTime - (lastReal ?? realTime), 0), 0.1)
         lastLive = live
+        lastReal = realTime
         remember(prev)
         remember(cur)
         buffer.removeAll { $0.time < live - Self.history }
@@ -85,7 +98,8 @@ final class Presentation {
             held.append((cur.time, FeltEvent(event: e, incoming: prev.ball, outgoing: cur.ball)))
         }
 
-        if slowElapsed == nil, let p = cur.pending, Self.isKillFinish(cur), triggeredTick != p.tick,
+        let mustBeLive = Self.mustBeLive(cur, realTime: realTime)
+        if slowElapsed == nil, !mustBeLive, let p = cur.pending, Self.isKillFinish(cur), triggeredTick != p.tick,
            Double(p.tick - cur.tick) * Tuning.dt <= Self.leadIn {
             triggeredTick = p.tick
             slowElapsed = 0
@@ -97,21 +111,27 @@ final class Presentation {
         } else if lag > 0 {
             rate = Self.catchUpRate
         }
+        let before = lag
         lag = min(max(lag + (1 - rate) * wallDt, 0), Self.maxLag)
-
+        let dt = max(0, wallDt - (lag - before))
+        if mustBeLive {
+            // Only a guest's kill that turns out to be playable gets here with any lag.
+            slowElapsed = nil
+            lag = 0
+        }
+        guard lag > 0 else {
+            let due = held.map(\.event)
+            held = []
+            return Frame(prev: prev, cur: cur, alpha: alpha, time: live, realTime: realTime, dt: dt, events: due)
+        }
         let shown = live - lag
-        let dt = max(0, shown - (lastShown ?? shown))
-        lastShown = shown
         // An event belongs to the step that made it, which is drawn from one step before.
         let due = held.filter { $0.time <= shown + Tuning.dt + 1e-9 }.map(\.event)
         held.removeAll { $0.time <= shown + Tuning.dt + 1e-9 }
-        guard lag > 0 else {
-            return Frame(prev: prev, cur: cur, alpha: alpha, time: live, dt: dt, events: due)
-        }
         let (a, b) = bracket(shown)
         let span = b.time - a.time
         let t = span > 0 ? min(max((shown - a.time) / span, 0), 1) : 1
-        return Frame(prev: a, cur: b, alpha: t, time: shown, dt: dt, events: due)
+        return Frame(prev: a, cur: b, alpha: t, time: shown, realTime: realTime, dt: dt, events: due)
     }
 
     func reset() {
@@ -120,7 +140,7 @@ final class Presentation {
         buffer = []
         held = []
         lastLive = nil
-        lastShown = nil
+        lastReal = nil
         triggeredTick = nil
     }
 

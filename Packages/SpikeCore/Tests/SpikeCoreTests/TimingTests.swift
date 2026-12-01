@@ -19,7 +19,7 @@ func play(_ s: inout GameState, limit: Int = 60 * 60 * 30, inputs: (GameState) -
 }
 
 /// The windows in `events`.
-func windows(_ events: [GameEvent]) -> [(id: ContactID, kind: TouchKind, owner: HumanID, tick: Int)] {
+func windows(_ events: [GameEvent]) -> [(id: ContactID, kind: TouchKind, owner: HumanID, step: Int)] {
     events.compactMap { if case .window(let id, let k, let o, let t) = $0 { (id, k, o, t) } else { nil } }
 }
 
@@ -74,14 +74,14 @@ func homeHuman(seed: UInt64 = 1, pick: Pick = .ball) -> GameState {
     // Home passes the serve on time; then, with the set's window open, a
     // stale tap for the pass arrives. It counts for nothing.
     var s = homeHuman(seed: 3)
-    var receive: (id: ContactID, tick: Int)?
+    var receive: (id: ContactID, step: Int)?
     var setWindow: ContactID?
     play(&s, inputs: { s in
-        guard let r = receive, s.tick == r.tick else { return [] }
-        return [PlayerInput(human: h1, tick: s.tick, offset: 0.004, action: .tap(contact: r.id))]
+        guard let r = receive, s.step == r.step else { return [] }
+        return [PlayerInput(human: h1, tick: s.step, offset: 0.004, action: .tap(contact: r.id))]
     }, until: { _, events in
         for w in windows(events) {
-            if w.kind == .receive { receive = (w.id, w.tick) }
+            if w.kind == .receive { receive = (w.id, w.step) }
             if w.kind == .set { setWindow = w.id }
         }
         return setWindow != nil
@@ -90,7 +90,7 @@ func homeHuman(seed: UInt64 = 1, pick: Pick = .ball) -> GameState {
     #expect(set > r.id)
     #expect(s.pending?.id == set)
     var stale = s, clean = s
-    let late = PlayerInput(human: h1, tick: s.tick, offset: 0, action: .tap(contact: r.id))
+    let late = PlayerInput(human: h1, tick: s.step, offset: 0, action: .tap(contact: r.id))
     let a = step(&stale, inputs: [late]), b = step(&clean, inputs: [])
     #expect(a == b && stale == clean)
     #expect(stale.inputBuffer.isEmpty)
@@ -150,7 +150,7 @@ private func attackContext(_ s: GameState, team: TeamSide = .home) -> TouchConte
     #expect(HumanTouch.toss([input(700, .tap(contact: c.id))]) == nil)
     // Any shot but power is a float; power is a jump serve. Each is judged and aimed.
     func serve(_ tick: Int, _ shot: Shot) -> HumanPlay {
-        HumanTouch.play(for: c, inputs: tossed + [input(tick, .release(contact: c.id, aim: spot, shot: shot))])
+        HumanTouch.play(for: c, inputs: tossed + [input(tick, .release(contact: c.id, aim: spot, shot: shot))], slow: SlowTime())
     }
     for shot in [Shot.tip, .roll, .tool] {
         #expect(serve(contactTick, shot).float && serve(contactTick, shot).grade == .perfect && serve(contactTick, shot).aim == spot)
@@ -161,7 +161,7 @@ private func attackContext(_ s: GameState, team: TeamSide = .home) -> TouchConte
     // A quick release is the strike too, as early as can be: there's no second tap.
     #expect(serve(706, .tip).grade == .wayEarly)
     // Nobody strikes it: as late as can be.
-    #expect(HumanTouch.play(for: c, inputs: tossed) == HumanPlay(grade: .wayLate))
+    #expect(HumanTouch.play(for: c, inputs: tossed, slow: SlowTime()) == HumanPlay(grade: .wayLate))
 
     let context = Rally.context(.serve, server, s, timing: 0, quality: 1, power: 0, slack: 1, blockers: 0)
     var rng = SeededRNG(seed: 8)
@@ -195,9 +195,9 @@ private func serveInAMatch(_ shot: Shot, seed: UInt64) -> (flight: Double, landi
     let spot = LocalFrame.toWorld(LocalSpot(d: 5, l: 2), team: .away)
     let events = play(&s, inputs: { s in
         guard let c = s.pending, c.kind == .serve, c.owner == h1 else { return [] }
-        if s.serveToss == nil { return [PlayerInput(human: h1, tick: s.tick, action: .press(contact: c.id))] }
-        guard s.tick == c.tick else { return [] }
-        return [PlayerInput(human: h1, tick: s.tick, action: .release(contact: c.id, aim: spot, shot: shot))]
+        if s.serveToss == nil { return [PlayerInput(human: h1, tick: s.step, action: .press(contact: c.id))] }
+        guard s.step == s.contactStep(c) else { return [] }
+        return [PlayerInput(human: h1, tick: s.step, action: .release(contact: c.id, aim: spot, shot: shot))]
     }, until: { _, events in events.contains { if case .served = $0 { true } else { false } } })
     guard !events.contains(where: { if case .erred = $0 { true } else { false } }), let f = s.ball else { return nil }
     let grade = events.compactMap { if case .judged(_, let g) = $0 { g } else { nil } }.first
@@ -224,21 +224,21 @@ private func serveInAMatch(_ shot: Shot, seed: UInt64) -> (flight: Double, landi
     var settings = MatchSettings()
     settings.firstServer = .home
     var s = GameState(settings: settings, humans: [HumanSlot(id: h1, team: .home)])
-    var serve: (id: ContactID, tick: Int)?
+    var serve: (id: ContactID, step: Int)?
     var pressed = false
-    var judgedTick: Int?
+    var judgedStep: Int?
     let events = play(&s, inputs: { s in
         guard let w = serve, !pressed else { return [] }
         pressed = true
-        return [PlayerInput(human: h1, tick: s.tick, action: .press(contact: w.id))]
+        return [PlayerInput(human: h1, tick: s.step, action: .press(contact: w.id))]
     }, until: { s, events in
-        for w in windows(events) where w.kind == .serve { serve = (w.id, w.tick) }
-        if events.contains(where: { if case .judged = $0 { true } else { false } }) { judgedTick = s.tick }
-        return judgedTick != nil
+        for w in windows(events) where w.kind == .serve { serve = (w.id, w.step) }
+        if events.contains(where: { if case .judged = $0 { true } else { false } }) { judgedStep = s.step }
+        return judgedStep != nil
     })
-    guard let w = serve, let judgedTick else { Issue.record("no serve"); return }
+    guard let w = serve, let judgedStep else { Issue.record("no serve"); return }
     #expect(events.contains(.judged(w.id, .wayLate)))
-    #expect(judgedTick - w.tick >= Int(Tuning.earlyLateWindow * 60))
+    #expect(judgedStep - w.step >= Int(Tuning.earlyLateWindow * 60))
 }
 
 @Test func catchUpIgnoresHumans() {
@@ -278,26 +278,26 @@ private func serveInAMatch(_ shot: Shot, seed: UInt64) -> (flight: Double, landi
     var settings = MatchSettings()
     settings.firstServer = .home
     var s = GameState(settings: settings, humans: [HumanSlot(id: h1, team: .home)])
-    var serve: (id: ContactID, tick: Int)?
+    var serve: (id: ContactID, step: Int)?
     var pressed = false
     let events = play(&s, inputs: { s in
         guard let w = serve else { return [] }
-        if !pressed { return [PlayerInput(human: h1, tick: s.tick, action: .press(contact: w.id))] }
-        guard s.tick == w.tick else { return [] }
-        return [PlayerInput(human: h1, tick: s.tick, action: .release(contact: w.id, aim: Vec2(x: 6, z: 2), shot: .power))]
+        if !pressed { return [PlayerInput(human: h1, tick: s.step, action: .press(contact: w.id))] }
+        guard s.step == w.step else { return [] }
+        return [PlayerInput(human: h1, tick: s.step, action: .release(contact: w.id, aim: Vec2(x: 6, z: 2), shot: .power))]
     }, until: { _, events in
         for w in windows(events) where w.kind == .serve {
             if serve != nil { pressed = true }
-            serve = (w.id, w.tick)
+            serve = (w.id, w.step)
         }
         return events.contains { if case .served = $0 { true } else { false } }
     })
     let ws = windows(events).filter { $0.kind == .serve }
     #expect(ws.count == 2 && ws[0].id == ws[1].id)
     guard ws.count == 2 else { return }
-    #expect(ws[1].tick - ws[0].tick < 60)
+    #expect(ws[1].step - ws[0].step < 60)
     #expect(events.contains(.judged(ws[0].id, .perfect)))
-    #expect(s.serveTick == ws[1].tick + 1)
+    #expect(s.serveTick == s.tick && s.step == ws[1].step + 1)
 }
 
 @Test func serveClockRunsOut() {

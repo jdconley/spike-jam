@@ -17,13 +17,13 @@ struct Reference {
     init(settings: MatchSettings, after: Int, extra: Int) {
         var sim = SimHuman(id: HumanID(raw: 1), team: .home, skill: 0.95, seed: 3)
         var s = GameState(settings: settings, humans: [sim.slot])
-        while tap == nil || s.tick < contactTick + extra {
+        while tap == nil || s.step < contactTick + extra {
             let inputs = sim.inputs(for: s)
-            for i in inputs { log.append((s.tick, i)) }
+            for i in inputs { log.append((s.step, i)) }
             if contact != .none, tap == nil { tap = inputs.first { $0.contact == contact } }
             for e in step(&s, inputs: inputs) {
                 switch e {
-                case .window(let id, let kind, _, let at) where contact == .none && s.tick > after && (kind == .receive || kind == .dig):
+                case .window(let id, let kind, _, let at) where contact == .none && s.step > after && (kind == .receive || kind == .dig):
                     contact = id
                     contactTick = at
                 case .judged(let id, let g) where id == contact:
@@ -32,8 +32,8 @@ struct Reference {
                     break
                 }
             }
-            states[s.tick] = s
-            precondition(s.tick < 60 * 600, "no pass")
+            states[s.step] = s
+            precondition(s.step < 60 * 600, "no pass")
         }
     }
 }
@@ -62,7 +62,7 @@ final class Scripted {
     let serverID: PeerID
 
     func send(_ i: PlayerInput, seen: Int? = nil) {
-        let m = Message.inputs(tick: i.tick + 2, ack: -1, first: seq, items: [NetInput(i, seen: seen)])
+        let m = Message.inputs(step: i.tick + 2, ack: -1, first: seq, items: [NetInput(i, seen: seen)])
         seq += 1
         end.send(try! Wire.encode(m), to: serverID)
     }
@@ -70,7 +70,7 @@ final class Scripted {
     /// An input no honest client sends, in a packet with a sensible tick.
     func send(_ tick: Int, seen: Int?, offset: Float, _ action: InputAction) {
         let i = NetInput(PlayerInput(human: human, tick: tick, offset: offset, action: action), seen: seen)
-        end.send(try! Wire.encode(.inputs(tick: Int(now / Tuning.dt) + 2, ack: -1, first: seq, items: [i])), to: serverID)
+        end.send(try! Wire.encode(.inputs(step: Int(now / Tuning.dt) + 2, ack: -1, first: seq, items: [i])), to: serverID)
         seq += 1
     }
 
@@ -78,7 +78,7 @@ final class Scripted {
     func frame() {
         // Something every frame, so the host never thinks the guest has gone.
         let tick = Int(now / Tuning.dt) + 2
-        end.send(try! Wire.encode(.inputs(tick: tick, ack: -1, first: seq, items: [])), to: serverID)
+        end.send(try! Wire.encode(.inputs(step: tick, ack: -1, first: seq, items: [])), to: serverID)
         now += 1.0 / 120
         net.advance(to: now)
         server.tick(now: now)
@@ -115,7 +115,7 @@ final class Scripted {
         var actions: [(Int, Int?, InputAction)] = []
         func combinations(_ c: PendingContact, _ now: Int) -> [(Int, Int?, InputAction)] {
             [Int.min, Int.min + 1, -1, now, Int.max - 1, Int.max].flatMap { tick in
-                ([nil, Int.min, Int.max, c.tick] as [Int?]).flatMap { seen in
+                ([nil, Int.min, Int.max, now] as [Int?]).flatMap { seen in
                     [InputAction.block(contact: c.id), .dump(contact: c.id, aim: Vec2(x: .nan, z: 0)), .press(contact: c.id),
                      .release(contact: c.id, aim: Vec2(x: .nan, z: .infinity), shot: .tip)].map { (tick, seen, $0) }
                 }
@@ -131,7 +131,7 @@ final class Scripted {
                 #expect(b.p0.x.isFinite && b.v0.x.isFinite && b.v0.z.isFinite && b.duration.isFinite)
             }
             guard let c = s.pending, c.kind == .serve, c.owner == host.human else { continue }
-            if sent == 0 { actions = combinations(c, s.tick) }
+            if sent == 0 { actions = combinations(c, s.step) }
             guard sent < actions.count else { continue }
             let (tick, seen, action) = actions[sent]
             host.send(tick, seen: seen, offset: [.nan, .infinity, -.infinity][sent % 3], action)
@@ -154,7 +154,7 @@ final class Scripted {
         var next = 0
         var tapSent = false
         let tap = ref.tap!
-        while host.server.state.tick < ref.contactTick + 40 {
+        while host.server.state.step < ref.contactTick + 40 {
             // An input stamped n goes into the step from n, so it's sent during tick n.
             let tick = Int((host.now + 1.0 / 120) / Tuning.dt)
             while next < ref.log.count, ref.log[next].input.tick <= tick {

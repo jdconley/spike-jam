@@ -30,7 +30,7 @@ import Testing
                 jumps[i] = loop.clockJumps
                 let buffer = rig.server.buffer(of: g.human) ?? -99
                 #expect((0...4).contains(buffer), "\(what): buffer \(buffer)")
-                #expect(abs(loop.predicted.tick - rig.server.state.tick) <= 8, "\(what)")
+                #expect(abs(loop.predicted.step - rig.server.state.step) <= 8, "\(what)")
             }
         }
         // The hosting phone stalls; the guest's phone carries on.

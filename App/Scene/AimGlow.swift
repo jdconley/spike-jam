@@ -94,7 +94,7 @@ struct AimGlow {
     nonisolated static let flashSeconds = 0.7
     nonisolated static let fadeSeconds = 0.25
 
-    /// How a piece is lit at match time `time`.
+    /// How a piece is lit at real time `time`.
     nonisolated static func light(_ lit: Lit, time: Double, faint: Float = AimGlow.faint, pop: Float = 0) -> Light {
         switch lit {
         case .no: Light(lit: .no, alpha: faint, edge: 0)
@@ -202,19 +202,20 @@ struct AimGlow {
     }
 
     /// The glow for this frame. `live` (the touch clock's state) decides the windows; the lanes and
-    /// the hands follow the players as `drawn`. `choice` is the pad's; `time` is the live match time.
-    mutating func frame(live s: GameState, drawn: GameState? = nil, ownership: HumanOwnership,
-                        choice: ActionPad.Choice?, time: Double) -> GlowState {
+    /// the hands follow the players as `drawn`, at play time `drawnTick` in ticks. `choice` is the pad's; `time` is the real match time.
+    mutating func frame(live s: GameState, drawn: GameState? = nil, drawnTick: Double? = nil,
+                        ownership: HumanOwnership, choice: ActionPad.Choice?, time: Double) -> GlowState {
         guard let side = ownership.localSide, s.phase == .rally else {
             reset()
             return GlowState()
         }
         let at = drawn ?? s
+        let tick = drawnTick ?? Double(at.tick)
         if let f = flash, time < f.start - 1 { flash = nil }
         let window = ownership.open.values.sorted { $0.id < $1.id }.first { [.serve, .attack, .set].contains($0.kind) }
         let pop = popped(choice, time)
         let mine = choice.flatMap { c in c.contact == window?.id && c.kind == window?.kind ? c : nil }
-        let now = window.map { Self.show($0, s, at, mine, side, time, pop) }
+        let now = window.map { Self.show($0, s, at, tick, mine, side, time, pop) }
         if let shown, shown.contact != now?.contact || shown.kind != now?.kind {
             // Played (or the rally ended): a set's flash is who it went to, the attack coming next
             // on your side.
@@ -226,7 +227,7 @@ struct AimGlow {
 
         var out = now?.glow ?? GlowState()
         if let f = flash {
-            if let faded = Self.fade(f, time - f.start, at) {
+            if let faded = Self.fade(f, time - f.start, at, tick) {
                 if out.zones.isEmpty {
                     out.side = out.side ?? faded.side
                     out.zones = faded.zones
@@ -253,8 +254,8 @@ struct AimGlow {
     }
 
     /// The window's zones, hands or lanes, what `c` chooses lit.
-    private static func show(_ w: OwnedWindow, _ s: GameState, _ at: GameState, _ c: ActionPad.Choice?, _ side: TeamSide,
-                             _ time: Double, _ pop: Float) -> Shown {
+    private static func show(_ w: OwnedWindow, _ s: GameState, _ at: GameState, _ tick: Double, _ c: ActionPad.Choice?,
+                             _ side: TeamSide, _ time: Double, _ pop: Float) -> Shown {
         let thumb = c?.thumb ?? .power
         let on: Lit = c?.pushed == true ? .pushed : .auto
         var out = Shown(contact: w.id, kind: w.kind, side: side, glow: GlowState())
@@ -274,7 +275,7 @@ struct AimGlow {
             if aim.shot == .tool {
                 let lit = c?.aim?.shot == .tool ? on : .no
                 out.glow.blockers = blockers(against: side, s, at).map {
-                    GlowState.Blocker(athlete: $0, hands: hands($0, at), light: light(lit, time: time, pop: pop))
+                    GlowState.Blocker(athlete: $0, hands: hands($0, at, tick), light: light(lit, time: time, pop: pop))
                 }
             } else {
                 let lit = aim == c?.aim ? on : .no
@@ -300,8 +301,10 @@ struct AimGlow {
     }
 
     /// The flash `t` seconds in; nil when it's over.
-    private static func fade(_ f: Flash, _ t: Double, _ at: GameState) -> GlowState? {
+    private static func fade(_ f: Flash, _ t: Double, _ at: GameState, _ tick: Double) -> GlowState? {
         guard t <= flashSeconds else { return nil }
+        // A guest's clock can slip back.
+        let t = max(t, 0)
         let flashing = Float(1 - t / flashSeconds), fading = Float(max(0, 1 - t / fadeSeconds))
         /// What was sent pops and goes; the rest are gone sooner.
         func faded(_ lit: Lit, _ faint: Float) -> Light {
@@ -312,7 +315,7 @@ struct AimGlow {
         for i in g.zones.indices { g.zones[i].light = faded(g.zones[i].lit, faint) }
         for i in g.blockers.indices {
             g.blockers[i].light = faded(g.blockers[i].lit, faint)
-            g.blockers[i].hands = hands(g.blockers[i].athlete, at)
+            g.blockers[i].hands = hands(g.blockers[i].athlete, at, tick)
         }
         for i in g.lanes.indices {
             g.lanes[i].light = g.lanes[i].hitter == f.chosen ? faded(.pushed, 0) : faded(.no, g.lanes[i].light.alpha)
@@ -366,10 +369,10 @@ struct AimGlow {
     /// How far off the net SpikeCore still counts a blocker.
     private static let blockDepth: Float = 1.2
 
-    /// Where a blocker's hands are when they're up, right over their head.
-    private static func hands(_ id: AthleteID, _ at: GameState) -> Vec3 {
+    /// Where a blocker's hands are when they're up, right over their head, at play time `tick`.
+    private static func hands(_ id: AthleteID, _ at: GameState, _ tick: Double) -> Vec3 {
         guard let m = at.motion[id] else { return Vec3(x: 0, y: 0, z: 0) }
-        let head = at.rosters[id.team.rawValue][id].heightM + m.height(atTick: at.tick)
+        let head = at.rosters[id.team.rawValue][id].heightM + SceneMapping.height(m, drawnTick: tick)
         return Vec3(x: m.pos.x, y: head + 0.2, z: m.pos.z)
     }
 }

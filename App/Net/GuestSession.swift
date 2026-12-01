@@ -123,8 +123,8 @@ final class GuestSession {
             }
             if let m = try? Wire.decode(d) {
                 switch m {
-                case .welcome(let h, let settings, let startTick):
-                    welcome(h, settings, startTick)
+                case .welcome(let h, let settings, let startStep):
+                    welcome(h, settings, startStep)
                 case .bye:
                     if case .refused = phase {} else { phase = .hostLeft }
                 default:
@@ -175,7 +175,7 @@ final class GuestSession {
         }
     }
 
-    private func welcome(_ h: HumanID, _ settings: MatchSettings, _ startTick: Int) {
+    private func welcome(_ h: HumanID, _ settings: MatchSettings, _ startStep: Int) {
         // A copy of the welcome for the client already on this connection, unless it's a new
         // match (Play again).
         if loopGeneration == connection.generation, let inner = loop.inner, inner.human == h,
@@ -183,7 +183,7 @@ final class GuestSession {
             return
         }
         let client = PredictingClientLoop(transport: connection.link, server: LocalTransport.hostPeer, human: h,
-                                          settings: settings, startTick: startTick)
+                                          settings: settings, startStep: startStep)
         onLoop?(client)
         let sameMatch = loop.inner.map { $0.predicted.settings.seed == settings.seed } ?? false
         loop.install(client, sameMatch: sameMatch)
@@ -292,6 +292,7 @@ final class GuestClientLoop: ClientLoop {
     var previous: GameState { shown?.previous ?? blank }
     var current: GameState { shown?.current ?? blank }
     var alpha: Double { shown?.alpha ?? 0 }
+    var realTime: Double { shown?.realTime ?? 0 }
 
     func install(_ client: PredictingClientLoop, sameMatch: Bool) {
         inner = client
@@ -313,7 +314,7 @@ final class GuestClientLoop: ClientLoop {
         guard !isPaused, let inner else { return [] }
         let events = inner.advance(to: now)
         // The old client (before a rejoin) stays still on screen until the new one has a snapshot.
-        if inner.snapshotTick != nil { shown = inner }
+        if inner.snapshotStep != nil { shown = inner }
         return shown === inner ? events : []
     }
 

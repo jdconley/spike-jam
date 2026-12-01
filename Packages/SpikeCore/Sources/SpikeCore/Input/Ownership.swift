@@ -46,8 +46,8 @@ public enum Ownership {
     }
 
     /// Numbers the contacts the rally just scheduled and decides their
-    /// owners, opens and closes the human block, and announces each owned
-    /// touch's window as it becomes the next thing to happen. `before` is the
+    /// owners, opens and closes the human block, slows time for each owned touch
+    /// as its window opens, and announces it. `before` is the
     /// pending contact's number at the start of the step.
     static func claim(_ s: inout GameState, _ events: inout [GameEvent], before: ContactID?) {
         if var c = s.pending, c.id == .none {
@@ -65,13 +65,15 @@ public enum Ownership {
             c.owner = owned(c, s)
             s.notes.afterBlock = c
         }
+        // The windows that open now, with their contacts' play ticks.
+        var opened: [(id: ContactID, kind: TouchKind, owner: HumanID, tick: Int)] = []
         if let c = s.pending, c.kind == .attack, c.id != before, !s.humans.isEmpty {
             close(&s, &events)
             if let (h, blocker) = blockOwner(against: c, s) {
                 let w = BlockWindow(id: s.takeContactID(), owner: h, athlete: blocker, attack: c.id, attackTick: c.tick)
                 s.notes.block = w
                 s.lastToucherHuman[blocker.team.rawValue] = h
-                events.append(.window(w.id, .block, owner: h, contactTick: c.tick))
+                opened.append((w.id, .block, h, c.tick))
             }
         }
         if let w = s.notes.block, s.pending?.id != w.attack && s.pending?.id != w.id { close(&s, &events) }
@@ -79,8 +81,20 @@ public enum Ownership {
         // block that then touches the ball never was anyone's.
         if let c = s.pending, c.id != before, let owner = c.owner, let kind = c.kind, kind != .block {
             s.lastToucherHuman[c.team.rawValue] = owner
-            events.append(.window(c.id, kind, owner: owner, contactTick: c.tick))
+            opened.append((c.id, kind, owner, c.tick))
         }
+        decisionTime(opened.filter { $0.kind != .serve }.map { SlowTime.slowEnd($0.kind, contact: $0.tick, now: s.tick) }, &s)
+        for w in opened {
+            events.append(.window(w.id, w.kind, owner: w.owner, contactStep: s.slow.realStep(ofTick: w.tick)))
+        }
+    }
+
+    /// Humans' windows opened on the flight starting now, whose slow parts would
+    /// end at `ends`: the flight takes the level's extra once, however many they
+    /// are, and is at full speed by the first of them.
+    static func decisionTime(_ ends: [Int], _ s: inout GameState) {
+        guard let end = ends.min() else { return }
+        s.slow.decide(from: s.tick, to: end, s.settings.difficulty)
     }
 
     static func owned(_ c: PendingContact, _ s: GameState) -> HumanID? {

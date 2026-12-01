@@ -77,6 +77,8 @@ public enum Huddle {
         settings.teams[team.rawValue] = t
         var fresh = GameState(settings: settings, humans: s.humans)
         fresh.tick = s.tick
+        fresh.step = s.step
+        fresh.slow = s.slow
         fresh.phase = s.phase
         fresh.nextContactID = s.nextContactID
         // The other team keeps its calls if its roster didn't change.

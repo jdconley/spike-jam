@@ -29,7 +29,7 @@ import Testing
         hud.update(.init(live: rig.s, time: t, view: rig.view))
         #expect(early > 0.3 && hud.ring!.progress == 0)
         // A block's ring closes half a jump before the attack: the jump peaks on it.
-        let block = OwnedWindow(id: ContactID(raw: 9), kind: .block, contactTick: 900, athlete: nil, openedTick: 850)
+        let block = OwnedWindow(id: ContactID(raw: 9), kind: .block, contactStep: 900, athlete: nil, openedStep: 850)
         let jumpAt = block.contactTime - Double(Tuning.blockJumpTicks / 2) * Tuning.dt
         #expect(HUDModel.ring(for: block, at: .zero, time: jumpAt).perfect)
         #expect(!HUDModel.ring(for: block, at: .zero, time: block.contactTime).perfect)
@@ -49,7 +49,7 @@ import Testing
         rig.s.inputBuffer = [PlayerInput(human: soloHuman, tick: tick, offset: Float(press - Double(tick) * Tuning.dt),
                                          action: .press(contact: c))]
         let contact = press + Tuning.tossSeconds
-        rig.ownership.observe([.window(c, .serve, owner: soloHuman, contactTick: Int((contact * 60).rounded(.up)))], in: rig.s)
+        rig.ownership.observe([.window(c, .serve, owner: soloHuman, contactStep: Int((contact * 60).rounded(.up)))], in: rig.s)
         let ball = rig.view.point(SceneMapping.tossContact(rig.s.motion[server]!.pos, team: .home, game: rig.s.settings.gameType))!
         // Aiming: the ring stays on the ball.
         let spot = LocalFrame.toWorld(LocalSpot(d: 6, l: 1), team: .away)

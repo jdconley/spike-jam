@@ -47,12 +47,13 @@ enum SceneMapping {
         var secondsToGo: Double
     }
 
-    /// The contact the pending touch gives `id`, if any.
-    static func contact(for id: AthleteID, in s: GameState) -> Contact? {
+    /// The contact the pending touch gives `id`, if any. `drawnTick` is the play time drawn, in ticks
+    /// (the state's, without it).
+    static func contact(for id: AthleteID, in s: GameState, drawnTick: Double? = nil) -> Contact? {
         guard let p = s.pending, p.athlete == id, let kind = p.kind else { return nil }
         // A human's serve has a contact once the toss is up.
         if kind == .serve && s.serveToss == nil { return nil }
-        return Contact(kind: kind.rawValue, secondsToGo: Double(p.tick - s.tick) * Tuning.dt)
+        return Contact(kind: kind.rawValue, secondsToGo: (Double(p.tick) - (drawnTick ?? Double(s.tick))) * Tuning.dt)
     }
 
     /// How close to a contact the touch pose starts.
@@ -69,11 +70,14 @@ enum SceneMapping {
     /// Maps a player's motion to a SpikeArt pose.
     /// - `tick`: the state's tick; `inRally`: the ball is live (players wait in a ready stance).
     /// - `nearNet`: within reach of the net, so a jump without an attack is a block.
+    /// - `drawnTick`: the play time drawn, in ticks, for a pose's progress: it runs on between ticks,
+    ///   which in slow time are several frames apart.
     /// - `arriveByTick`: when an approach reaches its takeoff, for the arm swing's progress.
     static func pose(gait: Gait, velocity: Vec2, jump: Jump?, tick: Int, contact: Contact?,
-                     inRally: Bool, nearNet: Bool, arriveByTick: Int? = nil) -> PoseChoice {
+                     inRally: Bool, nearNet: Bool, arriveByTick: Int? = nil, drawnTick: Double? = nil) -> PoseChoice {
+        let drawn = drawnTick ?? Double(tick)
         if let j = jump, j.isAirborne(atTick: tick), j.durationTicks > 0 {
-            let u = Float(tick - j.startTick) / Float(j.durationTicks)
+            let u = Float(min(max((drawn - Double(j.startTick)) / Double(j.durationTicks), 0), 1))
             if contact?.kind == TouchKind.attack.rawValue {
                 // Cocked on the way up, contact at the peak, follow-through on the way down.
                 return PoseChoice(pose: .spikeSwing, phase: u)
@@ -108,7 +112,7 @@ enum SceneMapping {
         case .approach:
             // Arms swing from back to forward over the last approachTime before takeoff.
             guard let by = arriveByTick else { return PoseChoice(pose: .approach, phase: moving ? min(1, speed / 5) : 0) }
-            let left = Double(by - tick) * Tuning.dt / Tuning.approachTime
+            let left = (Double(by) - drawn) * Tuning.dt / Tuning.approachTime
             return PoseChoice(pose: .approach, phase: Float(1 - min(max(left, 0), 1)))
         case .dive:
             // Lunging while still sliding, laid out once stopped.
@@ -172,9 +176,26 @@ enum SceneMapping {
         return a + d * t
     }
 
-    /// The match time drawn this frame: `alpha` of the way from `prev` to `cur`.
+    /// The play time drawn this frame: `alpha` of the way from `prev` to `cur`, or in slow time a
+    /// little past it (`GameState.drawAlpha`).
     static func renderTime(prev: GameState, cur: GameState, alpha: Double) -> Double {
-        prev.time + (cur.time - prev.time) * min(max(alpha, 0), 1)
+        prev.time + (cur.time - prev.time) * max(alpha, 0)
+    }
+
+    /// `cur` with everyone where they're drawn: `alpha` of the way from `prev`.
+    static func interpolated(prev: GameState, cur: GameState, alpha: Double) -> GameState {
+        var s = cur
+        for (id, m) in cur.motion {
+            guard let before = prev.motion[id] else { continue }
+            s.motion[id]!.pos = lerp(before.pos, m.pos, Float(max(alpha, 0)))
+        }
+        return s
+    }
+
+    /// How high a jump is at play time `drawnTick`, in ticks: it runs on between ticks.
+    static func height(_ m: Motion, drawnTick: Double) -> Float {
+        let tick = Int(drawnTick.rounded(.down))
+        return lerp(m.height(atTick: tick), m.height(atTick: tick + 1), Float(drawnTick - Double(tick)))
     }
 
     /// Where the ball is drawn at `time`: on its flight, held at the landing once the flight is
@@ -205,7 +226,7 @@ enum SceneMapping {
         return [p.x, Tuning.serveContactHeight(game), p.z]
     }
 
-    /// The tossed ball at `time`: it leaves the hand at `pressTime`, slows as it rises and reaches
+    /// The tossed ball at real time `time`: it leaves the hand at `pressTime`, slows as it rises and reaches
     /// the contact point at `contactTime`, as the ring closes; left there unstruck it drops.
     static func tossBall(_ server: Vec2, team: TeamSide, heightM: Float, game: GameType, pressTime: Double,
                          contactTime: Double, at time: Double) -> SIMD3<Float> {

@@ -17,10 +17,13 @@ let phoneLayouts: [HUDLayout] = [
 /// `visit`.
 @MainActor
 func playSolo(local: TeamSide = .home, seed: UInt64, seconds: Double, skill: Float = 0.8,
+              difficulty: Difficulty = .medium, tempo: Tempo = .faster,
               until done: () -> Bool = { false },
               _ visit: (GameState, [GameEvent], HumanOwnership) -> Void) {
     var settings = MatchSettings()
     settings.seed = seed
+    settings.difficulty = difficulty
+    settings.tempo = tempo
     var sim = SimHuman(id: soloHuman, team: local, skill: skill, seed: seed)
     var s = GameState(settings: settings, humans: [sim.slot])
     let ownership = HumanOwnership(human: soloHuman, side: local)
@@ -29,6 +32,24 @@ func playSolo(local: TeamSide = .home, seed: UInt64, seconds: Double, skill: Flo
         ownership.observe(events, in: s)
         visit(s, events, ownership)
         if s.phase == .matchOver || done() { break }
+    }
+}
+
+/// The serve or attack a human aims: the court they aim at has to be in view.
+enum AimWindow: Equatable {
+    case serve
+    case attack
+}
+
+extension HumanOwnership {
+    /// The serve or attack the local human owns in `s`: the contact coming next is theirs.
+    func aimWindow(in s: GameState) -> AimWindow? {
+        guard let human, let p = s.pending, p.owner == human else { return nil }
+        switch p.kind {
+        case .serve?: return .serve
+        case .attack?: return .attack
+        default: return nil
+        }
     }
 }
 
@@ -54,13 +75,14 @@ final class WindowRig {
         s = GameState(settings: MatchSettings(), humans: [HumanSlot(id: soloHuman, team: .home, pick: pick)])
         s.phase = .rally
         s.tick = 600
+        s.step = 600
         pad = ActionPad(human: soloHuman, ownership: ownership) { [sink] a, t in sink.send(a, t) }
     }
 
-    /// The touch time of match time `t`.
+    /// The touch time of real match time `t`.
     func clock(_ t: Double) -> Double { 1000 + t }
 
-    func update() { pad.update(s, now: clock(s.time)) }
+    func update() { pad.update(s, time: s.realTime, now: clock(s.realTime)) }
 
     /// The home athlete in `zone`.
     func home(_ zone: Zone) -> AthleteID {
@@ -72,7 +94,7 @@ final class WindowRig {
     func open(_ kind: TouchKind, _ id: UInt32, athlete: AthleteID, inTicks: Int = 40) -> OwnedWindow {
         let c = ContactID(raw: id)
         s.pending = PendingContact(kind: kind, team: athlete.team, athlete: athlete, tick: s.tick + inTicks, id: c, owner: soloHuman)
-        ownership.observe([.window(c, kind, owner: soloHuman, contactTick: s.tick + inTicks)], in: s)
+        ownership.observe([.window(c, kind, owner: soloHuman, contactStep: s.step + inTicks)], in: s)
         update()
         return ownership.window(c)!
     }
@@ -87,6 +109,7 @@ final class WindowRig {
     /// Steps the clock on by `ticks` with nothing happening.
     func wait(_ ticks: Int) {
         s.tick += ticks
+        s.step += ticks
         ownership.observe([], in: s)
         update()
     }
@@ -108,9 +131,9 @@ struct Moment {
     private static var found: [String: Moment] = [:]
 
     /// The first time a window of `kind` opens (and the state passes) over a few matches.
-    static func opening(_ kind: TouchKind, side: TeamSide = .home, _ label: String = "",
-                        where passes: (GameState) -> Bool = { _ in true }) -> Moment {
-        find("\(kind) \(side) \(label)", side) { s, window in
+    static func opening(_ kind: TouchKind, side: TeamSide = .home, _ label: String = "", difficulty: Difficulty = .medium,
+                        tempo: Tempo = .faster, where passes: (GameState) -> Bool = { _ in true }) -> Moment {
+        find("\(kind) \(side) \(label) \(difficulty) \(tempo)", side, difficulty, tempo) { s, window in
             if case .window(_, kind, _, _)? = window { passes(s) } else { false }
         }
     }
@@ -123,11 +146,12 @@ struct Moment {
         }
     }
 
-    private static func find(_ key: String, _ side: TeamSide, _ passes: (GameState, GameEvent?) -> Bool) -> Moment {
+    private static func find(_ key: String, _ side: TeamSide, _ difficulty: Difficulty = .medium, _ tempo: Tempo = .faster,
+                             _ passes: (GameState, GameEvent?) -> Bool) -> Moment {
         if let m = found[key] { return m }
         var out: Moment?
         for seed in UInt64(1)...12 where out == nil {
-            playSolo(local: side, seed: seed, seconds: 400, until: { out != nil }) { s, events, _ in
+            playSolo(local: side, seed: seed, seconds: 400, difficulty: difficulty, tempo: tempo, until: { out != nil }) { s, events, _ in
                 let window = events.first { if case .window(_, _, soloHuman, _) = $0 { true } else { false } }
                 if passes(s, window) { out = Moment(s: s, window: window, side: side) }
             }
@@ -153,7 +177,7 @@ final class PlayRig {
 
     init(_ m: Moment) {
         side = m.side
-        start = m.s.time
+        start = m.s.realTime
         ownership = HumanOwnership(human: soloHuman, side: m.side)
         client = LocalClientLoop(state: m.s)
         _ = client.advance(to: now)
@@ -162,14 +186,14 @@ final class PlayRig {
             client.send(PlayerInput(human: soloHuman, tick: 0, action: a), at: t)
         }
         ownership.observe([m.window].compactMap { $0 }, in: m.s)
-        pad.update(m.s, now: now)
+        pad.update(m.s, time: m.s.realTime, now: now)
     }
 
     var s: GameState { client.current }
     /// The window to play.
     var w: OwnedWindow { ownership.next! }
 
-    /// The touch time `off` seconds from match time `match`.
+    /// The touch time `off` seconds from real match time `match`.
     func clock(_ match: Double, _ off: Double = 0) -> Double { 1000 + match - start + off }
 
     /// Runs the match on to touch time `t`, a 120 Hz frame at a time.
@@ -178,13 +202,16 @@ final class PlayRig {
             now = min(now + 1.0 / 120, t)
             let new = client.advance(to: now)
             ownership.observe(new, in: s)
-            pad.update(s, now: now - client.alpha * Tuning.dt)
+            pad.update(s, time: client.realTime, now: now)
             events += new
             for case .judged(let id, let g) in new { judged[id] = g }
         }
     }
 
     func go(for seconds: Double) { go(to: now + seconds) }
+
+    /// Runs on to real match time `t`.
+    func go(until t: Double) { go(to: clock(t)) }
 
     /// Runs on until it passes, at most `seconds`.
     @discardableResult

@@ -8,14 +8,19 @@ import SpikeCore
 /// `UITouch.timestamp`, so a touch's own timestamp can be passed to `send` as is.
 @MainActor
 protocol ClientLoop: AnyObject {
-    /// The state before the newest step.
+    /// The state before the newest play tick: in slow time, some real steps back.
     var previous: GameState { get }
     /// The newest state.
     var current: GameState { get }
-    /// How far the wall clock is from `previous` to `current`, 0..<1, for interpolated drawing.
+    /// How far play time is from `previous` to `current`, for interpolated drawing: 0...1, and in slow
+    /// time now and then a little more (`GameState.drawAlpha`), which draws on past `current`.
     var alpha: Double { get }
-    /// Queues an input that happened at `time`. It is stamped with the tick and the offset into
-    /// that tick at which it happened, not the tick it arrived on.
+    /// Where the match is in real time, in seconds (`GameState.realTime` and the fraction of a step
+    /// since): what inputs are stamped and judged in, and what rings, deadlines and the HUD run on. A
+    /// guest's clock can be moved a little, back too.
+    var realTime: Double { get }
+    /// Queues an input that happened at `time`. It is stamped with the real step and the offset
+    /// into it at which it happened, not the step it arrived on.
     func send(_ input: PlayerInput, at time: Double)
     /// Runs the simulation up to `now` and returns the events of the steps it took.
     func advance(to now: Double) -> [GameEvent]
@@ -25,7 +30,7 @@ protocol ClientLoop: AnyObject {
     func resume(at now: Double)
 }
 
-/// The tick an input belongs to, and how far into that tick it happened, in seconds (0..<dt).
+/// The real step an input belongs to, and how far into it it happened, in seconds (0..<dt).
 struct InputStamp: Equatable, Sendable {
     var tick: Int
     var offset: Double
@@ -64,26 +69,28 @@ final class LocalClientLoop: ClientLoop {
         self.stepper = stepper
     }
 
-    var alpha: Double { min(max(accumulator / Tuning.dt, 0), 1) }
+    var alpha: Double { current.drawAlpha(from: previous, atStep: Double(current.step) + accumulator / Tuning.dt) }
 
-    /// The wall time at which `tick` starts (or started), by the loop's current base.
-    func tickTime(_ tick: Int) -> Double {
-        currentTickTime + Double(tick - current.tick) * Tuning.dt
+    var realTime: Double { current.realTime + accumulator }
+
+    /// The wall time at which real step `step` starts (or started), by the loop's current base.
+    func stepTime(_ step: Int) -> Double {
+        currentStepTime + Double(step - current.step) * Tuning.dt
     }
 
     /// The wall time `current` stands for.
-    private var currentTickTime: Double {
+    private var currentStepTime: Double {
         guard let lastNow else { return 0 }
         return lastNow - accumulator
     }
 
     func stamp(at time: Double) -> InputStamp {
-        guard lastNow != nil else { return InputStamp(tick: current.tick, offset: 0) }
-        let since = time - currentTickTime
-        // A hair of tolerance so a time built as tickTime(n) + offset lands in tick n.
-        let ticks = Int((since / Tuning.dt + 1e-7).rounded(.down))
-        let offset = since - Double(ticks) * Tuning.dt
-        return InputStamp(tick: current.tick + ticks, offset: min(max(offset, 0), Tuning.dt.nextDown))
+        guard lastNow != nil else { return InputStamp(tick: current.step, offset: 0) }
+        let since = time - currentStepTime
+        // A hair of tolerance so a time built as stepTime(n) + offset lands in step n.
+        let steps = Int((since / Tuning.dt + 1e-7).rounded(.down))
+        let offset = since - Double(steps) * Tuning.dt
+        return InputStamp(tick: current.step + steps, offset: min(max(offset, 0), Tuning.dt.nextDown))
     }
 
     func send(_ input: PlayerInput, at time: Double) {
@@ -106,16 +113,18 @@ final class LocalClientLoop: ClientLoop {
         var events: [GameEvent] = []
         // The tolerance keeps float error from losing a step on an exact boundary.
         while accumulator + 1e-9 >= Tuning.dt && stepsLastAdvance < Self.maxStepsPerAdvance {
-            // An input stamped tick n happened between n and n + 1: it goes into that step, or
+            // An input stamped n happened between n and n + 1: it goes into that step, or
             // the next one if it arrived late.
-            let due = queued.filter { $0.stamp.tick <= current.tick }.map(\.input)
-            queued.removeAll { $0.stamp.tick <= current.tick }
-            previous = current
+            let due = queued.filter { $0.stamp.tick <= current.step }.map(\.input)
+            queued.removeAll { $0.stamp.tick <= current.step }
+            let was = current
             events += stepper(&current, due)
+            // Drawn between play ticks, whatever real steps they come on (as `PredictingClientLoop`).
+            if current.tick > was.tick { previous = was }
             accumulator -= Tuning.dt
             stepsLastAdvance += 1
         }
-        // Past the cap, the backlog is dropped, keeping only where we are inside the tick.
+        // Past the cap, the backlog is dropped, keeping only where we are inside the step.
         if accumulator >= Tuning.dt { accumulator = accumulator.truncatingRemainder(dividingBy: Tuning.dt) }
         accumulator = max(accumulator, 0)
         return events

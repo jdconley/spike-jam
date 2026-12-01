@@ -337,15 +337,17 @@ extension Tuning {
     /// see the ball go up, drag to a spot and let go as the ring closes; the
     /// ring closes over the same span as a pass's (`HUDModel.ringLead`).
     public static let tossSeconds: Double = 1.0
+    /// Slow time before a human's touch leaves at least this many seconds of
+    /// full speed before the contact (or the block's jump)…
+    public static let fullSpeedTail: Double = 0.3
+    /// …and eases over at least this many play ticks, if the flight has them.
+    static let slowEaseTicks = 8
     /// Where a serve is struck, above the floor: a jump serve in the men's
     /// game higher than a float in the women's.
     public static func serveContactHeight(_ game: GameType) -> Float { game == .mens ? 3.0 : 2.6 }
     /// A human server who hasn't tossed after this long misses the serve
     /// (Claude's number; the rule book gives 8 s).
     public static let serveClock: Double = 5.0
-    /// The app plays an attack aimed within this many metres of the net as a
-    /// tip.
-    public static let tipZone: Float = 2.4
     /// The huddle between rallies. Playtest 5: 4 s went by too fast to pick
     /// and call, so 10 s, ended early once every human is ready. It never
     /// pauses the game.

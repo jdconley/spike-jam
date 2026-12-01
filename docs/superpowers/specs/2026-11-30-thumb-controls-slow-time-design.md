@@ -190,6 +190,8 @@ Two kinds, both run by the shared match, so phones always agree:
 - The match eases into slow motion when the touch's window opens, and back out, with **the last
   0.3 s before the contact (or the block's jump) at full speed.** For a flight too short for that,
   the full-speed part is the last half of what's left.
+  A quick's block keeps a short ease (8 ticks, or half the flight if that's shorter), so its jump can
+  come before full speed is back; a jump timed WAY EARLY or WAY LATE never blocks.
 - **Grades and the closing ring run on real time,** so PERFECT is ±60 ms of your own time even when
   a quick has the match nearly frozen, and the ring closes steadily. Slow time never widens the
   timing **(my call)**.

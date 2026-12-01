@@ -31,6 +31,8 @@ private func botSettings(_ i: Int) -> MatchSettings {
                 }
                 points += w == .home ? letter.uppercased() : letter
             }
+            // Nobody to slow down for.
+            if s.step != s.tick { Issue.record("match \(i): step \(s.step), tick \(s.tick)") }
         }
         let played = "\(s.score.points(.home))-\(s.score.points(.away)) \(points) \(s.rng.state)"
         #expect(played == recorded[i], "match \(i)")

@@ -32,6 +32,24 @@ enum Hint {
     static let enough = 5
 }
 
+/// How slow time looks: the court's edges go dark and cool, faintly, as if you were concentrating.
+/// Nothing is ever hidden.
+enum SlowLook {
+    /// The corners' opacity at most.
+    static let opacity = 0.3
+    /// Time this slow is the most it shows.
+    static let fullRate = 0.45
+    /// The share of it while the decision is another phone's.
+    static let theirs = 0.5
+    /// How fast it comes and goes, in real seconds.
+    static let easeSeconds = 0.12
+
+    /// How much of it time running at `rate` calls for.
+    static func wanted(rate: Double, yours: Bool) -> Double {
+        min(max((1 - rate) / (1 - fullRate), 0), 1) * (yours ? 1 : theirs)
+    }
+}
+
 /// The score readout.
 struct ScoreLine: Equatable {
     var home = 0
@@ -215,6 +233,8 @@ final class HUDModel {
     var followsBall = false
     var score = ScoreLine()
     var banner: Banner?
+    /// How much of slow time's look (`SlowLook`) is on, 0...1.
+    var slow: Double = 0
     var flashes: [Flash] = []
     /// Where the fixed pieces sit for the view's size.
     var layout = HUDLayout(size: .zero)
@@ -254,6 +274,7 @@ final class HUDModel {
     @ObservationIgnored var projector: ScreenProjector?
     @ObservationIgnored var viewSize: CGSize = .zero
     @ObservationIgnored private(set) var live: GameState?
+    /// The real match time: what's timed here runs on it, not on play time.
     @ObservationIgnored var now: Double = 0
 
     init(human: HumanID?, ownership: HumanOwnership) {
@@ -266,15 +287,17 @@ final class HUDModel {
         /// The client loop's newest state, and the events of the steps it just took.
         var live: GameState
         var events: [GameEvent] = []
-        /// The state drawn (behind the live one during slow motion), between `drawnPrev` and
+        /// The state drawn (behind the live one during a kill's slow motion), between `drawnPrev` and
         /// `drawn` by `alpha`, and the events whose moment was just drawn.
         var drawnPrev: GameState
         var drawn: GameState
         var alpha: Double = 1
         var shownEvents: [GameEvent] = []
-        /// The live match time: the clock touches are judged on.
+        /// The live match's real time: the clock touches are judged on.
         var time: Double
         var view: ScreenProjector?
+        /// How fast play time runs now: 1 is full speed.
+        var rate: Double = 1
         /// What the thumbs are choosing.
         var choice: ActionPad.Choice?
         /// The thumbs on the glass.
@@ -286,7 +309,7 @@ final class HUDModel {
             self.events = events
             drawnPrev = live
             drawn = live
-            self.time = time ?? live.time
+            self.time = time ?? live.realTime
             self.view = view
             self.choice = choice
         }
@@ -294,6 +317,7 @@ final class HUDModel {
 
     func update(_ f: Frame) {
         live = f.live
+        let elapsed = min(max(f.time - now, 0), 0.1)
         now = f.time
         let s = f.live
         let drawn = f.drawn
@@ -306,7 +330,7 @@ final class HUDModel {
                                homeCards: cards(.home), awayCards: cards(.away)))
 
         // Where each drawn player stands on screen, above their head.
-        let a = Float(min(max(f.alpha, 0), 1))
+        let a = Float(max(f.alpha, 0))
         func head(_ id: AthleteID, lift: Float = 0.5) -> CGPoint? {
             guard let view = f.view, let m = drawn.motion[id] else { return nil }
             let before = f.drawnPrev.motion[id] ?? m
@@ -369,7 +393,8 @@ final class HUDModel {
 
         // In the huddle the ME badge marks them instead. It's never over the ball, or where the ball
         // is met.
-        let ball = s.ball.flatMap { b in f.view?.point(b.position(at: min(f.time, b.endTime))) }
+        let drawnTime = SceneMapping.renderTime(prev: f.drawnPrev, cur: drawn, alpha: f.alpha)
+        let ball = s.ball.flatMap { b in f.view?.point(b.position(at: min(max(drawnTime, b.startTime), b.endTime))) }
         func isClear(_ p: CGPoint) -> Bool {
             [ball, ring?.center].compactMap { $0 }.allSatisfy { hypot($0.x - p.x, $0.y - (p.y - 7)) > Self.arrowClear }
         }
@@ -388,6 +413,11 @@ final class HUDModel {
             }
         }
         set(\.setLabels, labels)
+
+        let yours = ownership.open.values.contains { $0.kind != .serve }
+        let want = s.phase == .rally ? SlowLook.wanted(rate: f.rate, yours: yours) : 0
+        let eased = slow + (want - slow) * (1 - exp(-elapsed / SlowLook.easeSeconds))
+        set(\.slow, want == 0 && eased < 0.01 ? 0 : eased)
 
         set(\.thumbs, thumbRings(f))
         set(\.hints, hints(s, f.choice))
@@ -429,6 +459,17 @@ final class HUDModel {
         projector = f.view
         updateHuddle(s)
         set(\.followsBall, human.flatMap { s.human($0) }.map { (pendingPick ?? $0.current) == .ball } ?? false)
+    }
+
+    /// A new match: its clock starts over, so what was timed on the last one's would stay up.
+    func startOver() {
+        set(\.banner, nil)
+        set(\.flashes, [])
+        set(\.thumbs, [])
+        set(\.slow, 0)
+        shown = nil
+        meaningFor = nil
+        now = 0
     }
 
     /// Assigns only on change, so SwiftUI redraws only what moved.
@@ -514,14 +555,15 @@ final class HUDModel {
             }
             guard var old = thumbs.first(where: { $0.thumb == thumb }) else { return nil }
             let lifted = old.liftedAt ?? f.time
+            // A new match starts its clock over; a guest's can slip back a little.
+            guard f.time > lifted - 1 else { return nil }
             old.liftedAt = lifted
-            old.opacity = 1 - (f.time - lifted) / Self.thumbFade
-            // A new match starts its clock over.
-            return old.opacity > 0 && old.opacity <= 1 ? old : nil
+            old.opacity = min(1, 1 - (f.time - lifted) / Self.thumbFade)
+            return old.opacity > 0 ? old : nil
         }
     }
 
-    /// The ring for window `w` at match time `time`: it closes over the last `ringLead` seconds
+    /// The ring for window `w` at real time `time`: it closes over the last `ringLead` seconds
     /// to the moment to act (a serve's, from `start`, the toss, to `contact`, when the toss
     /// reaches the contact point), and is green within the perfect window either side of it.
     /// Past the moment it shrinks through the target and fades over the LATE window.
@@ -547,9 +589,10 @@ final class HUDModel {
             let c = SceneMapping.tossContact(m.pos, team: server.team, game: s.settings.gameType)
             return view.point(c)
         }
-        // A contact's tick is the first one at or past the flight's end.
-        if let b = s.ball, w.contactTime <= b.endTime + Tuning.dt || w.kind == .block {
-            return view.point(b.position(at: min(w.contactTime, b.endTime)))
+        // The ball flies in play time. A contact's tick is the first one at or past the flight's end.
+        let contact = Double(s.slow.tick(atStep: w.contactStep)) * Tuning.dt
+        if let b = s.ball, contact <= b.endTime + Tuning.dt || w.kind == .block {
+            return view.point(b.position(at: min(contact, b.endTime)))
         }
         guard let id = w.athlete, let m = s.motion[id] else { return nil }
         return view.point(m.pos, height: 1.2)

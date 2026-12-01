@@ -36,7 +36,7 @@ struct CameraShot: Equatable, Sendable {
 
     /// This shot with its field of view widened, if needed, so every point in `points` lands
     /// within `edge` of the view's sides, below `top` and above `-bottom` (the bottom keeps room
-    /// for the switch strip). Capped at `maxFov`.
+    /// for the thumbs). Capped at `maxFov`.
     func fitting(_ points: [SIMD3<Float>], aspect: Float, edge: Float = 0.92, top: Float? = nil, bottom: Float = 0.78,
                  maxFov: Float = 75) -> CameraShot {
         let top = top ?? edge
@@ -65,8 +65,9 @@ struct CameraShot: Equatable, Sendable {
 /// swooping on attacks, and a wide sideline shot otherwise.
 ///
 /// `shot(for:events:)` is the shot a state calls for; `frame(for:events:dt:)` eases the camera
-/// toward it, cuts to the serve, and shakes it on kills. The slow motion itself is the
-/// presentation clock's (`Presentation`): this only ever sees the state being drawn.
+/// toward it, cuts to the serve, and shakes it on kills. It moves in real time, however slow the match
+/// runs; only the kill's own slow motion (`Presentation`) slows it too. It only ever sees the state being
+/// drawn.
 @MainActor
 final class CameraDirector {
     enum Kind: Equatable, Sendable {
@@ -420,9 +421,9 @@ final class CameraDirector {
         }
     }
 
-    /// The camera for this frame: eased toward `shot(for:events:)` by `dt` seconds of
-    /// presentation time (so slow motion slows it too), cut where easing would swing it, and shaken
-    /// on a kill or a stuff.
+    /// The camera for this frame: eased toward `shot(for:events:)` by `dt` seconds
+    /// (`Presentation.Frame.dt`: real ones, slowed only by a kill's slow motion), cut where easing would
+    /// swing it, and shaken on a kill or a stuff.
     func frame(for s: GameState, events: [GameEvent], dt: Double) -> CameraShot {
         clock += dt
         for e in events {

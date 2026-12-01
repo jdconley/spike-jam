@@ -6,6 +6,8 @@ import SpikeCore
 /// CREDITS.md), all played through `AVAudioEngine`. The session is `.ambient`, so it mixes with
 /// the player's music and follows the silent switch.
 ///
+/// While slow time runs, the hum, the ball and the crowd sound a little lower and softer (`dip`).
+///
 /// Nothing ambient is allowed to hiss: the crowd and the floor and net noises are low-passed, and a
 /// test holds their high-frequency energy down (playtest 5 heard the old white-noise crowd bed as
 /// scratching).
@@ -58,6 +60,15 @@ final class Sounds {
         /// The crowd going "ooooh" (a yellow card).
         case ooh
 
+        /// It dips with slow time: the ball's, the floor's and the crowd's sounds. The referee's, the
+        /// shoes', an argument's and the ding for a perfect touch don't.
+        var dips: Bool {
+            switch self {
+            case .ball, .set, .net, .floor, .crowd, .ooh: true
+            case .perfect, .whistle, .squeak, .babble, .bleep: false
+            }
+        }
+
         /// The settings group that turns it on and off.
         var group: SoundGroup {
             switch self {
@@ -109,6 +120,16 @@ final class Sounds {
         return out
     }
 
+    /// How far down pitch and level go as time stops.
+    nonisolated static let lowestPitch: Float = 0.84
+    nonisolated static let lowestLevel: Float = 0.68
+
+    /// The pitch (with the speed) and the level of what dips, with time running at `rate`.
+    nonisolated static func dip(rate: Double) -> (pitch: Float, level: Float) {
+        let slow = Float(1 - min(max(rate, 0), 1))
+        return (1 - (1 - lowestPitch) * slow, 1 - (1 - lowestLevel) * slow)
+    }
+
     static let sampleRate = Synth.rate
     /// Rubber chirps to pick from, so repeats don't sound the same.
     /// The recorded squeaks in the app bundle, picked at random so repeats differ.
@@ -118,6 +139,11 @@ final class Sounds {
     private let format = AVAudioFormat(standardFormatWithSampleRate: Sounds.sampleRate, channels: 1)!
     private var voices: [AVAudioPlayerNode] = []
     private var nextVoice = 0
+    /// What dips with slow time goes through these: the hum, the ball and the crowd.
+    private var dipVoices: [AVAudioPlayerNode] = []
+    private var nextDipVoice = 0
+    private let dipMixer = AVAudioMixerNode()
+    private let dipPitch = AVAudioUnitVarispeed()
     private let bed = AVAudioPlayerNode()
     private var buffers: [String: AVAudioPCMBuffer] = [:]
     private var rng = SystemRandomNumberGenerator()
@@ -138,14 +164,20 @@ final class Sounds {
         try? AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         if voices.isEmpty {
-            for _ in 0..<10 {
+            engine.attach(dipMixer)
+            engine.attach(dipPitch)
+            engine.connect(dipMixer, to: dipPitch, format: format)
+            engine.connect(dipPitch, to: engine.mainMixerNode, format: format)
+            func voice(into mixer: AVAudioMixerNode) -> AVAudioPlayerNode {
                 let node = AVAudioPlayerNode()
                 engine.attach(node)
-                engine.connect(node, to: engine.mainMixerNode, format: format)
-                voices.append(node)
+                engine.connect(node, to: mixer, format: format)
+                return node
             }
+            voices = (0..<8).map { _ in voice(into: engine.mainMixerNode) }
+            dipVoices = (0..<8).map { _ in voice(into: dipMixer) }
             engine.attach(bed)
-            engine.connect(bed, to: engine.mainMixerNode, format: format)
+            engine.connect(bed, to: dipMixer, format: format)
         }
         engine.mainMixerNode.outputVolume = FeelSettings.effectiveVolume()
         do {
@@ -164,21 +196,28 @@ final class Sounds {
     func stop() {
         guard isRunning else { return }
         bed.stop()
-        for v in voices { v.stop() }
+        for v in voices + dipVoices { v.stop() }
         engine.stop()
         isRunning = false
     }
 
+    /// What the dipping sounds play at now.
+    var dipped: (pitch: Float, level: Float) { (dipPitch.rate, dipMixer.outputVolume) }
+
     /// Plays `cues`, less the groups turned off in the settings (read now, so a change mid-match
-    /// takes at once), at the master volume.
-    func play(_ cues: [Cue]) {
+    /// takes at once), at the master volume. Time runs at `rate`.
+    func play(_ cues: [Cue], rate: Double = 1) {
         guard isRunning else { return }
         let enabled = FeelSettings.enabled()
         let volume = FeelSettings.effectiveVolume()
         if engine.mainMixerNode.outputVolume != volume { engine.mainMixerNode.outputVolume = volume }
         let hum: Float = enabled.contains(.crowd) ? 0.35 : 0
         if bed.volume != hum { bed.volume = hum }
+        let dip = Self.dip(rate: rate)
+        if dipPitch.rate != dip.pitch { dipPitch.rate = dip.pitch }
+        if dipMixer.outputVolume != dip.level { dipMixer.outputVolume = dip.level }
         for cue in Self.filter(cues, enabled: enabled) {
+            func voice(_ name: String, volume: Float) { self.voice(name, volume: volume, dips: cue.dips) }
             switch cue {
             case .ball(let power):
                 voice(power > 0.55 ? "hitHard" : "hitSoft", volume: 0.45 + 0.55 * power)
@@ -213,10 +252,16 @@ final class Sounds {
         }
     }
 
-    private func voice(_ name: String, volume: Float) {
+    private func voice(_ name: String, volume: Float, dips: Bool) {
         guard let b = buffers[name], !voices.isEmpty else { return }
-        let node = voices[nextVoice]
-        nextVoice = (nextVoice + 1) % voices.count
+        let node: AVAudioPlayerNode
+        if dips {
+            node = dipVoices[nextDipVoice]
+            nextDipVoice = (nextDipVoice + 1) % dipVoices.count
+        } else {
+            node = voices[nextVoice]
+            nextVoice = (nextVoice + 1) % voices.count
+        }
         node.volume = volume
         node.scheduleBuffer(b, at: nil, options: .interrupts)
         node.play()

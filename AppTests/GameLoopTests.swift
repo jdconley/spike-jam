@@ -76,12 +76,12 @@ private final class FakeClock {
         let loop = freshLoop()
         _ = loop.advance(to: 20)
         _ = loop.advance(to: 20.3)
-        let stamp = loop.stamp(at: loop.tickTime(120) + 0.005)
+        let stamp = loop.stamp(at: loop.stepTime(120) + 0.005)
         #expect(stamp.tick == 120)
         #expect(abs(stamp.offset - 0.005) < 1e-9)
         // The stamp holds however far the loop has run since.
         _ = loop.advance(to: 21.5)
-        let again = loop.stamp(at: loop.tickTime(120) + 0.005)
+        let again = loop.stamp(at: loop.stepTime(120) + 0.005)
         #expect(again == InputStamp(tick: 120, offset: again.offset))
         #expect(abs(again.offset - 0.005) < 1e-6)
     }
@@ -96,7 +96,7 @@ private final class FakeClock {
         _ = loop.advance(to: 0.05) // 3 steps
         let input = try? JSONDecoder().decode(PlayerInput.self, from: Data("{}".utf8))
         guard let input else { return } // plan 4 gives PlayerInput fields; then Task 3 tests this
-        loop.send(input, at: loop.tickTime(5) + 0.001)
+        loop.send(input, at: loop.stepTime(5) + 0.001)
         _ = loop.advance(to: 0.2)
         #expect(delivered == [5])
         #expect(loop.queued.isEmpty)

@@ -76,6 +76,11 @@ public func checkInvariants(_ s: GameState) -> [String] {
         }
     }
 
+    // Play is at the newest tick whose real step has come.
+    if s.slow.realStep(ofTick: s.tick) > s.step || s.slow.realStep(ofTick: s.tick + 1) <= s.step {
+        problems.append("step \(s.step) is not in tick \(s.tick)")
+    }
+
     // Points: nobody passes the score at which the match must have ended,
     // and the winner is set exactly when the win rule is met.
     let p = s.score.points

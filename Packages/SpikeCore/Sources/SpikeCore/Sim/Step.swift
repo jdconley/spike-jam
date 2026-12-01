@@ -1,5 +1,8 @@
-/// Advances the match by exactly one fixed step (1/60 s) and returns what
-/// happened on it. Pure: everything it reads and writes is in `s`.
+/// Advances the match by exactly one fixed step of real time (1/60 s) and
+/// returns what happened on it. Pure: everything it reads and writes is in `s`.
+///
+/// In slow time (`SlowTime`) some steps take no play tick: only the inputs
+/// happen then, and everything else waits.
 ///
 /// Each step first takes the inputs, then moves every on-court player toward
 /// the goal the choreographer gave them, then applies the rules at those
@@ -7,7 +10,7 @@
 /// then sets new goals for what just happened.
 ///
 /// `inputs` are the humans' inputs that happened since the last step, in the
-/// order they arrived; an input stamped with tick n belongs in the step from
+/// order they arrived; an input stamped n belongs in the real step from
 /// n to n + 1. A touch input counts only for the contact it names, and only
 /// from that contact's owner; it waits in `inputBuffer` until the contact is
 /// played. An owned contact is played on its tick if its input is in, else
@@ -18,10 +21,24 @@
 /// the touches nobody owns that it claims, with the timing it gives. Without
 /// it the AI makes every touch no human owns.
 public func step(_ s: inout GameState, inputs: [PlayerInput], touches: (any TouchSource)? = nil) -> [GameEvent] {
-    s.tick += 1
+    s.step += 1
+    let ticks = s.slow.realStep(ofTick: s.tick + 1) <= s.step
+    if ticks { s.tick += 1 }
     var events: [GameEvent] = []
     let before = s.pending?.id
     for input in inputs { apply(input, &s, &events) }
+    if ticks { playTick(&s, &events, touches) }
+    Ownership.claim(&s, &events, before: before)
+    let happened = events
+    for e in happened { OnFire.record(e, &s, &events) }
+    Choreographer.update(&s)
+    s.pruneInputs()
+    return events
+}
+
+/// The players' movement and the rules, at the new play tick.
+func playTick(_ s: inout GameState, _ events: inout [GameEvent], _ touches: (any TouchSource)?) {
+    s.slow.forget(now: s.tick)
     moveEveryone(&s)
     switch s.phase {
     case .preServe(let until):
@@ -63,12 +80,6 @@ public func step(_ s: inout GameState, inputs: [PlayerInput], touches: (any Touc
     case .matchOver:
         break
     }
-    Ownership.claim(&s, &events, before: before)
-    let happened = events
-    for e in happened { OnFire.record(e, &s, &events) }
-    Choreographer.update(&s)
-    s.pruneInputs()
-    return events
 }
 
 /// Takes one input: a touch input waits for its contact, a block jumps at
@@ -76,7 +87,7 @@ public func step(_ s: inout GameState, inputs: [PlayerInput], touches: (any Touc
 func apply(_ raw: PlayerInput, _ s: inout GameState, _ events: inout [GameEvent]) {
     let input = raw.sane
     // Never from the future, and only from someone playing.
-    guard input.tick < s.tick, let slot = s.human(input.human) else { return }
+    guard input.tick < s.step, let slot = s.human(input.human) else { return }
     switch input.action {
     case .read(let hitter):
         read(hitter, by: slot, &s)
@@ -112,9 +123,10 @@ func apply(_ raw: PlayerInput, _ s: inout GameState, _ events: inout [GameEvent]
         // The toss goes up: the serve is now judged against the moment it
         // reaches the contact point.
         let apex = HumanTouch.apexTime(pressTime: input.time)
-        let tick = max(s.tick, Int((apex * Double(Tuning.stepsPerSecond) - 1e-9).rounded(.up)))
+        let top = max(s.step, Int((apex * Double(Tuning.stepsPerSecond) - 1e-9).rounded(.up)))
+        let tick = s.slow.firstTick(atOrAfterStep: top)
         s.pending!.tick = tick
-        events.append(.window(id, .serve, owner: input.human, contactTick: tick))
+        events.append(.window(id, .serve, owner: input.human, contactStep: s.slow.realStep(ofTick: tick)))
     }
     s.inputBuffer.append(input)
 }
@@ -156,12 +168,12 @@ func moveEveryone(_ s: inout GameState) {
     }
 }
 
-/// Whole steps covering `seconds`.
+/// Whole steps (or play ticks) covering `seconds`.
 func ticks(_ seconds: Double) -> Int {
     Int((seconds * Double(Tuning.stepsPerSecond)).rounded(.up))
 }
 
-/// The nearest whole number of steps to `seconds`.
+/// The nearest whole number of steps (or play ticks) to `seconds`.
 func nearestTicks(_ seconds: Double) -> Int {
     Int((seconds * Double(Tuning.stepsPerSecond)).rounded())
 }
