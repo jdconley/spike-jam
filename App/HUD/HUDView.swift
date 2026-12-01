@@ -61,6 +61,13 @@ struct HUDView: View {
                     .transition(.scale(scale: 2.2).combined(with: .opacity))
                     .allowsHitTesting(false)
             }
+            if model.warmsWords {
+                // Unseen, so that the first play's isn't the first one drawn.
+                BigWordText(word: .init(text: "BUTTER!", pool: .butter, tilt: 4, high: true, serial: 0), width: layout.size.width * 0.9)
+                    .opacity(0.004)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             if let w = model.bigWord {
                 let box = HUDModel.wordRect(w, layout.size)
                 BigWordText(word: w, width: layout.size.width * 0.9)

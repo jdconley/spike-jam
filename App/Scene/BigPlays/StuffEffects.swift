@@ -100,10 +100,10 @@ final class GiantHandsEffect: PooledEffect {
             middle += hand / 2
             // Apart, thumbs in, right out of the wrists.
             let z = (hand.z - (rig.handPosition(0).z + rig.handPosition(1).z) / 2)
-            let out: Float = (z >= 0 ? 1 : -1) * 0.24 * grow
+            let out: Float = (z >= 0 ? 1 : -1) * 0.36 * grow
             let mirrored = (z >= 0 ? 1 : -1) * stage.hitters < 0
             gloves[skin][mirrored ? 1 : 0].put([-stage.hitters * 0.1, hand.y - 0.16 * grow + 0.03 * sinf(t * 10 + Float(side)), hand.z + out],
-                                   scale: grow * 1.3, turn: turn)
+                                   scale: grow * 1.75, turn: turn)
         }
         for (i, e) in lines.enumerated() {
             let a = (Float(i) - 3.5) / 3.5 * 1.35
@@ -211,13 +211,29 @@ final class UnderNetCamEffect: PooledEffect {
         }
     }
 
+    private var place: SIMD3<Float> = .zero
+
+    /// On the hitter's floor, out from under the net, past the ball, where nobody's feet are in the way.
+    override func begin() {
+        let players = stage.people(but: [stage.play.athlete])
+        let roof = stage.roof
+        var best = Float.infinity
+        for x in [max(Float(2.8), abs(stage.spot.x) + 1.4), max(3.6, abs(stage.spot.x) + 2.2)] {
+            for across in [Float(-2.6), -1.8, -0.9, 0, 0.9, 1.8, 2.6] {
+                let off = SIMD3<Float>(stage.hitters * x, 0.3, across), at = roof * [1, 0, 1] + off
+                let look = roof + [0, 0.3, 0]
+                var cost = BigPlayCamera.crowded(at, simd_normalize(look - at), players) * 4
+                cost += BigPlayCamera.blocked(at, stage.spot + [0, 0.3, 0], players) * 2 + BigPlayCamera.blocked(at, look, players)
+                cost += abs(across) * 0.05 + (abs(at.z) > 5 ? 2 : 0)
+                if cost < best { (best, place) = (cost, off) }
+            }
+        }
+    }
+
     override func shot(_ u: Double) -> CameraShot? {
         let roof = stage.roof
         let hands = stage.hands(stage.play.athlete) ?? roof + [0, 0.4, 0]
-        let s: Float = roof.z > 0 ? -1 : 1
-        // On the hitter's floor, out from under the net, past the ball.
-        let x = stage.hitters * max(3.1, abs(stage.spot.x) + 1.5)
-        let p = SIMD3<Float>(x, 0.3, roof.z * 0.8 + s * 0.9)
+        let p = roof * [1, 0, 1] + place
         let target = simd_mix(hands, stage.ball, SIMD3(repeating: 0.35 + 0.25 * Curve.smooth(u, 0, 0.6)))
         return CameraShot(position: p, target: target + [0, 0.25, 0], fov: 52)
     }

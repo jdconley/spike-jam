@@ -35,7 +35,7 @@ import Testing
         #expect(!FeelSettings.hapticsOn(in: d))
         #expect(abs(FeelSettings.volume(in: d) - 0.4) < 1e-6)
         #expect(Set(SoundGroup.allCases.map(\.key)) == ["sound.ball", "sound.whistle", "sound.squeaks", "sound.crowd",
-                                                         "sound.netFloor", "sound.argument"])
+                                                         "sound.netFloor", "sound.argument", "sound.bigPlays"])
     }
 
     /// The thumbs aren't swapped until you say so, and how often you've done a touch well is kept for

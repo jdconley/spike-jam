@@ -11,7 +11,7 @@ final class LightningEffect: PooledEffect {
     private let cloud: [ModelEntity]
 
     init() {
-        let thick = LowPolyMesh.bolt.map { $0 * SIMD2<Float>(2.6, 4.4) }
+        let thick = LowPolyMesh.bolt.map { $0 * SIMD2<Float>(2.4, 3.1) }
         bolt = EffectKit.flat(.extruded(thick, depth: 0.08), FX.yellow, outline: 0.05)
         core = EffectKit.flat(.extruded(thick.map { $0 * SIMD2<Float>(0.5, 1) + SIMD2<Float>(0.02, 0) }, depth: 0.1), FX.white)
         forks = EffectKit.many(2, EffectKit.flat(.extruded(LowPolyMesh.bolt.map { $0 * SIMD2<Float>(1.3, 1.5) }, depth: 0.06), FX.yellow, outline: 0.035))
@@ -23,7 +23,7 @@ final class LightningEffect: PooledEffect {
         for e in [bolt, core] + forks + [scorch] + zaps + [ring] + cloud { _ = add(e) }
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.spot + [0, 3.6, 0] + stage.away * 0.4] }
+    override var subjects: [SIMD3<Float>] { [stage.spot + [0, 3.5, 0] + stage.away * 0.4] }
 
     override func frame(_ u: Double) {
         let land = stage.landsAt, gone = Curve.gone(u), t = Float(u * stage.seconds)
@@ -33,7 +33,7 @@ final class LightningEffect: PooledEffect {
         let gather = Curve.pop(u, 0.02, 0.2) * gone
         for (i, e) in cloud.enumerated() {
             let x = (Float(i) - 2) * 0.62
-            e.put(at + [0, 4.1 + 0.16 * sinf(t * 5 + Float(i)) * 0.4 - 0.12 * abs(Float(i) - 2), 0] + right * x, scale: gather * (i == 2 ? 1.25 : 1))
+            e.put(at + [0, 3.05 + 0.16 * sinf(t * 5 + Float(i)) * 0.4 - 0.12 * abs(Float(i) - 2), 0] + right * x, scale: gather * (i == 2 ? 1.25 : 1))
         }
         // It strikes, and flickers twice more.
         let since = Float(u - land) * Float(stage.seconds)
@@ -44,7 +44,7 @@ final class LightningEffect: PooledEffect {
         core.put(at - stage.away * 0.06, scale: size, turn: stage.facingUpright * .turn(flip))
         for (i, e) in forks.enumerated() {
             let s: Float = i == 0 ? -1 : 1
-            e.put(at + right * s * 0.28 + [0, 1.9 - 0.4 * Float(i), 0], scale: size * 0.8, turn: stage.facingUpright * .turn(s * 2.2, [0, 0, 1]))
+            e.put(at + right * s * 0.28 + [0, 1.5 - 0.4 * Float(i), 0], scale: size * 0.8, turn: stage.facingUpright * .turn(s * 2.2, [0, 0, 1]))
         }
         let burn = Curve.pop(u, land, land + 0.06) * gone
         scorch.put(stage.spot + [0, 0.008, 0], scale: [burn, 1, burn])
@@ -158,10 +158,7 @@ final class CampfireEffect: PooledEffect {
     init() {
         logs = EffectKit.many(5, EffectKit.toon(.frustum(y0: -0.42, y1: 0.42, r0: 0.085, r1: 0.075, sides: 8), FX.brown, outline: 0.022))
         stones = EffectKit.many(9, EffectKit.toon(.sphere(radii: [0.14, 0.1, 0.13], segments: 7, rings: 5), FX.steel, outline: 0.018))
-        flames = [EffectKit.flat(.drop(radius: 0.36, height: 1.25), FX.red, outline: 0.03),
-                  EffectKit.flat(.drop(radius: 0.26, height: 0.85), FX.orange, outline: 0.02),
-                  EffectKit.flat(.drop(radius: 0.26, height: 0.8), FX.orange, outline: 0.02),
-                  EffectKit.flat(.drop(radius: 0.2, height: 0.62), FX.yellow)]
+        flames = [EffectKit.flame(1.15, 1.4), EffectKit.flame(0.75, 0.9), EffectKit.flame(0.75, 0.85), EffectKit.flame(0.55, 0.6)]
         sparks = EffectKit.many(8, EffectKit.flat(.box([0.06, 0.06, 0.06]), FX.yellow))
         glow = EffectKit.clear(.disc(radius: 1.35), FX.orange)
         let stick = EffectKit.toon(.box([1, 0.04, 0.04], center: [0.5, 0, 0]), FX.brown, outline: 0.014)
@@ -192,8 +189,8 @@ final class CampfireEffect: PooledEffect {
             let x: Float = i == 1 ? -0.24 : i == 2 ? 0.24 : 0
             let near: Float = i == 0 ? 0 : i == 3 ? 0.28 : 0.12
             let lit = Curve.pop(u, land + 0.02, land + 0.14) * gone
-            e.put(at + right * x - stage.away * near + [0, 0.12, 0], scale: [lit * (2 - f), lit * f, lit * (2 - f)],
-                  turn: .turn(0.1 * sinf(t * 9 + Float(i)), stage.away))
+            e.put(at + right * x - stage.away * near + [0, 0.14, 0], scale: [lit * (2 - f), lit * f, lit],
+                  turn: stage.facingUpright * .turn(0.07 * sinf(t * 9 + Float(i)), [0, 0, 1]))
         }
         for (i, e) in sparks.enumerated() {
             let k = (t * 0.9 + Float(i) * 0.37).truncatingRemainder(dividingBy: 1)

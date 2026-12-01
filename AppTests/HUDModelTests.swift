@@ -159,7 +159,7 @@ import Testing
             rig.pad.down(.power, at: rig.clock(w.contactTime - 0.4))
             if let d { rig.pad.push(.power, d, at: rig.clock(w.contactTime - 0.3)) }
             rig.pad.up(.power, at: rig.clock(w.contactTime))
-            #expect(rig.sink.actions == [.setTo(contact: w.id, hitter: lit[0].id)])
+            #expect(rig.sink.actions == [d == nil ? .tap(contact: w.id) : .setTo(contact: w.id, hitter: lit[0].id)])
         }
     }
 

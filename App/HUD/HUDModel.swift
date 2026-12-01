@@ -247,6 +247,8 @@ final class HUDModel {
     var score = ScoreLine()
     var banner: Banner?
     var bigWord: BigWord?
+    /// The first frames of a match.
+    private(set) var warmsWords = true
     /// How much of slow time's look (`SlowLook`) is on, 0...1.
     var slow: Double = 0
     var flashes: [Flash] = []
@@ -273,6 +275,7 @@ final class HUDModel {
     @ObservationIgnored private var serial = 0
     /// The play whose word is up (or was), and the real step it goes.
     @ObservationIgnored private var wordPlay: (play: BigPlay, until: Int)?
+    @ObservationIgnored private var frames = 0
     /// A banner waiting for the word to go.
     @ObservationIgnored private var heldBanner: (text: String, hot: Bool)?
     /// Calls and picks tapped but not yet in the state, so the ring shows them at once.
@@ -312,6 +315,8 @@ final class HUDModel {
         var confirmed = true
         /// Where the ball is drawn.
         var ball: SIMD3<Float>?
+        /// The big play's own view, which the camera is in or going in to: where its word is placed by.
+        var framing: ScreenProjector?
         /// The live match's real time: the clock touches are judged on.
         var time: Double
         var view: ScreenProjector?
@@ -335,6 +340,8 @@ final class HUDModel {
 
     func update(_ f: Frame) {
         live = f.live
+        frames += 1
+        if warmsWords, frames > 20 { warmsWords = false }
         let elapsed = min(max(f.time - now, 0), 0.1)
         now = f.time
         let s = f.live
@@ -464,7 +471,7 @@ final class HUDModel {
         for i in flashes.indices { flashes[i].opacity = min(1, (flashes[i].until - f.time) / (Self.flashSeconds / 2)) }
         set(\.flashes, flashes)
 
-        bigWord(f, f.ball.flatMap { f.view?.point($0) } ?? ball)
+        bigWord(f, f.ball.flatMap { (f.framing ?? f.view)?.point($0) } ?? ball)
 
         // Banners: a big play's point has its word instead, and the rest wait for that to go.
         var banner = self.banner.flatMap { $0.until > f.time ? $0 : nil }
@@ -539,10 +546,10 @@ final class HUDModel {
         }
         if let w = bigWord, let ball, f.view?.size.height ?? 0 > 0 {
             let box = Self.wordRect(w, layout.size)
-            if box.insetBy(dx: -16, dy: -16).contains(ball) {
+            if box.insetBy(dx: -6, dy: -6).contains(ball) {
                 var moved = w
                 moved.high.toggle()
-                if !Self.wordRect(moved, layout.size).insetBy(dx: -16, dy: -16).contains(ball) { set(\.bigWord, moved) }
+                if !Self.wordRect(moved, layout.size).insetBy(dx: -6, dy: -6).contains(ball) { set(\.bigWord, moved) }
             }
         }
     }
@@ -552,7 +559,7 @@ final class HUDModel {
         wordPlay = (p, until)
         let height = f.view?.size.height ?? layout.size.height
         // Over the ball, with room for it.
-        let high = ball.map { $0.y > height * 0.44 } ?? true
+        let high = ball.map { $0.y > height * 0.4 } ?? true
         let tilt = Double((p.wordRoll / 16) % 15) - 7
         set(\.bigWord, BigWord(text: BigPlayWords.word(p), pool: p.kind.pool, tilt: abs(tilt) < 2 ? tilt + 4 : tilt, high: high, serial: serial))
     }
@@ -567,7 +574,7 @@ final class HUDModel {
     /// Where a word goes in a view of `size`, about.
     static func wordRect(_ w: BigWord, _ size: CGSize) -> CGRect {
         let width = min(CGFloat(w.text.count) * wordSize * 0.66, size.width * 0.9), height = wordSize * 1.05
-        let y = size.height * (w.high ? 0.25 : 0.79)
+        let y = size.height * (w.high ? 0.205 : 0.81)
         return CGRect(x: size.width / 2 - width / 2, y: y - height / 2, width: width, height: height)
     }
 

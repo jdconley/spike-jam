@@ -8,14 +8,21 @@ struct BigPlayStaging {
     /// Matches looked through.
     static let matches = 60
 
+    var kind: BigPlay.Kind
     /// Where to start, and what the human did from there.
     var state: GameState
     var inputs: [Int: [PlayerInput]]
 
-    /// The first play of `kind` in matches with these settings, by `team` if it's given.
+    /// Matches looked through for one by a given team before one by the other will do.
+    static let choosy = 10
+
+    /// The first play of `kind` in matches with these settings, by `team` if it's given (or if that's
+    /// rare, by the other).
     static func find(_ kind: BigPlay.Kind, settings: MatchSettings, team: TeamSide? = .home, human side: TeamSide = .home,
                      skill: Float = 0.92, matches: Int = matches) -> BigPlayStaging? {
+        var other: BigPlayStaging?
         for seed in UInt64(1)...UInt64(matches) {
+            if seed > choosy, let other { return other }
             var settings = settings
             settings.seed = seed
             settings.bigPlays = .all
@@ -31,7 +38,9 @@ struct BigPlayStaging {
                 let inputs = sim.inputs(for: s)
                 if !inputs.isEmpty { done[s.step] = inputs }
                 _ = step(&s, inputs: inputs)
-                if let p = s.bigPlay, p.startStep == s.step, p.kind == kind, team == nil || p.athlete.team == team {
+                if let p = s.bigPlay, p.startStep == s.step, p.kind == kind {
+                    let wanted = team == nil || p.athlete.team == team
+                    guard wanted || other == nil else { continue }
                     // Through its end, as the match went.
                     var on = s
                     for _ in 0..<(p.steps + p.returnSteps) {
@@ -39,19 +48,27 @@ struct BigPlayStaging {
                         if !inputs.isEmpty { done[on.step] = inputs }
                         _ = step(&on, inputs: inputs)
                     }
-                    return BigPlayStaging(state: kept[0], inputs: done)
+                    let found = BigPlayStaging(kind: kind, state: kept[0], inputs: done)
+                    if wanted { return found }
+                    other = found
+                    // `done` runs on past here now, and `sim` with it: the rest of this match isn't the same one.
+                    break
                 }
             }
         }
-        return nil
+        return other
     }
 
-    /// A match played on from there: as it went as far as that's known, and then by whoever's here.
+    /// A match played on from there: as it went as far as that's known, and then by whoever's here. With
+    /// `effect`, the play's word goes with it.
     @MainActor
-    var client: LocalClientLoop {
+    func client(for effect: EffectID? = nil) -> LocalClientLoop {
         let inputs = inputs, last = inputs.keys.max() ?? 0
         return LocalClientLoop(state: state) { s, mine in
-            step(&s, inputs: s.step <= last ? inputs[s.step] ?? [] : mine)
+            let events = step(&s, inputs: s.step <= last ? inputs[s.step] ?? [] : mine)
+            // Its first word.
+            if effect == .campfire, s.bigPlays.newest?.kind == .campfireAce { s.bigPlays.newest!.bits &= 0xFFFF }
+            return events
         }
     }
 }

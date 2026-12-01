@@ -77,7 +77,8 @@ enum SceneMapping {
                      inRally: Bool, nearNet: Bool, arriveByTick: Int? = nil, drawnTick: Double? = nil) -> PoseChoice {
         let drawn = drawnTick ?? Double(tick)
         if let j = jump, j.isAirborne(atTick: tick), j.durationTicks > 0 {
-            let u = Float(min(max((drawn - Double(j.startTick)) / Double(j.durationTicks), 0), 1))
+            // As far into its parabola as its height is (one timed in slow time takes off part of the way in).
+            let u = Float(min(max((drawn - Double(j.startTick - j.lead)) / Double(j.durationTicks + j.lead), 0), 1))
             if contact?.kind == TouchKind.attack.rawValue {
                 // Cocked on the way up, contact at the peak, follow-through on the way down.
                 return PoseChoice(pose: .spikeSwing, phase: u)

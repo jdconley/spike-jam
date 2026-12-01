@@ -5,81 +5,96 @@ import SpikeCore
 
 // Butter sets.
 
-/// A trail of butter melts and drips behind the ball.
+/// Melted butter runs and drips behind the ball, a pat of it on top.
 final class GoldenDripEffect: PooledEffect {
-    private let blobs: [ModelEntity], drops: [ModelEntity], pat: ModelEntity, puddle: ModelEntity, dish: ModelEntity
+    private let icing: ModelEntity, shine: ModelEntity, blobs: [ModelEntity], drops: [ModelEntity], pat: ModelEntity, puddle: ModelEntity
+    /// Where the runs hang down from the edge, and how far.
+    private static let runs: [(x: Float, long: Float)] = [(-0.8, 0.42), (-0.48, 0.8), (-0.14, 0.5), (0.2, 1), (0.52, 0.6), (0.84, 0.36)]
 
     init() {
-        blobs = EffectKit.many(9, EffectKit.flat(.sphere(radii: [0.17, 0.15, 0.17], segments: 12, rings: 8), FX.gold, outline: 0.024))
-        drops = EffectKit.many(9, EffectKit.flat(.drop(radius: 0.09, height: 0.42), FX.gold, outline: 0.02))
-        pat = EffectKit.toon(.box([0.5, 0.22, 0.34]), FX.yellow, outline: 0.03)
-        dish = EffectKit.toon(.box([0.72, 0.06, 0.5]), FX.white, outline: 0.025)
-        puddle = EffectKit.flat(.slab(LowPolyMesh.burst(points: 9, inner: 0.6, outer: 0.9, seed: 61), depth: 0.014), FX.gold)
+        // A wide edge of it, dripping.
+        var outline: [SIMD2<Float>] = [[1, 0], [0.96, 0.16], [0.8, 0.22], [-0.8, 0.22], [-0.96, 0.16], [-1, 0]]
+        for r in Self.runs {
+            let w: Float = 0.125
+            outline.append([r.x - w - 0.02, -0.12])
+            outline.append([r.x - w, -r.long + w])
+            for k in 1..<6 {
+                let a = Float.pi + Float(k) / 6 * .pi
+                outline.append([r.x + cosf(a) * w, -r.long + w + sinf(a) * w])
+            }
+            outline.append([r.x + w, -r.long + w])
+            outline.append([r.x + w + 0.02, -0.12])
+        }
+        icing = EffectKit.flat(.extruded(outline, depth: 0.1), FX.gold, outline: 0.03)
+        shine = EffectKit.flat(.box([1.1, 0.045, 0.12], center: [0, 0.1, 0]), FX.cream)
+        blobs = EffectKit.many(4, EffectKit.flat(.sphere(radii: [0.13, 0.12, 0.13], segments: 12, rings: 8), FX.gold, outline: 0.022))
+        drops = EffectKit.many(6, EffectKit.flat(.drop(radius: 0.1, height: 0.4), FX.gold, outline: 0.022))
+        pat = EffectKit.toon(.box([0.62, 0.26, 0.4]), FX.yellow, outline: 0.03)
+        puddle = EffectKit.flat(.slab(LowPolyMesh.burst(points: 9, inner: 0.75, outer: 0.9, seed: 61), depth: 0.014), FX.gold)
         super.init(.goldenDrip)
-        for e in blobs + drops + [pat, dish, puddle] { _ = add(e) }
+        for e in blobs + drops + [icing, shine, pat, puddle] { _ = add(e) }
     }
 
     override func frame(_ u: Double) {
         let gone = Curve.gone(u, from: 0.78), t = Float(u * stage.seconds)
         let from = stage.touch
-        let flown = stage.ball - from, length = simd_length(flown)
-        let d = length > 0.02 ? flown / length : SIMD3<Float>(0, 1, 0)
-        // From the hands to behind the ball.
-        for (i, e) in blobs.enumerated() {
-            let k = Float(i) / Float(blobs.count - 1)
-            let p = from + d * max(length - 0.3, 0) * k + [0, -0.05 - 0.1 * (1 - k) * Curve.smooth(u, 0.2, 0.9), 0]
-            let size = Curve.pop(u, 0.02 * Double(i), 0.14 + 0.02 * Double(i)) * gone * (0.7 + 0.5 * k) * (1 + 0.06 * sinf(t * 9 + Float(i)))
-            e.put(p + stage.away * 0.12, scale: length * k > length - 0.28 && length > 0.3 ? 0 : size)
-            // Each drips.
-            let when = 0.14 + 0.06 * Double((i * 4) % 9)
+        // Behind the ball as you look, wider than it.
+        let at = stage.nearSide(from + stage.away * 0.45 + [0, 0.18, 0])
+        let on = Curve.pop(u, 0.02, 0.16) * gone
+        // It runs further down all the time.
+        let run = (0.35 + 0.75 * Curve.smooth(u, 0.05, 0.9)) * on
+        icing.put(at, scale: [on, run, on], turn: stage.facingUpright)
+        shine.put(at + [0, 0.06, 0], scale: [on, on, on], turn: stage.facingUpright)
+        let melt = Curve.smooth(u, 0.15, 0.85)
+        pat.put(at + [0, 0.22 * run + 0.1 - 0.05 * melt, 0], scale: [on * (1 + 0.28 * melt), on * (1 - 0.4 * melt), on * (1 + 0.28 * melt)],
+                turn: stage.facingUpright * .turn(0.5 + 0.1 * sinf(t * 4)))
+        for (i, e) in drops.enumerated() {
+            let r = Self.runs[i]
+            let when = 0.2 + 0.09 * Double((i * 5) % 6)
             let fall = Float(max(u - when, 0) * stage.seconds)
-            let hang = Curve.pop(u, when - 0.06, when + 0.04)
-            let q = p + [0, -0.4 - 2.1 * fall * fall, 0] + stage.away * 0.14
-            drops[i].put(q, scale: q.y < 0.05 ? 0 : hang * gone * (0.8 + 0.25 * Float(i % 3)))
+            let p = at + stage.facingUpright.act([r.x * on, -r.long * run - 0.3 - 2.2 * fall * fall, 0])
+            e.put(p, scale: p.y < 0.05 ? 0 : Curve.pop(u, when - 0.05, when + 0.04) * gone)
+        }
+        // And off the ball.
+        let flown = stage.ball - from
+        for (i, e) in blobs.enumerated() {
+            let k = Float(i + 1) / 5
+            e.put(from + flown * k + [0, -0.22 - 0.1 * Float(i % 2), 0] + stage.away * 0.2, scale: Curve.pop(u, 0.04 * Double(i), 0.16 + 0.04 * Double(i)) * gone * (0.6 + 0.5 * k))
         }
         let foot = SIMD3<Float>(from.x, 0, from.z) + stage.away * 0.2
         let spread = Curve.pop(u, 0.35, 0.6) * gone
         puddle.put(foot + [0, 0.008, 0], scale: [spread, 1, spread * 0.8])
-        // The butter itself, over the setter's hands, going soft.
-        let at = from + stage.away * 0.5 + [0, 0.62, 0]
-        let melt = Curve.smooth(u, 0.15, 0.8)
-        let pop = Curve.pop(u, 0.03, 0.16) * gone
-        pat.put(at + [0, 0.02 - 0.05 * melt, 0], scale: [pop * (1 + 0.28 * melt), pop * (1 - 0.4 * melt), pop * (1 + 0.28 * melt)], turn: .turn(0.5 + 0.1 * sinf(t * 4)))
-        dish.put(at - [0, 0.14, 0], scale: pop, turn: .turn(0.5 + 0.1 * sinf(t * 4)))
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.touch + [0, 0.9, 0]] }
+    override var subjects: [SIMD3<Float>] { [stage.touch + [0, 0.7, 0], stage.touch - [0, 0.9, 0]] }
 }
 
 /// Light round the setter's hands.
 final class HaloEffect: PooledEffect {
-    private let halo: ModelEntity, halo2: ModelEntity, rays: [ModelEntity], glow: ModelEntity, stars: [ModelEntity]
+    private let halo: ModelEntity, halo2: ModelEntity, rays: [ModelEntity], stars: [ModelEntity]
 
     init() {
         halo = EffectKit.flat(.torus(radius: 0.52, tube: 0.075, sides: 32), FX.gold, outline: 0.026)
         halo2 = EffectKit.flat(.torus(radius: 0.52, tube: 0.034, sides: 32).translated([0, 0.06, 0]), FX.cream)
-        rays = EffectKit.many(14, EffectKit.flat(.extruded([[-0.03, 0], [0.03, 0], [0.11, 0.62], [-0.11, 0.62]], depth: 0.015), FX.yellow, outline: 0.016))
-        glow = EffectKit.clear(LowPolyMesh.disc(radius: 1).transformed(simd_float4x4(simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))), FX.cream)
+        rays = EffectKit.many(14, EffectKit.flat(.extruded([[-0.03, 0], [0.03, 0], [0.12, 0.7], [-0.12, 0.7]], depth: 0.015), FX.yellow, outline: 0.018))
         stars = EffectKit.many(6, EffectKit.flat(.extruded(LowPolyMesh.star(points: 4, inner: 0.045, outer: 0.17), depth: 0.02), FX.white, outline: 0.014))
         super.init(.halo)
-        for e in [glow, halo, halo2] + rays + stars { _ = add(e) }
+        for e in [halo, halo2] + rays + stars { _ = add(e) }
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.touch + [0, 1.0, 0]] }
+    override var subjects: [SIMD3<Float>] { [stage.touch + [0, 1.0, 0], stage.touch - [0, 0.9, 0]] }
 
     override func frame(_ u: Double) {
         let gone = Curve.gone(u, from: 0.78), t = Float(u * stage.seconds)
         let hands = stage.hands(stage.play.athlete) ?? stage.touch
         let on = Curve.pop(u, 0.02, 0.16) * gone
         // Behind the hands, the rays turning.
-        let back = hands + stage.away * 0.75
+        let back = stage.nearSide(hands + stage.away * 0.75)
         for (i, e) in rays.enumerated() {
             let a = Float(i) / Float(rays.count) * 2 * .pi + t * 0.9
             let long: Float = i % 2 == 0 ? 1.25 : 0.85
             e.put(back + stage.facing.act([sinf(a) * 0.62, cosf(a) * 0.62, 0]), scale: [on, on * long, on], turn: stage.facing * .turn(-a, [0, 0, 1]))
         }
-        glow.fade(0.5 * on)
-        glow.put(back + stage.away * 0.1, scale: on * 0.62, turn: stage.facing)
         // The halo round the wrists, rocking.
         let rock = simd_quatf.turn(0.3 * sinf(t * 5), [1, 0, 0]) * .turn(0.25 * cosf(t * 5), [0, 0, 1])
         let at = hands - [0, 0.22, 0]
@@ -114,7 +129,8 @@ final class GemEffect: PooledEffect {
         let spin = simd_quatf.turn(0.14, [0, 0, 1]) * .turn(t * 4.2)
         gem.fade(0.4)
         gem.put(stage.ball, scale: on, turn: spin)
-        edges.put(stage.ball, scale: on, turn: spin)
+        // Once the camera's in: going in it looks past them at the ball.
+        edges.put(stage.ball, scale: Curve.pop(u, 0.16, 0.26) * gone, turn: spin)
         let b = stage.shot.basis
         for (i, e) in glints.enumerated() {
             let a = Float(i) * 1.256 + 0.5

@@ -38,6 +38,17 @@ enum EffectKit {
         return e
     }
 
+    /// A flame standing in the xy plane, its foot at the origin: red round orange round yellow.
+    static func flame(_ width: Float, _ height: Float) -> ModelEntity {
+        func layer(_ k: Float, _ c: SIMD3<Float>, _ z: Float, outline: Float = 0) -> ModelEntity {
+            flat(LowPolyMesh.extruded(LowPolyMesh.flame.map { [$0.x * width * k, $0.y * height * k + 0.01] }, depth: 0.02).translated([0, 0, z]), c, outline: outline)
+        }
+        let e = layer(1, FX.red, 0, outline: 0.022)
+        e.addChild(layer(0.72, FX.orange, 0.03))
+        e.addChild(layer(0.42, FX.yellow, 0.06))
+        return e
+    }
+
     /// `count` of a piece, sharing its mesh and materials.
     static func many(_ count: Int, _ e: ModelEntity) -> [ModelEntity] {
         [e] + (1..<max(count, 1)).map { _ in e.clone(recursive: true) }

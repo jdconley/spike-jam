@@ -70,7 +70,7 @@ final class CometEffect: PooledEffect {
         cores = EffectKit.many(8, EffectKit.flat(.sphere(radii: [0.2, 0.2, 0.2], segments: 10, rings: 7), FX.yellow))
         embers = EffectKit.many(12, EffectKit.flat(.extruded(LowPolyMesh.star(points: 4, inner: 0.03, outer: 0.11), depth: 0.02), FX.yellow))
         ring = EffectKit.clear(.hoop(inner: 0.8, outer: 1), FX.orange)
-        tongues = EffectKit.many(9, EffectKit.flat(.drop(radius: 0.17, height: 0.75), FX.orange, outline: 0.02))
+        tongues = EffectKit.many(9, EffectKit.flame(0.75, 0.95))
         super.init(.comet)
         for e in flames + cores + embers + [ring] + tongues { _ = add(e) }
     }
@@ -87,7 +87,7 @@ final class CometEffect: PooledEffect {
         let after = Curve.smooth(u, land, land + 0.3)
         for (i, e) in flames.enumerated() {
             let k = Float(i) + 1
-            let d = 0.16 + k * 0.17 * (1 - 0.35 * after)
+            let d = 0.24 + k * 0.17 * (1 - 0.35 * after)
             let wag = sinf(t * 14 + k * 1.7) * 0.05 * k * 0.5
             let side = simd_normalize(simd_cross(tail, [0.1, 1, 0.2]) + [0.001, 0, 0])
             let size = (1.12 - k * 0.075) * start * gone * (1 - 0.6 * after) * (0.92 + 0.1 * sinf(t * 23 + k * 2.4))
@@ -98,7 +98,7 @@ final class CometEffect: PooledEffect {
             let size = (1.05 - k * 0.1) * start * gone * (1 - 0.6 * after)
             // Along the top edge toward the camera, so the yellow shows on the orange.
             let near = simd_normalize(stage.shot.position - stage.ball)
-            e.put(stage.ball + tail * (0.16 + k * 0.19) + near * 0.17, scale: size)
+            e.put(stage.ball + tail * (0.26 + k * 0.19) + near * 0.17, scale: size)
         }
         for (i, e) in embers.enumerated() {
             let a = Float(i) * 2.4, phase = (t * 0.9 + Float(i) * 0.37).truncatingRemainder(dividingBy: 1)
@@ -111,10 +111,12 @@ final class CometEffect: PooledEffect {
         ring.put(stage.spot + [0, 0.02, 0], scale: [size, 1, size])
         // Where it lands, a ring of fire behind and beside it.
         for (i, e) in tongues.enumerated() {
-            let a = Float(i) / Float(tongues.count) * 2 * .pi
+            let a = (Float(i) - 4) / 4 * 1.75
             let up = Curve.pop(u, land + 0.01, land + 0.1) * gone
-            let flick = 0.8 + 0.25 * sinf(t * 17 + Float(i) * 2.1)
-            e.put(stage.spot + [cosf(a) * 0.85, 0, sinf(a) * 0.85], scale: [up, up * flick, up])
+            let flick = 0.85 + 0.2 * sinf(t * 17 + Float(i) * 2.1)
+            let right = stage.facingUpright.act([1, 0, 0])
+            e.put(stage.spot + right * sinf(a) * 1.0 + stage.away * cosf(a) * 0.7, scale: [up, up * flick, up],
+                  turn: stage.facingUpright * .turn(0.08 * sinf(t * 11 + Float(i)), [0, 0, 1]))
         }
     }
 
@@ -215,7 +217,7 @@ final class FloorCamEffect: PooledEffect {
             let way = SIMD3<Float>(cosf(a), 0, sinf(a))
             // Not toward the lens.
             let toward = simd_dot(way, simd_normalize((stage.shot.position - stage.spot) * [1, 0, 1]))
-            e.put(stage.spot + way * (0.35 + 0.75 * out) + [0, 0.12, 0], scale: toward > 0.55 ? 0 : size)
+            e.put(stage.spot + way * (0.35 + 0.75 * out) + [0, 0.12, 0], scale: toward > 0.1 ? 0 : size)
         }
         let hit = Curve.out(u, land, land + 0.2)
         ring.fade((1 - hit) * 0.9)
@@ -227,9 +229,9 @@ final class FloorCamEffect: PooledEffect {
         // Past where it lands, a step to the side: the ball comes down the lens.
         let h = stage.heading
         let side = simd_cross(h, [0, 1, 0]) * (stage.spot.z > 0 ? (h.x > 0 ? -1 : 1) : (h.x > 0 ? 1 : -1))
-        let p = stage.spot + h * 1.35 + side * 0.5 + [0, 0.16, 0]
+        let p = stage.spot + h * 1.35 + side * 0.5 + [0, 0.13, 0]
         let look = simd_mix(stage.ball, stage.spot + [0, 0.25, 0], SIMD3(repeating: 0.15))
-        return CameraShot(position: p, target: look + [0, 0.1, 0], fov: 62)
+        return CameraShot(position: p, target: look + [0, 0.5, 0], fov: 62)
     }
 }
 
@@ -250,7 +252,7 @@ final class ConfettiEffect: PooledEffect {
             let shape: LowPolyMesh = c % 2 == 0 ? .box([0.15, 0.02, 0.1]) : .extruded(LowPolyMesh.star(points: 5, inner: 0.05, outer: 0.1), depth: 0.02)
             for (i, e) in EffectKit.many(16, EffectKit.flat(shape, color)).enumerated() {
                 _ = add(e)
-                bits.append((e, i % 2, [s.signed() * 3.6, s.pick(3.2...6.2), s.pick(1.0...5.6)],
+                bits.append((e, i % 2, [s.signed() * 6.5, s.pick(4.5...8.5), s.pick(2.0...12.0)],
                              simd_normalize([s.signed(), s.signed(), s.signed() + 0.01]), s.unit() * 0.18))
             }
         }
@@ -258,7 +260,13 @@ final class ConfettiEffect: PooledEffect {
 
     private func post(_ i: Int) -> SIMD3<Float> { [0, stage.netHeight + 0.15, i == 0 ? -5.5 : 5.5] }
 
-    override var subjects: [SIMD3<Float>] { [] }
+    /// Wide, from your side, with both posts in it.
+    override func shot(_ u: Double) -> CameraShot? {
+        let up = stage.up, near = min(stage.spot.x * up, 0)
+        let shot = CameraShot(position: [up * (near - 8.2), 3.3 - 0.4 * Float(u), stage.spot.z * 0.3], target: [up * 1.2, 1.5, stage.spot.z * 0.12], fov: 34)
+        return shot.fitting([post(0) + [0, 0.9, 0], post(1) + [0, 0.9, 0], stage.ball, stage.ball + [0, 0.3, 0]],
+                            aspect: Float(stage.screen.size.width / max(stage.screen.size.height, 1)), edge: 0.8, top: 0.75, bottom: 0.78, maxFov: 64)
+    }
 
     override func frame(_ u: Double) {
         let land = stage.landsAt, gone = Curve.gone(u)
@@ -266,24 +274,22 @@ final class ConfettiEffect: PooledEffect {
             let s: Float = i == 0 ? -1 : 1
             let kick = Curve.out(u, land, land + 0.05) * (1 - Curve.smooth(u, land + 0.05, land + 0.2))
             let up = Curve.pop(u, 0.02, 0.14) * gone
-            let aim = simd_quatf.turn(-s * 0.6, [1, 0, 0]) * .turn(stage.spot.x > 0 ? -0.5 : 0.5, [0, 0, 1])
+            let aim = simd_quatf.turn(-s * 0.5, [1, 0, 0])
             cannons[i].put(post(i) - aim.act([0, 0.25 * kick, 0]), scale: up, turn: aim)
             flashes[i].put(post(i) + aim.act([0, 0.8, 0]), scale: kick * 1.2, turn: stage.facing)
         }
-        let target = stage.spot
         for b in bits {
             let t = Float(max(u - land, 0) * stage.seconds) - b.late
             guard t > 0 else { b.e.hide(); continue }
             let s: Float = b.post == 0 ? 1 : -1
             // Out of the cannon toward the landing, and then down slowly.
             let drag = (1 - expf(-2.2 * t)) / 2.2
-            let reach = SIMD3<Float>(target.x * 1.1, 0, (target.z - post(b.post).z) * 0.75)
-            var p = post(b.post) + reach * drag * 0.9 + [b.way.x * drag, b.way.y * drag - 0.75 * t * t, b.way.z * s * drag * 0.5]
+            var p = post(b.post) + [b.way.x * drag, b.way.y * drag - 0.9 * t * t, b.way.z * s * drag]
             p.x += 0.12 * sinf(t * 6 + b.late * 30)
             // Round the ball, not over it.
             let off = p - stage.ball
             if simd_length(off) < 0.7 { p = stage.ball + simd_normalize(off + [0, 0.05, 0]) * 0.7 }
-            b.e.put([p.x, max(p.y, 0.03), p.z], scale: gone * 1.25, turn: .turn(t * 7 + b.late * 20, b.spin))
+            b.e.put([p.x, max(p.y, 0.03), p.z], scale: gone * 1.6, turn: .turn(t * 7 + b.late * 20, b.spin))
         }
     }
 }

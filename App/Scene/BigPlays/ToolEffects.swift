@@ -11,6 +11,8 @@ final class PinballEffect: PooledEffect {
     private let path: [ModelEntity]
     private var spots: [SIMD3<Float>] = []
 
+    override func begin() { spots = [] }
+
     init() {
         let colors = [FX.red, FX.blue, FX.green, FX.purple, FX.pink]
         path = EffectKit.many(24, EffectKit.flat(.sphere(radii: [0.06, 0.06, 0.06], segments: 8, rings: 6), FX.yellow, outline: 0.014))
@@ -30,14 +32,15 @@ final class PinballEffect: PooledEffect {
         _ = add(path)
     }
 
-    override func begin() {
+    private func place() {
         // Round where it lands, behind it as you look.
         let back = stage.away, side = simd_cross(back, [0, 1, 0])
-        spots = [stage.spot + back * 1.0 - side * 1.15, stage.spot + back * 1.35 + side * 0.25, stage.spot + back * 0.75 + side * 1.3,
-                 stage.spot + back * 2.3 - side * 0.7, stage.spot + back * 2.2 + side * 1.25]
+        spots = [stage.spot + back * 0.9 - side * 1.25, stage.spot + back * 1.3 + side * 0.05, stage.spot + back * 0.8 + side * 1.3,
+                 stage.spot + back * 2.2 - side * 0.8, stage.spot + back * 2.2 + side * 0.95]
     }
 
     override func frame(_ u: Double) {
+        if spots.isEmpty { place() }
         let land = stage.landsAt, gone = Curve.gone(u)
         for (i, b) in bumpers.enumerated() {
             let up = Curve.pop(u, 0.03 * Double(i), 0.1 + 0.03 * Double(i)) * gone
@@ -50,7 +53,7 @@ final class PinballEffect: PooledEffect {
             if on {
                 b.cap.hide()
                 b.lit.put(spots[i], scale: [up * kick, up, up * kick])
-                b.burst.put(spots[i] + stage.away * 0.6 + [0, 0.45, 0], scale: up * (0.75 + 0.5 * since), turn: stage.facingUpright)
+                b.burst.put(spots[i] + stage.away * 0.6 + [0, 0.45, 0], scale: up * (0.65 + 0.3 * since), turn: stage.facingUpright)
             } else {
                 b.lit.hide()
                 b.burst.hide()
@@ -92,32 +95,66 @@ final class WobbleEffect: PooledEffect {
         who = stage.blockers(stage.play.athlete.team.other)
         // With nobody up any more, the nearest to it.
         if who.isEmpty { who = Array(stage.nearest(stage.play.athlete.team.other, to: stage.touch).prefix(1)) }
+        // Still up where the ball came off them, arms and all.
+        for id in who { stage.scene.held[id] = .init(pose: .block, phase: 1) }
+        guard let at = stage.feet(who[0]) else { return }
+        // Where nobody's between it and the ball, the jelly included.
+        let players = stage.people()
+        let off = (at - stage.spot) * [1, 0, 1]
+        let out = simd_length(off) > 0.3 ? simd_normalize(off) : [-stage.up, 0, 0]
+        var best = Float.infinity
+        for back in [Float(3.0), 4.0] {
+            for side in [Float(-3.4), -2.4, -1.5, 1.5, 2.4, 3.4] {
+                for high in [Float(2.5), 3.4] {
+                    let to = out * back + simd_cross(out, [0, 1, 0]) * side + [0, high, 0], p = at + to
+                    var cost = BigPlayCamera.blocked(p, stage.spot, players) * 4 + BigPlayCamera.blocked(p, stage.ball, players) * 2
+                    cost += BigPlayCamera.crowded(p, simd_normalize(at + [0, 2, 0] - p), players.filter { simd_distance($0, at) > 1.2 }) * 2
+                    cost += abs(side) * 0.1 + (back + high - 5.5) * 0.15
+                    // Not among the officials.
+                    if abs(p.z) > 4.6 { cost += 2 }
+                    if cost < best { (best, place) = (cost, to) }
+                }
+            }
+        }
     }
 
-    override var subjects: [SIMD3<Float>] {
-        who.prefix(2).compactMap { stage.feet($0).map { $0 + [0, 2.3, 0] } } + who.prefix(1).compactMap { stage.feet($0) }
+    private var place: SIMD3<Float> = [-3, 2.5, 2]
+
+    /// From behind the jelly, past it to where the ball comes down.
+    override func shot(_ u: Double) -> CameraShot? {
+        guard let id = who.first, let at = stage.feet(id) else { return nil }
+        let arms = at + [0, 2.2, 0]
+        let p = at + place
+        let shot = CameraShot(position: p, target: simd_mix(arms - [0, 0.3, 0], stage.ball, SIMD3(repeating: 0.25)), fov: 38)
+        return shot.fitting([arms + [0, 0.5, 0], stage.ball, stage.ball + [0, 0.3, 0]], aspect: Float(stage.screen.size.width / max(stage.screen.size.height, 1)),
+                            edge: 0.8, top: 0.8, bottom: 0.8, maxFov: 66)
     }
 
     override func frame(_ u: Double) {
         let t = Float(u * stage.seconds), amount = Curve.smooth(u, 0, 0.08) * Curve.gone(u, from: 0.8)
         for (i, id) in who.enumerated() {
             guard let rig = stage.rig(id) else { continue }
-            rig.armWobble = 0.62 * amount * sinf(t * 17 + Float(i) * 1.3)
+            rig.armWobble = 0.55 * amount * sinf(t * 17 + Float(i) * 1.3)
             let at = rig.entity.position
             let top = at + [0, rig.heightM * 1.02, 0]
             let right = stage.facingUpright.act([1, 0, 0])
             for k in 0..<4 {
                 let s: Float = k % 2 == 0 ? -1 : 1
                 let out: Float = 0.62 + 0.2 * Float(k / 2) + 0.05 * sinf(t * 17 + Float(k))
-                waves[i * 4 + k].put(top + right * s * out - [0, 0.05 + 0.1 * Float(k / 2), 0], scale: (k < 2 ? 1 : 0.7) * amount,
+                let at = top + right * s * out - [0, 0.05 + 0.1 * Float(k / 2), 0]
+                waves[i * 4 + k].put(at, scale: stage.covers(at + [0, 0.42, 0], 0.5) ? 0 : (k < 2 ? 1 : 0.7) * amount,
                                      turn: stage.facingUpright * .turn(0.12 * sinf(t * 17 + Float(k)), [0, 0, 1]))
             }
-            swirls[i].put(top + [0, 0.25, 0] + stage.away * 0.6, scale: amount * (1.1 + 0.06 * sinf(t * 17)), turn: stage.facingUpright * .turn(t * 0.8, [0, 0, 1]))
+            // Behind them, and not over the ball.
+            let burst = top + [0, 0.25, 0] + stage.away * 0.6
+            swirls[i].put(burst, scale: (stage.covers(burst, 0.75) ? 0 : 1) * amount * (0.8 + 0.05 * sinf(t * 17)), turn: stage.facingUpright * .turn(t * 0.8, [0, 0, 1]))
         }
     }
 
     override func end() {
-        if stage != nil { for id in who { stage.scene.rigs[id]?.armWobble = 0 } }
+        if stage != nil {
+            for id in who { stage.scene.rigs[id]?.armWobble = 0 }
+        }
         who = []
         super.end()
     }
@@ -129,9 +166,9 @@ final class RicochetEffect: PooledEffect {
     private let bars: [ModelEntity], cores: [ModelEntity], knots: [ModelEntity], star: ModelEntity, star2: ModelEntity
 
     init() {
-        bars = EffectKit.many(Self.count, EffectKit.flat(.box([1, 0.13, 0.13]), FX.cyan, outline: 0.025))
-        cores = EffectKit.many(Self.count, EffectKit.flat(.box([1, 0.07, 0.15]), FX.white))
-        knots = EffectKit.many(Self.count, EffectKit.flat(.extruded(LowPolyMesh.star(points: 6, inner: 0.12, outer: 0.28), depth: 0.03), FX.yellow, outline: 0.02))
+        bars = EffectKit.many(Self.count, EffectKit.flat(.box([1, 0.2, 0.2]), FX.cyan, outline: 0.035))
+        cores = EffectKit.many(Self.count, EffectKit.flat(.box([1, 0.1, 0.22]), FX.white))
+        knots = EffectKit.many(Self.count, EffectKit.flat(.extruded(LowPolyMesh.star(points: 6, inner: 0.17, outer: 0.4), depth: 0.03), FX.yellow, outline: 0.02))
         star = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 10, inner: 0.5, outer: 1, seed: 14), depth: 0.02), FX.cyan, outline: 0.03)
         star2 = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 10, inner: 0.3, outer: 0.65, seed: 14), depth: 0.03), FX.white)
         super.init(.ricochet)
@@ -143,7 +180,7 @@ final class RicochetEffect: PooledEffect {
         let k = Float(i) / Float(Self.count)
         let p = stage.along(Double(k))
         let right = stage.shot.basis.right
-        let off: Float = i == 0 || i == Self.count ? 0 : (i % 2 == 0 ? 0.42 : -0.42) * (1 - 0.4 * k)
+        let off: Float = i == 0 || i == Self.count ? 0 : (i % 2 == 0 ? 0.62 : -0.62) * (1 - 0.45 * k)
         // Behind the ball as you look.
         return p + right * off + stage.away * 0.3 * (i == 0 ? 0 : 1)
     }

@@ -23,14 +23,14 @@ final class BigPlayDirector {
 
     /// Reduce Motion: no camera flight, and only effects without one.
     var reduceMotion: () -> Bool = { false }
-    /// `-bigplay`: every play gets this effect.
+    /// `-bigplay`: every play of its pool gets this effect.
     var forced: EffectID?
 
     private let effects: [EffectID: any BigPlayEffect]
     private var stage: EffectStage?
     private var camera: BigPlayCamera?
-    /// The play's own shot, as last drawn.
-    private var own: CameraShot?
+    /// The play's own shot, as last drawn: where the camera is, or is going in to.
+    private(set) var own: CameraShot?
     private var cuts = false
     private var still = false
     private var warming: Int? = 0
@@ -105,6 +105,7 @@ final class BigPlayDirector {
             let now = drawing.shot(u) ?? camera!.shot(stage, subjects: subjects, u: u, aspect: aspect)
             if own == nil { cuts = BigPlayCamera.turn(base, now) > BigPlayCamera.easedTurn }
             own = now
+            stage.framing = now
         }
         let shot = own.map { BigPlayCamera.drawn($0, over: base, weight: weight, cut: cuts) } ?? base
         stage.shot = shot
@@ -128,7 +129,7 @@ final class BigPlayDirector {
         warming = nil
         for e in effects.values { (e as? PooledEffect)?.cool() }
         still = reduceMotion()
-        let id = forced ?? BigPlayEffects.pick(p, reduceMotion: still)
+        let id = forced.flatMap { Self.suits($0, p) ? $0 : nil } ?? BigPlayEffects.pick(p, reduceMotion: still)
         let up = (localSide ?? p.athlete.team).dir
         let s = EffectStage(p, state: live, scene: scene, up: up, shot: base, screen: screen)
         stage = s
@@ -177,6 +178,14 @@ final class BigPlayDirector {
             out[l.id] = .init(pose: .handsOnHead, phase: cycle(1.6, l.id))
         }
         return out
+    }
+
+    private static func suits(_ e: EffectID, _ p: BigPlay) -> Bool {
+        switch e {
+        case .campfire: p.kind.pool == .ace
+        case .pancake: p.kind.pool == .dig
+        default: BigPlayEffects.effects(p.kind.pool).contains(e)
+        }
     }
 
     /// Everything it drew is gone.

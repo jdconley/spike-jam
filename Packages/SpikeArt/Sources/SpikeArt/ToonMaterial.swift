@@ -24,6 +24,14 @@ public enum ToonMaterial {
     private static var shaderFailed = false
     private static var ramps: [ArtStyle: TextureResource] = [:]
     private static var white: TextureResource?
+    /// The plain-colored materials made so far: making one takes a while, and they're all alike.
+    private static var plain: [PlainKey: CustomMaterial] = [:]
+
+    private struct PlainKey: Hashable {
+        var color: SIMD3<Float>
+        var style: ArtStyle
+        var light: SIMD3<Float>
+    }
 
     /// The path `style` uses on this device.
     public static func path(for style: ArtStyle) -> Path {
@@ -36,7 +44,12 @@ public enum ToonMaterial {
     public static func custom(color: SIMD3<Float>, texture: TextureResource? = nil,
                               style: ArtStyle = .placeholder) -> CustomMaterial? {
         guard style.shading == .automatic else { return nil }
-        return try? customMaterial(color: color, texture: texture, style: style)
+        guard texture == nil else { return try? customMaterial(color: color, texture: texture, style: style) }
+        let key = PlainKey(color: color, style: style, light: style.lightDirection)
+        if let made = plain[key] { return made }
+        let made = try? customMaterial(color: color, texture: nil, style: style)
+        plain[key] = made
+        return made
     }
 
     /// The three fallback band materials, lit to shadow, indexed by `ArtStyle.band(forNormal:)`.

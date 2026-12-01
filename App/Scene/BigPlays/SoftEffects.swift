@@ -12,9 +12,13 @@ final class FeatherEffect: PooledEffect {
     private let puff: [ModelEntity]
 
     init() {
-        let pool = EffectKit.many(9, EffectKit.flat(.extruded(LowPolyMesh.feather, depth: 0.02), FX.white, outline: 0.022))
-            + EffectKit.many(5, EffectKit.flat(.extruded(LowPolyMesh.feather, depth: 0.02), FX.sky, outline: 0.022))
-            + EffectKit.many(4, EffectKit.flat(.extruded(LowPolyMesh.feather, depth: 0.02), FX.pink, outline: 0.022))
+        func feather(_ c: SIMD3<Float>) -> ModelEntity {
+            let e = EffectKit.flat(.extruded(LowPolyMesh.feather, depth: 0.02), c, outline: 0.022)
+            // Its shaft.
+            e.addChild(EffectKit.flat(.box([0.016, 0.82, 0.03], center: [0.005, -0.04, 0]), FX.ink))
+            return e
+        }
+        let pool = EffectKit.many(9, feather(FX.white)) + EffectKit.many(5, feather(FX.sky)) + EffectKit.many(4, feather(FX.pink))
         puff = EffectKit.many(5, EffectKit.flat(.sphere(radii: [0.22, 0.17, 0.22], segments: 12, rings: 8), FX.white, outline: 0.02))
         super.init(.feather)
         var s = Scatter(21)
@@ -22,7 +26,7 @@ final class FeatherEffect: PooledEffect {
             _ = add(e)
             let a = (Float(i) + 0.3 * s.signed()) / Float(pool.count) * 2 * .pi
             let r = s.pick(0.55...1.7)
-            feathers.append((e, [cosf(a) * r, s.pick(0.9...2.6), sinf(a) * r], s.unit() * 6, s.pick(0.55...0.95)))
+            feathers.append((e, [cosf(a) * r, s.pick(0.9...2.6), sinf(a) * r], s.unit() * 6, s.pick(0.42...0.75)))
         }
         _ = add(puff)
     }
@@ -78,12 +82,12 @@ final class PaperPlaneEffect: PooledEffect {
         let dir: Float = simd_dot(across, stage.heading) >= 0 ? 1 : -1
         let x = -2.3 + 3.1 * k
         let loop = Curve.smooth(Double(k), 0.28, 0.72) * 2 * .pi
-        let r: Float = 0.62
-        let y = 1.9 - 1.65 * Curve.smooth(Double(k), 0.45, 1) + r * (1 - cosf(loop)) * 0.9
+        let r: Float = 0.5
+        let y = 1.5 - 1.25 * Curve.smooth(Double(k), 0.45, 1) + r * (1 - cosf(loop)) * 0.9
         return stage.spot + across * dir * (x + r * sinf(loop) - 0.1) + [0, y, 0] + back * (0.75 - 0.15 * k)
     }
 
-    override var subjects: [SIMD3<Float>] { [stage.spot + [0, 2.6, 0]] }
+    override var subjects: [SIMD3<Float>] { [stage.spot + [0, 2.5, 0] + stage.away * 0.7] }
 
     override func frame(_ u: Double) {
         let k = Curve.line(u, 0, max(stage.landsAt + 0.18, 0.4)), gone = Curve.gone(u)
@@ -148,29 +152,43 @@ final class SneakyEffect: PooledEffect {
 
 /// It floats down in a bubble, which pops into more.
 final class BubbleEffect: PooledEffect {
-    private let big: ModelEntity, bigShine: ModelEntity, ring: ModelEntity
-    private var bubbles: [(e: ModelEntity, shine: ModelEntity, way: SIMD3<Float>, size: Float, pops: Float)] = []
+    private let big: ModelEntity, bigShine: ModelEntity, bigRim: ModelEntity, ring: ModelEntity
+    private var bubbles: [(e: ModelEntity, shine: ModelEntity, rim: ModelEntity, way: SIMD3<Float>, size: Float, pops: Float)] = []
     private let drops: [ModelEntity]
 
     init() {
         let shineMesh = LowPolyMesh.extruded(LowPolyMesh.star(points: 10, inner: 0.1, outer: 0.105), depth: 0.02)
         big = EffectKit.clear(.sphere(radii: [0.46, 0.46, 0.46], segments: 18, rings: 12), FX.sky)
         bigShine = EffectKit.flat(shineMesh, FX.white)
-        ring = EffectKit.clear(.hoop(inner: 0.82, outer: 1), FX.cyan)
-        drops = EffectKit.many(10, EffectKit.flat(.sphere(radii: [0.05, 0.05, 0.05], segments: 8, rings: 6), FX.cyan))
+        ring = EffectKit.clear(.hoop(inner: 0.82, outer: 1), FX.white)
+        drops = EffectKit.many(10, EffectKit.flat(.drop(radius: 0.06, height: 0.22), FX.sky, outline: 0.014))
+        // Round it, facing the camera.
+        let rimMesh = LowPolyMesh.hoop(inner: 0.92, outer: 1.03).transformed(simd_float4x4(simd_quatf(angle: .pi / 2, axis: [1, 0, 0])))
+        bigRim = EffectKit.flat(rimMesh, FX.white)
+        bigRim.model?.materials = [Self.bothSides(FX.white)]
+        let rim = EffectKit.flat(rimMesh, FX.white)
+        rim.model?.materials = [Self.bothSides(FX.white)]
+        let rims = EffectKit.many(16, rim)
         let balls = EffectKit.many(9, EffectKit.clear(.sphere(radii: [0.2, 0.2, 0.2], segments: 16, rings: 10), FX.sky))
             + EffectKit.many(7, EffectKit.clear(.sphere(radii: [0.2, 0.2, 0.2], segments: 16, rings: 10), FX.pink))
         let shines = EffectKit.many(16, EffectKit.flat(shineMesh, FX.white))
         super.init(.bubble)
-        for e in [big, bigShine, ring] + drops { _ = add(e) }
+        for e in [big, bigShine, bigRim, ring] + drops { _ = add(e) }
         var s = Scatter(33)
         for (i, e) in balls.enumerated() {
             _ = add(e)
             _ = add(shines[i])
+            _ = add(rims[i])
             let a = (Float(i) * 0.618).truncatingRemainder(dividingBy: 1) * 2 * .pi
-            bubbles.append((e, shines[i], [cosf(a) * s.pick(0.5...1.3), s.pick(0.7...2.0), sinf(a) * s.pick(0.5...1.3)], s.pick(0.5...1.35),
+            bubbles.append((e, shines[i], rims[i], [cosf(a) * s.pick(0.5...1.3), s.pick(0.7...2.0), sinf(a) * s.pick(0.5...1.3)], s.pick(0.5...1.35),
                             s.pick(0.65...1)))
         }
+    }
+
+    private static func bothSides(_ c: SIMD3<Float>) -> UnlitMaterial {
+        var m = ToonMaterial.flat(c)
+        m.faceCulling = .none
+        return m
     }
 
     override func frame(_ u: Double) {
@@ -181,6 +199,7 @@ final class BubbleEffect: PooledEffect {
         let w = 0.06 * sinf(t * 9)
         big.fade(0.42)
         big.put(stage.ball, scale: [whole * (1 + w), whole * (1 - w), whole * (1 + w)])
+        bigRim.put(stage.ball, scale: [0.46 * whole * (1 + w), 0.46 * whole * (1 - w), 1], turn: stage.facing)
         bigShine.put(stage.ball + up * 0.24 - right * 0.24 + near * 0.4, scale: whole, turn: stage.facing)
         let hit = Curve.out(u, land, land + 0.18)
         ring.fade((1 - hit) * 0.9)
@@ -189,7 +208,7 @@ final class BubbleEffect: PooledEffect {
         for (i, e) in drops.enumerated() {
             let a = Float(i) / Float(drops.count) * 2 * .pi
             let d = Curve.out(u, land, land + 0.16)
-            e.put(stage.spot + [0, 0.35, 0] + (right * cosf(a) + up * sinf(a)) * (0.4 + 0.5 * d), scale: d > 0 && d < 1 ? 1 - d * 0.6 : 0)
+            e.put(stage.spot + [0, 0.35, 0] + (right * cosf(a) + up * sinf(a)) * (0.4 + 0.5 * d), scale: d > 0 && d < 1 ? 1.2 - d * 0.6 : 0, turn: stage.facing * .turn(a - .pi / 2, [0, 0, 1]))
         }
         let after = Float(max(u - land, 0) / max(1 - land, 0.01))
         for (i, b) in bubbles.enumerated() {
@@ -204,6 +223,7 @@ final class BubbleEffect: PooledEffect {
             let size = k < 1 ? b.size * grown * (k > 0.93 ? 1.25 : 1) : 0
             b.e.fade(k > 0.93 ? 0.3 : 0.6)
             b.e.put(p, scale: size)
+            b.rim.put(p, scale: [0.2 * size, 0.2 * size, 1], turn: stage.facing)
             b.shine.put(p + (up - right) * 0.09 * b.size + near * 0.2 * b.size, scale: size * 0.42, turn: stage.facing)
         }
     }

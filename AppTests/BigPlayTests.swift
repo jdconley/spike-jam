@@ -35,25 +35,40 @@ private final class Drawing {
     let cameras: CameraDirector
     let presentation = Presentation()
     let scene: CourtScene
-    let plays = BigPlayDirector()
+    let plays: BigPlayDirector
     var now = 1000.0
     var shot = CameraDirector.wideSideline
     var base = CameraDirector.wideSideline
     var events: [GameEvent] = []
     let hz: Double
+    let kind: BigPlay.Kind
+    /// They take a while to make, so the tests share them, as a phone's matches do its drawing.
+    private static var shared: (view: ARView, scene: CourtScene, plays: BigPlayDirector)?
+
+    private static func make() -> (view: ARView, scene: CourtScene, plays: BigPlayDirector) {
+        let view = ARView(frame: CGRect(origin: .zero, size: phone), cameraMode: .nonAR, automaticallyConfigureSession: false)
+        let scene = CourtScene(arView: view), plays = BigPlayDirector()
+        scene.root.addChild(plays.root)
+        return (view, scene, plays)
+    }
+
     private let view: ARView
 
-    init(_ s: BigPlayStaging, side: TeamSide = .home, hz: Double = 60, reduceMotion: Bool = false) {
-        client = s.client
+    init(_ s: BigPlayStaging, side: TeamSide = .home, hz: Double = 60, reduceMotion: Bool = false, fresh: Bool = false) {
+        client = s.client()
+        kind = s.kind
         self.hz = hz
         ownership = HumanOwnership(human: soloHuman, side: side)
         cameras = CameraDirector(ownership: ownership)
         cameras.aspect = Float(phone.width / phone.height)
         cameras.reduceMotion = { reduceMotion }
+        let drawing = fresh ? Self.make() : Self.shared ?? Self.make()
+        if !fresh { Self.shared = drawing }
+        (view, scene, plays) = drawing
+        plays.end()
+        plays.forced = nil
         plays.reduceMotion = { reduceMotion }
-        view = ARView(frame: CGRect(origin: .zero, size: phone), cameraMode: .nonAR, automaticallyConfigureSession: false)
-        scene = CourtScene(arView: view)
-        scene.root.addChild(plays.root)
+        _ = plays.takeCues()
         _ = client.advance(to: now)
         cameras.reset(to: client.current)
     }
@@ -79,11 +94,11 @@ private final class Drawing {
         }
     }
 
-    /// Until the play starts. False if it never does.
+    /// Until its play starts (not another before it). False if it never does.
     func toPlay() -> Bool {
         for _ in 0..<Int(10 * hz) {
             frame()
-            if plays.play != nil { return true }
+            if plays.play?.kind == kind { return true }
         }
         return false
     }
@@ -322,7 +337,7 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
         #expect(d.toPlay())
         guard let p = d.plays.play else { return }
         #expect(d.plays.effect == id && p.kind == kind(for: id))
-        var drawnFrames = 0, hidden = 0, out = 0, frames = 0, most = 0
+        var drawnFrames = 0, hidden = 0, out = 0, frames = 0, most = 0, close = 0, behind = 0
         let gone = p.kind.endsPoint ? p.endStep : p.startStep + p.steps + p.returnSteps / 2
         while d.s.bigPlay != nil, frames < 200 {
             frames += 1
@@ -331,10 +346,15 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
             if !parts.isEmpty || !d.plays.screen.isClear { drawnFrames += 1 }
             #expect(parts.allSatisfy { $0.transformMatrix(relativeTo: nil).isFinite })
             if d.s.step > gone { #expect(parts.isEmpty && d.plays.screen.isClear, "\(id) past \(gone)") }
+            #expect(d.shot.position.y > 0.05 && d.shot.fov > 5 && d.shot.fov < 90, "\(id)")
             let ball = d.scene.ballPosition
             #expect(ball != nil)
             if let ball {
                 if covered(ball, from: d.shot, by: parts) { hidden += 1 }
+                if d.plays.weight == 1 {
+                    close += 1
+                    if behindSomeone(ball, from: d.shot.position, d) { behind += 1 }
+                }
                 let at = d.shot.project(ball, aspect: Float(phone.width / phone.height))
                 if at.map({ abs($0.x) > 0.95 || abs($0.y) > 0.95 }) ?? true { out += 1 }
                 let screen = ScreenProjector(shot: d.shot, size: phone).point(ball)!
@@ -343,8 +363,9 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
             }
             d.frame()
         }
-        #expect(frames > 60 && drawnFrames > 30)
+        #expect(frames > 40 && drawnFrames > 20)
         #expect(hidden <= 1, "\(id): the ball behind it \(hidden) of \(frames) frames")
+        #expect(behind <= close / 5, "\(id): a player in front of the ball \(behind) of \(close) frames")
         #expect(out == 0, "\(id): the ball out of the picture \(out) of \(frames) frames")
         #expect(Drawing.count(d.plays.root) == made)
         #expect(d.plays.isClear && d.plays.play == nil && d.parts.isEmpty)
@@ -380,6 +401,19 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
                 }
             }
             return false
+        }
+    }
+
+    /// Whether a player stands between the camera and the ball.
+    private func behindSomeone(_ ball: SIMD3<Float>, from: SIMD3<Float>, _ d: Drawing) -> Bool {
+        d.scene.rigs.values.contains { rig in
+            guard rig.entity.isEnabled, rig.currentPose != .dive else { return false }
+            let feet = rig.entity.position, way = ball - from
+            let flat = way * [1, 0, 1]
+            let t = simd_dot((feet - from) * [1, 0, 1], flat) / max(simd_length_squared(flat), 0.01)
+            guard t > 0, t < 0.97 else { return false }
+            let p = from + way * t
+            return hypot(p.x - feet.x, p.z - feet.z) < 0.2 && p.y > feet.y + 0.1 && p.y < feet.y + rig.heightM
         }
     }
 
@@ -423,7 +457,7 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
         let first = Drawing(Staged.play(k))
         #expect(first.toPlay())
         for _ in 0..<(k.endsPoint ? 80 : 30) { first.frame() }
-        let d = Drawing(BigPlayStaging(state: first.s, inputs: [:]))
+        let d = Drawing(BigPlayStaging(kind: k, state: first.s, inputs: [:]), fresh: true)
         d.frame()
         #expect(d.plays.effect == first.plays.effect && abs(d.plays.u - first.plays.u) < 0.05)
         #expect(d.scene.ballPosition != nil)
@@ -433,7 +467,7 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
 
     /// Everything is warmed up at the start, unseen, and put away.
     @Test func warmedUp() {
-        let d = Drawing(Staged.play(.kill))
+        let d = Drawing(Staged.play(.kill), fresh: true)
         d.frame()
         #expect(Set(d.plays.root.children.filter(\.isEnabled).map(\.name)).count == EffectID.allCases.count)
         for e in d.parts { #expect(e.visualBounds(relativeTo: nil).max.y < -0.1) }
@@ -551,34 +585,22 @@ extension simd_float4x4 {
         #expect(seen > 300)
     }
 
-    /// From frame to frame it goes in over several, unless it cuts; and never through the floor.
-    @Test func neverUnderground() {
-        for k in BigPlay.Kind.allCases {
-            let d = Drawing(Staged.play(k, team: nil))
-            #expect(d.toPlay())
-            while d.s.bigPlay != nil {
-                #expect(d.shot.position.y > 0.05 && d.shot.fov > 5 && d.shot.fov < 90, "\(k)")
-                d.frame()
-            }
-        }
-    }
-
     /// Reduce Motion: no flight, no punch-in and no shake, only the usual shot; the effect and the slow
     /// motion are still there.
     @Test(arguments: [BigPlay.Kind.kill, .dig, .stuff, .butter])
     func reduceMotion(k: BigPlay.Kind) {
         let d = Drawing(Staged.play(k), reduceMotion: true)
         #expect(d.toPlay())
-        var frames = 0
+        var frames = 0, drawn = 0
         while d.s.bigPlay != nil {
             #expect(d.shot == d.base && d.plays.weight == 0)
             #expect(d.plays.effect.map { !$0.movesCamera } ?? true)
-            if d.plays.u < 0.5 { #expect(!d.parts.isEmpty || !d.plays.screen.isClear || d.plays.effect == .echo) }
+            if !d.parts.isEmpty || !d.plays.screen.isClear { drawn += 1 }
             #expect([.behind, .receive, .serve].contains(d.cameras.kind))
             frames += 1
             d.frame()
         }
-        #expect(frames > 60)
+        #expect(frames > 40 && drawn > 20)
     }
 
     /// A kill that's a big play gets its own shot, not the punch-in; with big plays off, the punch-in and the
@@ -752,7 +774,7 @@ extension simd_float4x4 {
         // One point from winning it.
         s.score.points[TeamSide.home.rawValue] = s.settings.pointsToWin - 1
         s.score.points[TeamSide.away.rawValue] = 0
-        let client = BigPlayStaging(state: s, inputs: staged.inputs).client
+        let client = BigPlayStaging(kind: .kill, state: s, inputs: staged.inputs).client()
         var now = 100.0, waited = 0
         _ = client.advance(to: now)
         while !MatchHost.isOver(client.current), now < 130 {

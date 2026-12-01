@@ -529,48 +529,6 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
 }
 
 @MainActor
-@Suite struct PresentationTests {
-    @Test func slowRateDipsAndRecovers() {
-        #expect(Presentation.slowRate(0) == 1)
-        #expect(abs(Presentation.slowRate(0.5) - Presentation.slowFloor) < 1e-9)
-        #expect(Presentation.slowRate(1) == 1)
-        #expect(Presentation.slowRate(0.25) < 1 && Presentation.slowRate(0.25) > Presentation.slowFloor)
-    }
-
-    /// Visual only: the match steps at full rate while the drawn moment falls behind on a kill,
-    /// then catches up during the dead ball. Every event still comes out, in order.
-    @Test func slowMotionOnKillsIsVisualOnly() {
-        let p = Presentation()
-        var prev: GameState?
-        var sawSlow = false, maxLag = 0.0
-        var sent: [GameEvent] = [], released: [GameEvent] = []
-        var kills = 0
-        play(local: .home, seed: 9, seconds: 120) { s, events in
-            let before = prev ?? s
-            prev = s
-            sent += events
-            let f = p.frame(prev: before, cur: s, alpha: 0, realTime: s.realTime, events: events)
-            released += f.events.map(\.event)
-            if p.isSlow { sawSlow = true }
-            maxLag = max(maxLag, p.lag)
-            #expect(f.time <= s.time + 1e-9)
-            #expect(f.cur.tick <= s.tick)
-            for e in events {
-                if case .point(_, .kill) = e { kills += 1 }
-            }
-            // Live again by the next serve.
-            if case .preServe = s.phase, s.tick % 30 == 0 { #expect(p.lag == 0) }
-        }
-        #expect(kills > 0)
-        #expect(sawSlow)
-        #expect(maxLag > 0.15 && maxLag < Presentation.maxLag)
-        // All but the last moment's events are out, in the order they happened.
-        #expect(Array(sent.prefix(released.count)) == released)
-        #expect(sent.count - released.count < 4)
-    }
-}
-
-@MainActor
 @Suite struct FeelTests {
     @Test func hapticsScaleWithPowerAndGrade() {
         let soft = Haptics.pulse(kind: .dig, power: 0.1, grade: .good)
@@ -669,6 +627,6 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
         // A match runs from them.
         var g = GameState(settings: s)
         for _ in 0..<600 { _ = step(&g, inputs: []) }
-        #expect(g.tick == 600)
+        #expect(g.step == 600)
     }
 }

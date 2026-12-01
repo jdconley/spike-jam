@@ -15,6 +15,12 @@ private extension EffectStage {
         }
         return [up, 0, 0]
     }
+
+    /// Lays the digger out, hand on the floor, and lets them up again as it ends.
+    func dive(_ u: Double) {
+        let out = Curve.out(u, 0, 0.14) * (1 - Curve.smooth(u, 0.78, 1))
+        scene.held[play.athlete] = out > 0.25 ? .init(pose: .dive, phase: out) : nil
+    }
 }
 
 /// A dust trail and skid marks behind the digger.
@@ -34,10 +40,11 @@ final class SkidEffect: PooledEffect {
 
     override func frame(_ u: Double) {
         let gone = Curve.gone(u, from: 0.8), t = Float(u * stage.seconds)
+        stage.dive(u)
         let at = stage.feet(stage.play.athlete) ?? stage.spot
         let side = simd_cross(way, [0, 1, 0])
         let turn = simd_quatf.turn(atan2f(-way.z, way.x))
-        let long = Curve.out(u, 0, 0.2) * 3.0
+        let long = Curve.out(u, 0, 0.2) * 4.0
         for (i, e) in marks.enumerated() {
             let s: Float = i == 0 ? -0.17 : 0.17
             e.put(at - way * (long + 0.1) + side * s + [0, 0.008, 0], scale: [long * gone, 1, 1.15 * gone], turn: turn)
@@ -85,13 +92,14 @@ final class EchoEffect: PooledEffect {
     override func begin() { way = stage.slide }
 
     override func frame(_ u: Double) {
+        stage.dive(u)
         guard let rig = stage.rig(stage.play.athlete) else { return }
         for (i, g) in ghosts.enumerated() {
             let k = Float(i + 1)
             // They fall back behind the dive, and catch it up.
             let out = Curve.out(u, 0.02 * Double(i), 0.3 + 0.05 * Double(i)) * (1 - Curve.smooth(u, 0.62, 0.95))
             guard out > 0.03 else { g.entity.isEnabled = false; continue }
-            let lean = max(0, 1 - 0.28 * k)
+            let lean = max(0.2, 1 - 0.28 * k)
             if g.currentPose != rig.currentPose || abs(g.currentPhase - rig.currentPhase * lean) > 0.02 {
                 g.pose(rig.currentPose, phase: rig.currentPhase * lean)
             }
@@ -128,7 +136,7 @@ final class RippleEffect: PooledEffect {
         waves = EffectKit.many(4, EffectKit.flat(.torus(radius: 1, tube: 0.1, sides: 44), FX.blue, outline: 0.02))
         crests = EffectKit.many(4, EffectKit.flat(.torus(radius: 0.99, tube: 0.045, sides: 44).translated([0, 0.075, 0]), FX.white))
         drops = EffectKit.many(11, EffectKit.flat(.drop(radius: 0.08, height: 0.26), FX.sky, outline: 0.016))
-        pool = EffectKit.clear(.disc(radius: 1), FX.blue)
+        pool = EffectKit.clear(.disc(radius: 1), FX.sky)
         super.init(.ripple)
         for e in [pool] + waves + crests + drops { _ = add(e) }
     }
@@ -136,7 +144,7 @@ final class RippleEffect: PooledEffect {
     override func frame(_ u: Double) {
         let gone = Curve.gone(u, from: 0.75), t = Float(u * stage.seconds)
         let at = stage.spot
-        pool.fade(0.34 * gone)
+        pool.fade(0.8 * gone)
         let wide = 0.3 + 2.5 * Curve.out(u, 0, 0.6)
         pool.put(at + [0, 0.006, 0], scale: [wide, 1, wide])
         for i in 0..<waves.count {
@@ -165,7 +173,7 @@ final class BallCamEffect: PooledEffect {
 
     init() {
         streaks = EffectKit.many(10, EffectKit.flat(.box([1, 0.04, 0.04]), FX.white, outline: 0.01))
-        rings = EffectKit.many(2, EffectKit.clear(.torus(radius: 1, tube: 0.06), FX.yellow))
+        rings = EffectKit.many(2, EffectKit.clear(.hoop(inner: 0.84, outer: 1), FX.yellow))
         stars = EffectKit.many(6, EffectKit.flat(.extruded(LowPolyMesh.star(points: 5, inner: 0.06, outer: 0.14), depth: 0.03), FX.yellow, outline: 0.016))
         super.init(.ballCam)
         for e in streaks + rings + stars { _ = add(e) }
@@ -211,7 +219,7 @@ final class PancakeEffect: PooledEffect {
         cake = EffectKit.toon(.frustum(y0: 0, y1: 0.11, r0: 0.74, r1: 0.74, sides: 26), [0.82, 0.5, 0.2], outline: 0.03)
         top = EffectKit.flat(.frustum(y0: 0, y1: 0.012, r0: 0.66, r1: 0.66, sides: 26), [0.98, 0.76, 0.36])
         butter = EffectKit.toon(.box([0.24, 0.09, 0.24], center: [0, 0.045, 0]), FX.yellow, outline: 0.02)
-        syrup = [EffectKit.flat(.slab(LowPolyMesh.burst(points: 7, inner: 0.22, outer: 0.5, seed: 13), depth: 0.014), [0.5, 0.2, 0.05])]
+        syrup = [EffectKit.flat(.slab(LowPolyMesh.burst(points: 9, inner: 0.4, outer: 0.48, seed: 13), depth: 0.014), [0.62, 0.3, 0.08])]
         // A wisp.
         var wisp: [SIMD2<Float>] = []
         for i in 0...10 { wisp.append([0.06 * sinf(Float(i) * 0.75) + 0.03, Float(i) * 0.06]) }
@@ -230,6 +238,7 @@ final class PancakeEffect: PooledEffect {
 
     override func frame(_ u: Double) {
         let gone = Curve.gone(u, from: 0.82), t = Float(u * stage.seconds)
+        stage.dive(u)
         // Stamped flat, wobbling.
         let slam = Curve.pop(u, 0.02, 0.14) * gone
         let w = 0.1 * sinf(Float(u) * 60) * expf(-Float(u) * 9)

@@ -193,6 +193,8 @@ final class Sounds {
             return
         }
         isRunning = true
+        // A voice's first play takes a while: not in the middle of a rally.
+        for v in voices + dipVoices { v.play() }
         prepareBigPlays()
         if let b = buffers["bed"] {
             bed.volume = FeelSettings.isOn(.crowd) ? 0.35 : 0

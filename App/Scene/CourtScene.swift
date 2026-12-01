@@ -39,6 +39,8 @@ final class CourtScene {
     /// Poses that take over from the match's, for players arguing a call (`ArgumentPlayer`):
     /// they face the first referee's stand once they've stopped there.
     var overrides: [AthleteID: SceneMapping.PoseChoice] = [:]
+    /// Poses an effect holds players in (`WobbleEffect`).
+    var held: [AthleteID: SceneMapping.PoseChoice] = [:]
     /// Poses for players with their feet on the floor and nothing to do, once a big play has won the point:
     /// the winners cheer and the losers can't believe it.
     var reactions: [AthleteID: SceneMapping.PoseChoice] = [:]
@@ -139,6 +141,7 @@ final class CourtScene {
             } else {
                 holds[id] = nil
             }
+            if let pose = held[id] { choice = pose }
             if choice.cycles {
                 // The cycle advances with distance covered, so feet don't skate.
                 let speed = SceneMapping.lerp(before.vel, m.vel, a).length

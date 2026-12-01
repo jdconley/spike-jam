@@ -333,7 +333,7 @@ final class MatchHost {
     private func firstClient() -> any ClientLoop {
         if case .assist = mode, let kind = Self.launch.bigPlay {
             bigPlays.forced = Self.launch.effect
-            if let staged = BigPlayStaging.find(kind, settings: settings) { return staged.client }
+            if let staged = BigPlayStaging.find(kind, settings: settings) { return staged.client(for: Self.launch.effect) }
         }
         return makeClient(settings, humans)
     }
@@ -530,7 +530,7 @@ final class MatchHost {
         var shot = director.frame(for: live, events: events, dt: f.dt) { base in
             bigPlays.frame(live, realTime: realTime, scene: scene, base: base, localSide: ownership.localSide, size: viewSize)
         }
-        if let hold = Self.launch.hold, bigPlays.effect != nil, bigPlays.u >= hold, loop?.isPaused == false {
+        if let hold = Self.launch.hold, bigPlays.play?.kind == Self.launch.bigPlay, bigPlays.u >= hold, loop?.isPaused == false {
             loop?.pause()
             Self.log.notice("held at \(self.bigPlays.u, privacy: .public)")
         }
@@ -549,6 +549,7 @@ final class MatchHost {
         frame.rate = rate
         frame.confirmed = confirmed
         frame.ball = scene.ballPosition
+        frame.framing = bigPlays.own.map { ScreenProjector(shot: $0, size: viewSize) }
         frame.sticks = sticks?.sticks ?? [:]
         hud.update(frame)
         // Nothing to aim at until a big play is over.

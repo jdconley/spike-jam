@@ -28,6 +28,8 @@ final class EffectStage {
     let seconds: Double
     /// The camera drawn.
     var shot: CameraShot
+    /// Where it's going in: what "behind the ball, as you look" means, from the first frame.
+    var framing: CameraShot?
     let screen: BigPlayScreen
 
     init(_ play: BigPlay, state: GameState, scene: CourtScene, up: Float, shot: CameraShot, screen: BigPlayScreen) {
@@ -107,6 +109,13 @@ final class EffectStage {
     /// Between a player's hands.
     func hands(_ id: AthleteID) -> SIMD3<Float>? { rig(id).map { ($0.handPosition(0) + $0.handPosition(1)) / 2 } }
 
+    /// Everyone who could be in a camera's way but `some`: feet, and the officials at their posts.
+    func people(but some: [AthleteID] = []) -> [SIMD3<Float>] {
+        let officials = Officiating.Official.allCases.map { Officiating.post($0, netHeight: netHeight).position }
+        // The first referee's stand too.
+        return state.motion.keys.compactMap { some.contains($0) ? nil : feet($0) } + officials + officials.filter { $0.y > 0.5 }.map { $0 * [1, 0, 1] }
+    }
+
     /// The other team's players, nearest `p` on the floor first.
     func nearest(_ team: TeamSide, to p: SIMD3<Float>, where passes: (Motion) -> Bool = { _ in true }) -> [AthleteID] {
         state.motion.filter { $0.key.team == team && passes($0.value) }
@@ -125,6 +134,12 @@ final class EffectStage {
     /// Where the stuff was: the hitter's side of the net is the losing team's.
     var netHeight: Float { SceneMapping.netHeight(state.settings) }
 
+    /// `p`, kept on the touch's side of the net, so that the net isn't drawn over it.
+    func nearSide(_ p: SIMD3<Float>) -> SIMD3<Float> {
+        let side: Float = touch.x >= 0 ? 1 : -1
+        return [side * max(side * p.x, 0.16), p.y, p.z]
+    }
+
     // MARK: The camera
 
     /// Faces a piece in the xy plane at the camera.
@@ -135,13 +150,19 @@ final class EffectStage {
 
     /// Turned about y only, to face the camera.
     var facingUpright: simd_quatf {
-        let f = shot.basis.forward
+        let f = (framing ?? shot).basis.forward
         return .turn(atan2f(-f.x, -f.z))
+    }
+
+    /// Whether a piece `size` across at `p` would come over the ball.
+    func covers(_ p: SIMD3<Float>, _ size: Float) -> Bool {
+        let d = ball - shot.position, k = simd_dot(p - shot.position, d) / max(simd_length_squared(d), 0.01)
+        return k < 1 && simd_distance(p, shot.position + d * k) < size + 0.15
     }
 
     /// Away from the camera, on the floor.
     var away: SIMD3<Float> {
-        let f = shot.basis.forward
+        let f = (framing ?? shot).basis.forward
         return simd_length(SIMD2<Float>(f.x, f.z)) < 0.05 ? [up, 0, 0] : simd_normalize([f.x, 0, f.z])
     }
 }

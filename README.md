@@ -33,6 +33,14 @@ Time slows as the ball comes to you, so you can decide: by a second at Easy, hal
 not at all at Hard. The last 0.3 seconds are at full speed, and the ring and the grades run on your own
 time, so it never makes the timing easier. The edges of the screen darken a little while it's on.
 
+Big plays nearly stop time: a kill, an ace or a stuff as it lands, and in the middle of a rally a great
+dig, a butter set (PERFECT, and aimed) or a block touch. Each gets a word, a random effect and a camera,
+the same on both phones, and it's all over and the camera back behind your team before your next touch.
+"Big-play slow-mo" in the settings picks All, Points only or Off; with two phones the host's choice counts.
+With Reduce Motion on the phone the camera stays where it is. A perfect pass flashes DIME!
+
+![A crater](docs/art/bigplays/kill-crater.png)
+
 On a gamepad, the right trigger or A is the right thumb, the left trigger or X the left one, and the
 left stick or d-pad pushes.
 
@@ -58,6 +66,9 @@ scripts/device.sh --demo assist    # launch arguments: -demo autoplay | solo | a
 `-demo assist` is a solo match whose touches robot thumbs play through the real touch path. `-level easy`
 (or `medium`, `hard`) and `-tempo fast` (or `faster`, `stupidFast`) pick a `-demo solo` or `assist` match's level
 and speed: time slows most at Easy and not at all at Hard.
+`-bigplay <kind> [effect]`, with `-demo assist`, shows a big play of that kind (`BigPlay.Kind`: `kill`, `stuff`,
+`butter`...) with that effect (`EffectID`: `crater`, `gate`, `halo`...) from a real match, and `-hold <0...1>`
+freezes it that far through the effect.
 For art screenshots, `-cam px,py,pz,tx,ty,tz,fov` pins the match camera, `-settings` opens the
 start screen with the settings sheet up, and `-seed <n>` starts `-demo autoplay` from match seed n
 (seed 14 argues a call with the referee about 30 seconds in and ends on a yellow card).

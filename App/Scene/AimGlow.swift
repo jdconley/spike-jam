@@ -134,12 +134,17 @@ struct AimGlow {
             return Area(center: aim.spot, depth: max(depth, 1.2), across: max(across, 1.2))
         }
         switch (kind, thumb, d) {
-        case (.serve, _, .upLeft), (.serve, _, .up), (.serve, _, .upRight), (.attack, .power, .upLeft), (.attack, .power, .up),
-             (.attack, .power, .upRight), (.set, _, .upLeft), (.set, _, .upRight):
+        case (.attack, .power, .upLeft), (.attack, .power, .upRight):
+            return column(5.7, 9, edge + gap, Court.halfWidth)
+        case (.serve, _, .upLeft), (.serve, _, .up), (.serve, _, .upRight), (.attack, .power, .up), (.set, _, .upLeft),
+             (.set, _, .upRight):
             return deep()
         case (.serve, _, .down), (.attack, .power, .down):
             return column(3.3, 6, 0, edge - gap)
-        case (.serve, _, _), (.attack, .power, _):
+        case (.attack, .power, _):
+            // Sharp: round a spot inside the 3 m line.
+            return column(0.8, 5.6, edge + gap, Court.halfWidth)
+        case (.serve, _, _):
             return column(2, 6, edge + gap, Court.halfWidth)
         case (.attack, _, .upLeft), (.attack, _, .upRight):
             return column(3.3, 6.1, 0.4, 4)

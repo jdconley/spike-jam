@@ -32,6 +32,21 @@ import Testing
         #expect(simd_distance(shuffle, [-1, 0, 0]) < 1e-5)
     }
 
+    /// A jump timed in slow time takes off part of the way into its parabola: so does its pose, which tops
+    /// out as it does.
+    @Test func aJumpsPoseFollowsItsHeight() {
+        for lead in [0, 5, 9] {
+            let j = Jump(startTick: 100, durationTicks: 30 - lead, height: 0.6, lead: lead, rise: lead > 0 ? 3 : 0)
+            func phase(_ t: Double) -> Float {
+                SceneMapping.pose(gait: .stand, velocity: .zero, jump: j, tick: Int(t), contact: .init(kind: "attack", secondsToGo: 0),
+                                  inRally: true, nearNet: true, drawnTick: t).phase
+            }
+            #expect(abs(phase(101) - Float(lead + 1) / 30) < 1e-4)
+            #expect(abs(phase(Double(j.peakTick)) - 0.5) < 0.02)
+            #expect(phase(Double(j.endTick) - 0.5) < 1)
+        }
+    }
+
     @Test func gaitToPose() {
         func pose(_ g: Gait, speed: Float = 3, rally: Bool = true) -> Pose {
             SceneMapping.pose(gait: g, velocity: Vec2(x: speed, z: 0), jump: nil, tick: 100, contact: nil,

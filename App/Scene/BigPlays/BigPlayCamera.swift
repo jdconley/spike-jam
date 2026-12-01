@@ -44,7 +44,7 @@ struct BigPlayCamera {
     /// Picks a place for `stage`'s play.
     init(_ stage: EffectStage, subjects: [SIMD3<Float>], aspect: Float) {
         let p = stage.play
-        let players = stage.state.motion.keys.filter { $0 != p.athlete }.compactMap { stage.rig($0)?.entity.position }
+        let players = stage.people(but: [p.athlete])
         if p.kind.endsPoint {
             offset = Self.landing(stage, subjects, players, aspect)
         } else {
@@ -55,7 +55,7 @@ struct BigPlayCamera {
     private static func focus(_ stage: EffectStage) -> SIMD3<Float> {
         switch stage.play.kind {
         case .dig, .pancake: stage.spot + [0, 0.55, 0]
-        case .stuff: stage.spot + [0, 0.4, 0]
+        case .stuff: stage.spot + [0, 1.0, 0]
         case .blockTouch, .butter: stage.touch
         default: stage.spot + [0, 0.35, 0]
         }
@@ -65,7 +65,7 @@ struct BigPlayCamera {
     private static func rally(_ stage: EffectStage, _ players: [SIMD3<Float>], _ aspect: Float) -> SIMD3<Float> {
         let f = focus(stage)
         let (back, high): (Float, Float) = switch stage.play.kind {
-        case .butter: (4.4, 0.35)
+        case .butter: (5.6, 0.2)
         case .blockTouch: (4.8, 0.3)
         default: (4.0, 1.6)
         }
@@ -78,7 +78,7 @@ struct BigPlayCamera {
                 at.x = -stage.up * 1.2
                 at.y = max(at.y, stage.netHeight + 1.0)
             }
-            let cost = blocked(at, f, players) * 4 + abs(side) * 0.05 + (side * f.z > 0 ? 0.1 : 0)
+            let cost = blocked(at, f, players) * 4 + crowded(at, simd_normalize(f - at), players) + abs(side) * 0.05 + (side * f.z > 0 ? 0.1 : 0)
             if best == nil || cost < best!.1 { best = (at - f, cost) }
         }
         return best!.0
@@ -88,14 +88,13 @@ struct BigPlayCamera {
     /// little from the usual one as that allows.
     private static func landing(_ stage: EffectStage, _ subjects: [SIMD3<Float>], _ players: [SIMD3<Float>], _ aspect: Float) -> SIMD3<Float> {
         let f = focus(stage)
+        if stage.play.kind == .stuff { return roof(stage, subjects, players, aspect) }
         let (r, high): (Float, Float) = switch stage.play.kind {
-        case .stuff: (5.2, 0.9)
         case .toolKill: (5.0, 2.0)
         case .tipKill, .rollKill, .dumpKill: (4.5, 1.7)
         default: (5.0, 2.0)
         }
-        // From in front of the stuff, so the roof and the hands are behind the ball.
-        let forward: Float = stage.play.kind == .stuff ? (stage.play.athlete.team == .home ? -1 : 1) : stage.up
+        let forward = stage.up
         let ways = (0...4).map { stage.along(0.5 + Double($0) / 8) } + subjects
         var best: (SIMD3<Float>, Float)?
         for degrees in stride(from: Float(-110), through: 110, by: 10) {
@@ -111,7 +110,7 @@ struct BigPlayCamera {
                 if z < 1.2 { cost += 3; continue }
                 cost += max(0, max(abs(simd_dot(d, b.right)) / (z * aspect), abs(simd_dot(d, b.up)) / z) - 0.45) * 2
             }
-            cost += blocked(at, f, players) * 3 + blocked(at, ways[0], players)
+            cost += blocked(at, f, players) * 3 + blocked(at, ways[0], players) + crowded(at, b.forward, players) * 1.5
             // In the net, or looking through it at the landing.
             if abs(at.x) < 0.5, abs(at.z) < 6 { cost += 2 }
             if at.x * f.x < 0, at.y < stage.netHeight + 1.2 { cost += 1.2 }
@@ -123,9 +122,32 @@ struct BigPlayCamera {
         return best!.0
     }
 
+    /// A stuff: from the hitter's side, over their heads, looking at the roof with the ball coming down
+    /// off it.
+    private static func roof(_ stage: EffectStage, _ subjects: [SIMD3<Float>], _ players: [SIMD3<Float>], _ aspect: Float) -> SIMD3<Float> {
+        let f = focus(stage), side: Float = stage.play.athlete.team == .home ? 1 : -1
+        let z = stage.feet(stage.play.athlete)?.z ?? f.z
+        var best: (SIMD3<Float>, Float)?
+        for x in [Float(3.6), 4.4, 5.4, 6.4] {
+            for across in [Float(-3.6), -2.4, -1.2, 1.2, 2.4, 3.6] {
+                for y in [Float(2.5), 3.3, 4.1] {
+                    let at = SIMD3<Float>(side * (x + abs(f.x) * 0.5), y, z + across)
+                    let look = SIMD3<Float>(0, stage.netHeight - 0.4, z)
+                    let forward = simd_normalize(look - at)
+                    var cost = blocked(at, f, players) * 3 + blocked(at, look, players) * 1.5 + crowded(at, forward, players) * 1.5
+                    cost += (x - 3.6) * 0.15
+                    cost += (y - 2.5) * 0.2 + abs(across) * 0.04
+                    if abs(at.z) > 4.6 { cost += 1.5 }
+                    if best == nil || cost < best!.1 { best = (at - f, cost) }
+                }
+            }
+        }
+        return best!.0
+    }
+
     /// How much players are in the way of `to`, seen from `from`: the widest anyone is of the line, 0 for
     /// nobody near it.
-    private static func blocked(_ from: SIMD3<Float>, _ to: SIMD3<Float>, _ players: [SIMD3<Float>]) -> Float {
+    static func blocked(_ from: SIMD3<Float>, _ to: SIMD3<Float>, _ players: [SIMD3<Float>]) -> Float {
         var worst: Float = 0
         for p in players {
             let body = p + [0, 0.95, 0]
@@ -137,6 +159,14 @@ struct BigPlayCamera {
             if tall < 1.15 { worst = max(worst, max(0, 1 - wide / 0.75)) }
         }
         return worst
+    }
+
+    /// How much of the picture players right in front of the camera take up.
+    static func crowded(_ from: SIMD3<Float>, _ forward: SIMD3<Float>, _ players: [SIMD3<Float>]) -> Float {
+        players.reduce(0) { sum, p in
+            let d = p + [0, 1, 0] - from, z = simd_dot(d, forward)
+            return z > -0.4 && z < 2.6 && simd_length(d - forward * z) < 1.9 ? sum + (2.6 - max(z, 0)) / 2.6 : sum
+        }
     }
 
     /// The play's shot now.

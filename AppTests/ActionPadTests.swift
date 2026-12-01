@@ -225,8 +225,8 @@ import Testing
         #expect(rig.pad.choice == ActionPad.Choice(contact: w.id, kind: .set, thumb: nil, aim: nil, hitter: auto, dump: false,
                                                    pushed: false))
         rig.play(.power, nil, at: rig.clock(w.contactTime))
-        #expect(rig.sink.actions == [.setTo(contact: w.id, hitter: auto)])
-        // What was sent stays lit.
+        #expect(rig.sink.actions == [.tap(contact: w.id)])
+        // What was chosen stays lit.
         #expect(rig.pad.choice?.hitter == auto && rig.pad.choice?.thumb == .power)
     }
 
@@ -260,7 +260,10 @@ import Testing
             #expect(rig.pad.choice?.hitter == auto && rig.pad.choice?.dump == false && rig.pad.choice?.pushed == false)
             #expect(rig.pad.choice?.aim == nil)
             rig.up(.soft, at: rig.clock(w.contactTime))
-            #expect(rig.sink.actions == [.setTo(contact: w.id, hitter: auto)])
+            #expect(rig.sink.actions == [.tap(contact: w.id)])
+            // They get it (or it's mishandled).
+            rig.go(for: 0.1)
+            #expect(rig.s.pending?.athlete == auto || rig.s.pending?.kind != .attack)
         }
     }
 
