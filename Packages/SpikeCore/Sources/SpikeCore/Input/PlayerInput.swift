@@ -33,7 +33,7 @@ public enum Pick: Codable, Hashable, Sendable {
 
 /// How a serve or an attack is struck.
 public enum Shot: UInt8, Codable, Sendable {
-    /// A full swing, or a jump serve.
+    /// A full swing, or a jump topspin serve.
     case power
     /// Short, behind the block.
     case tip
@@ -41,6 +41,16 @@ public enum Shot: UInt8, Codable, Sendable {
     case roll
     /// Off the block's hands and out.
     case tool
+    /// A curving jump serve that breaks to the server's left.
+    case curveLeft
+    /// A curving jump serve that breaks to the server's right.
+    case curveRight
+    /// A float serve: off-speed, wobbles unpredictably in flight.
+    case float
+    /// A firm open-hand push-tip over and past the block.
+    case powerTip
+    /// A controlled topspin down ball: safer against blocks and fewer errors.
+    case downBall
 }
 
 /// What a human did. Touch actions name the contact they're for (from the

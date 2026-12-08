@@ -247,7 +247,7 @@ private struct Drawn {
         let scene = CourtScene(arView: view)
         let c = rig.w.id
         rig.go(for: 0.1)
-        rig.down(.power, at: rig.now)
+        rig.down(.action, at: rig.now)
         rig.go(for: 2 * dt)
         let toss = try #require(rig.s.serveToss)
         let press = toss.toss.start.time, top = toss.toss.contactTime
@@ -396,10 +396,12 @@ private struct Drawn {
         rig.open(.attack, 4, athlete: rig.home(.z4))
         for id in rig.s.motion.keys { rig.s.motion[id]!.jump = Jump(startTick: 590, durationTicks: 36, height: 0.6) }
         rig.update()
-        rig.pad.down(.soft, at: rig.clock(rig.s.realTime))
+        let toolChoice = ActionPad.Choice(contact: ContactID(raw: 4), kind: .attack, shot: .tool, actionDown: true,
+                                          actionDirection: .down, aim: AimPad.aim(.attack, shot: .tool, .down, side: .home, rig.s),
+                                          hitter: nil, dump: false, pushed: true)
         func hands(_ tick: Double) throws -> Float {
             var g = AimGlow()
-            let glow = g.frame(live: rig.s, drawn: rig.s, drawnTick: tick, ownership: rig.ownership, choice: rig.pad.choice, time: 10)
+            let glow = g.frame(live: rig.s, drawn: rig.s, drawnTick: tick, ownership: rig.ownership, choice: toolChoice, time: 10)
             return try #require(glow.blockers.first).hands.y
         }
         let low = try hands(599), mid = try hands(599.5), high = try hands(600)
@@ -431,23 +433,23 @@ private struct Drawn {
             let left = (w.contactTime - early.s.realTime) * 60
             let playLeft = Double(m.s.pending!.tick - m.s.tick)
             #expect(left > playLeft + 50, "\(kind): no extra second")
-            early.down(.power, at: early.clock(w.contactTime, -0.5))
-            early.up(.power, at: early.clock(w.contactTime, -0.2515))
+            early.down(.action, at: early.clock(w.contactTime, -0.5))
+            early.up(.action, at: early.clock(w.contactTime, -0.2515))
             #expect(early.acts.isEmpty, "\(kind) at -0.2515")
             // Safe: the thumb can come back and be on time.
-            early.down(.power, at: early.clock(w.contactTime, -0.2515 + 0.05))
-            if kind == .set || kind == .attack {
+            early.down(.action, at: early.clock(w.contactTime, -0.2515 + 0.05))
+            if kind == .attack {
                 #expect(early.acts.isEmpty)
-                early.up(.power, at: early.clock(w.contactTime))
+                early.up(.action, at: early.clock(w.contactTime))
             }
             #expect(early.contacts == [w.id])
             early.go(for: 0.4)
             let grade = early.judged[w.id]
-            #expect(kind == .set || kind == .attack ? grade == .perfect : grade == .early, "\(kind): \(String(describing: grade))")
+            #expect(kind == .attack ? grade == .perfect : grade == .early, "\(kind): \(String(describing: grade))")
             // Just inside it, it counts.
             let inside = PlayRig(m)
-            inside.down(.power, at: inside.clock(w.contactTime, -0.5))
-            inside.up(.power, at: inside.clock(w.contactTime, -0.2485))
+            inside.down(.action, at: inside.clock(w.contactTime, -0.5))
+            inside.up(.action, at: inside.clock(w.contactTime, -0.2485))
             #expect(inside.contacts == [w.id], "\(kind) at -0.2485")
         }
     }
@@ -458,15 +460,14 @@ private struct Drawn {
         for (hold, counts) in [(0.049, false), (0.0515, true)] {
             let rig = PlayRig(m)
             let t = rig.clock(rig.w.contactTime)
-            rig.down(.power, at: t - 0.4)
-            rig.push(.power, .upLeft, at: t - hold)
-            rig.up(.power, at: t)
-            let aim = AimPad.aim(.attack, .power, .upLeft, side: .home, rig.s)
-            guard case .release(_, let spot, _)? = rig.acts.first else {
+            rig.down(.action, at: t - 0.4)
+            rig.push(.action, .up, at: t - hold)
+            rig.up(.action, at: t)
+            guard case .release(_, _, let shot)? = rig.acts.first else {
                 Issue.record("no swing")
                 return
             }
-            #expect((spot == aim?.spot) == counts)
+            #expect((shot == .powerTip) == counts)
         }
     }
 
@@ -558,14 +559,15 @@ private struct Drawn {
         var g = AimGlow()
         let hit = WindowRig()
         hit.open(.attack, 5, athlete: hit.home(.z4), inTicks: 10)
-        hit.pad.down(.power, at: hit.clock(hit.s.realTime))
-        hit.pad.push(.power, .up, at: hit.clock(hit.s.realTime))
+        hit.pad.down(.aim, at: hit.clock(hit.s.realTime))
+        hit.pad.push(.aim, .up, at: hit.clock(hit.s.realTime))
+        hit.pad.down(.action, at: hit.clock(hit.s.realTime))
         func glow(_ t: Double) -> GlowState {
             g.frame(live: hit.s, ownership: hit.ownership, choice: hit.pad.choice, time: t)
         }
         hit.pad.send = { a, _ in g.sent(a) }
         _ = glow(10)
-        hit.pad.up(.power, at: hit.clock(hit.s.realTime + 0.15))
+        hit.pad.up(.action, at: hit.clock(hit.s.realTime + 0.15))
         hit.s.pending = nil
         hit.ownership.observe([], in: hit.s)
         _ = glow(10.1)

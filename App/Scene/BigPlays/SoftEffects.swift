@@ -42,13 +42,15 @@ final class FeatherEffect: PooledEffect {
             let flat = p - stage.ball - stage.away * near
             if near < 0, simd_length(flat) < 0.7 { p -= stage.away * near * 2 }
             let lie = p.y < 0.12 ? Float(0.3) : 1
-            e(f.e, p, f.size * Curve.pop(u, 0.01 * Double(i % 8), 0.12 + 0.01 * Double(i % 8)) * gone, sway, lie)
+            let size = stage.covers(p, 0.45 * f.size) ? 0 : f.size * Curve.pop(u, 0.01 * Double(i % 8), 0.12 + 0.01 * Double(i % 8)) * gone
+            e(f.e, p, size, sway, lie)
         }
         for (i, e) in puff.enumerated() {
             let a = Float(i) / 5 * 2 * .pi
             let out = Curve.out(u, land, land + 0.2)
-            e.put(stage.spot + [cosf(a) * (0.3 + 0.4 * out), 0.1, sinf(a) * (0.3 + 0.4 * out)],
-                  scale: Curve.pop(u, land, land + 0.08) * (1 - Curve.smooth(u, land + 0.15, land + 0.35)))
+            let p = stage.spot + [cosf(a) * (0.3 + 0.4 * out), 0.1, sinf(a) * (0.3 + 0.4 * out)]
+            e.put(p,
+                  scale: stage.covers(p, 0.25) ? 0 : Curve.pop(u, land, land + 0.08) * (1 - Curve.smooth(u, land + 0.15, land + 0.35)))
         }
     }
 
@@ -223,7 +225,7 @@ final class BubbleEffect: PooledEffect {
             if simd_length(off) < 0.55 { p = stage.ball + simd_normalize(off + [0, 0.02, 0]) * 0.55 }
             let grown = u > land ? Curve.pop(u, land, land + 0.1) : 0
             // A last swell as it pops.
-            let size = k < 1 ? b.size * grown * (k > 0.93 ? 1.25 : 1) : 0
+            let size = (k < 1 && !stage.covers(p, 0.28 * b.size)) ? b.size * grown * (k > 0.93 ? 1.25 : 1) : 0
             b.e.fade(k > 0.93 ? 0.3 : 0.6)
             b.e.put(p, scale: size)
             b.rim.put(p, scale: [0.2 * size, 0.2 * size, 1], turn: stage.facing)

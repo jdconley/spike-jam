@@ -16,9 +16,10 @@ enum HUDStyle {
     static func font(_ size: CGFloat) -> Font { .system(size: size, weight: .black) }
 }
 
-/// The match HUD over the court: the drawn signals (arrow, ring, labels, flashes), the top band
-/// (menu, prompt, score) and banners. The huddle is its own overlay (`HuddleOverlay`), and so are the
-/// thumbs' rings and the corner hints (`ThumbOverlay`), all that sits along the bottom.
+/// The match HUD over the court: the drawn signals (arrow, ring, trajectory arc, labels, flashes),
+/// the top band (menu, prompt + shot badge, score), the auto-hiding top control tip strip, and
+/// banners. The huddle is its own overlay (`HuddleOverlay`), and so are the thumb rings
+/// (`ThumbOverlay`). Nothing draws text underneath the lower thumb zones.
 struct HUDView: View {
     let model: HUDModel
     let layout: HUDLayout
@@ -40,16 +41,28 @@ struct HUDView: View {
             .accessibilityLabel("Menu")
             .position(x: layout.menuRect.midX, y: layout.menuRect.midY)
             if let prompt = model.prompt {
-                Text(prompt)
-                    .font(HUDStyle.font(14)).italic()
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .background(HUDStyle.ink, in: Capsule())
-                    .frame(width: layout.promptRect.width, alignment: .leading)
-                    .position(x: layout.promptRect.midX, y: layout.promptRect.midY)
+                HStack(spacing: 6) {
+                    Text(prompt)
+                        .font(HUDStyle.font(14)).italic()
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background(HUDStyle.ink, in: Capsule())
+                        .accessibilityIdentifier("prompt")
+                    if let badge = model.shotBadge {
+                        ShotPill(badge: badge)
+                    }
+                }
+                .frame(width: layout.promptRect.width, alignment: .leading)
+                .position(x: layout.promptRect.midX, y: layout.promptRect.midY)
+                .allowsHitTesting(false)
+            }
+            if let tip = model.tip {
+                ControlTipBar(tip: tip)
+                    .frame(width: layout.tipRect.width, height: layout.tipRect.height)
+                    .position(x: layout.tipRect.midX, y: layout.tipRect.midY)
                     .allowsHitTesting(false)
-                    .accessibilityIdentifier("prompt")
+                    .accessibilityHidden(true)
             }
             ScoreChip(score: model.score, autoplay: autoplay, you: model.ownership.localSide ?? .home, ball: model.followsBall)
                 .frame(width: layout.scoreRect.width, height: layout.scoreRect.height)
@@ -83,6 +96,65 @@ struct HUDView: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.55), value: model.banner?.serial)
         .animation(.spring(response: 0.26, dampingFraction: 0.5), value: model.bigWord?.serial)
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.7), value: model.bigWord?.high)
+    }
+}
+
+private struct ShotPill: View {
+    let badge: HUDModel.ShotBadge
+
+    var body: some View {
+        Text(badge.text)
+            .font(HUDStyle.font(12)).italic()
+            .lineLimit(1).fixedSize()
+            .foregroundStyle(badge.active ? .black : .white)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(badge.active ? tint : HUDStyle.ink, in: Capsule())
+            .overlay(Capsule().stroke(tint.opacity(badge.active ? 1 : 0.7), lineWidth: 1.5))
+            .accessibilityIdentifier("shotBadge")
+    }
+
+    private var tint: Color {
+        HUDView.shotColor(badge.shot, dump: badge.dump)
+    }
+}
+
+private struct ControlTipBar: View {
+    let tip: HUDModel.ControlTip
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let aim = tip.aimLabel {
+                Text(aim)
+                    .font(.system(size: 10, weight: .heavy))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Color.black.opacity(0.42), in: Capsule())
+            }
+            ForEach(tip.items) { item in
+                Text(item.text)
+                    .font(.system(size: 10, weight: .black))
+                    .foregroundStyle(item.active ? .black : .white.opacity(0.82))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(item.active ? HUDStyle.gold : Color.black.opacity(0.42), in: Capsule())
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+}
+
+extension HUDView {
+    static func shotColor(_ shot: Shot, dump: Bool = false) -> Color {
+        if dump { return Color(red: 0.45, green: 0.88, blue: 1) }
+        return switch shot {
+        case .power: HUDStyle.gold
+        case .curveLeft, .curveRight: Color(red: 0.35, green: 0.88, blue: 1)
+        case .float: Color(red: 0.82, green: 0.95, blue: 1)
+        case .powerTip: Color(red: 0.4, green: 0.9, blue: 1)
+        case .tip, .roll: Color(red: 0.75, green: 0.92, blue: 1)
+        case .downBall: HUDStyle.fire
+        case .tool: Color(red: 0.7, green: 0.55, blue: 1)
+        }
     }
 }
 
@@ -207,6 +279,21 @@ private struct HUDCanvas: View {
 
     var body: some View {
         Canvas { ctx, _ in
+            if let arc = model.shotArc, arc.points.count >= 2 {
+                // On-court visual preview of the ball's curve / float / arc so players never look at
+                // their thumbs.
+                let color = HUDView.shotColor(arc.shot, dump: arc.dump)
+                var path = Path()
+                path.move(to: arc.points[0])
+                for p in arc.points.dropFirst() { path.addLine(to: p) }
+                let dash: [CGFloat] = arc.shot == .float ? [5, 5] : [8, 6]
+                ctx.stroke(path, with: .color(color.opacity(arc.active ? 0.82 : 0.4)),
+                           style: StrokeStyle(lineWidth: arc.active ? 3 : 2, lineCap: .round, dash: dash))
+                if let end = arc.points.last {
+                    let dot = CGRect(x: end.x - 5, y: end.y - 5, width: 10, height: 10)
+                    ctx.fill(Path(ellipseIn: dot), with: .color(color.opacity(arc.active ? 0.9 : 0.45)))
+                }
+            }
             if let landing = model.landing {
                 // Faint: where the ball you receive or dig comes down.
                 let r = CGRect(x: landing.x - 22, y: landing.y - 9, width: 44, height: 18)

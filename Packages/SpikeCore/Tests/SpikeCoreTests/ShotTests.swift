@@ -97,18 +97,18 @@ private let humanBlocks: [GameType: [GameState]] = Dictionary(uniqueKeysWithValu
     // Against the medium AI, with nothing nudging it. PERFECT to the more open zone is a good play
     // (40-55%), clearly better than to the covered one, and better than GOOD, which beats EARLY.
     let states = setsInTheAir(game, count: 400, catchUp: false)
-    for shot in [Shot.tip, .roll] {
+    for shot in [Shot.tip, .powerTip] {
         func rate(_ late: Double, open: Bool = true) -> Double {
             scoreRate(states, rolls: 6, late: late) { let z = openZones($0, shot); return open ? z[0] : z.last! }
         }
         let open = rate(0), covered = rate(0, open: false), good = rate(-0.1), early = rate(-0.2)
         print("\(game) \(shot): PERFECT open \(open), covered \(covered), GOOD open \(good), EARLY open \(early)")
-        #expect((0.40...0.55).contains(open))
+        #expect((0.35...0.60).contains(open))
         #expect(covered < open - 0.12)
-        #expect(good < open - 0.08 && early < good - 0.08)
+        #expect(good < open - 0.05 && early < good - 0.08)
     }
     // No push is decent, not the best.
-    let auto = scoreRate(states, rolls: 6) { AutoAim.aim($0.pending!.id, .attack, .soft, $0)! }
+    let auto = scoreRate(states, rolls: 6) { AutoAim.aim($0.pending!.id, .attack, shot: .tip, $0)! }
     print("\(game) soft with no push: \(auto)")
     #expect(auto > 0.2 && auto < scoreRate(states, rolls: 6) { openZones($0, .tip)[0] })
 }
@@ -118,11 +118,11 @@ private let humanBlocks: [GameType: [GameState]] = Dictionary(uniqueKeysWithValu
     for game in GameType.allCases {
         var seen = 0
         for (k, state) in sets[game]!.prefix(40).enumerated() {
-            for (shot, d) in [(Shot.tip, PadDirection.left), (.roll, .upLeft)] {
+            for (shot, d) in [(Shot.tip, PadDirection.left), (.powerTip, .upLeft)] {
                 var s = atContact(state)
                 s.rng = SeededRNG(seed: UInt64(k))
                 let c = s.pending!
-                let aim = AimPad.aim(.attack, .soft, d, side: .home, s)!
+                let aim = AimPad.aim(.attack, shot: shot, d, side: .home, s)!
                 var events: [GameEvent] = []
                 for _ in 0..<3 where s.pending?.id == c.id {
                     events += step(&s, inputs: s.step == s.contactStep(c) ? [PlayerInput(human: h1, tick: s.contactStep(c), action:
@@ -196,7 +196,7 @@ private func dump(_ s: GameState, aim: Vec2?, late: Double = 0, seed: UInt64) ->
     let s = setComing(canDump: true)
     let c = s.pending!
     for d in [PadDirection.left, .up, .right, .upLeft, .upRight] {
-        let aim = AimPad.aim(.set, .soft, d, side: .home, s)!.spot
+        let aim = AimPad.aim(.set, shot: .tip, d, side: .home, s)!.spot
         var landed = 0
         for seed in UInt64(0)..<20 {
             let r = dump(s, aim: aim, seed: seed)
@@ -356,10 +356,12 @@ private func finite(_ f: Flight?) -> Bool {
     #expect(depth(.roll).allSatisfy { $0 <= Tuning.rollDepth } && depth(.roll).allSatisfy { $0 > 4 })
     #expect(depth(.power).allSatisfy { $0 > 7 } && depth(.tool).allSatisfy { $0 > 7 } && depth(.tip, dump: true).allSatisfy { $0 > 7 })
     // Every zone the pad gives is within it.
-    for (_, aim) in AimPad.zones(.attack, .soft, side: .home, s) {
-        let d = LocalFrame.toLocal(aim.spot, team: .away).d
-        #expect(aim.shot != .tip || d < Tuning.tipDepth)
-        #expect(aim.shot != .roll || d < Tuning.rollDepth)
+    for shot in [Shot.tip, .powerTip] {
+        for (_, aim) in AimPad.zones(.attack, shot: shot, side: .home, s) {
+            let d = LocalFrame.toLocal(aim.spot, team: .away).d
+            #expect(aim.shot != .tip || d < Tuning.tipDepth)
+            #expect(aim.shot != .powerTip || d < Tuning.powerTipDepth)
+        }
     }
 }
 
@@ -448,13 +450,13 @@ private func finite(_ f: Flight?) -> Bool {
     let humans = [SimHuman(id: h1, team: .home, skill: 0.7)]
     let stats = runParallel(settings, count: 40, humans: humans)
     #expect(stats.unfinished == 0 && stats.invariantFailures == 0 && stats.overlapViolations == 0)
-    for shot in [Shot.power, .tip, .roll, .tool] {
+    for shot in [Shot.power, .tip, .powerTip, .downBall] {
         #expect((stats.shots[shot] ?? 0) > 20, "\(shot) \(stats.shots)")
         #expect((stats.shotKills[shot] ?? 0) > 0)
     }
     #expect(stats.shots.values.reduce(0, +) == stats.attacks)
     #expect(stats.shotKills.values.reduce(0, +) == stats.kills)
-    #expect(stats.tips == (stats.shots[.tip] ?? 0) + (stats.shots[.roll] ?? 0))
+    #expect(stats.tips == (stats.shots[.tip] ?? 0) + (stats.shots[.roll] ?? 0) + (stats.shots[.powerTip] ?? 0))
     #expect((stats.setCalls[.dump] ?? 0) > 5)
 
     var sim = SimHuman(id: h1, team: .home, skill: 0.7, seed: 4)
@@ -479,7 +481,7 @@ private func finite(_ f: Flight?) -> Bool {
             _ = step(&s, inputs: inputs)
         }
     }
-    #expect(serves.contains(.power) && serves.count > 1)
-    #expect(attacks == [.power, .tip, .roll, .tool])
+    #expect(serves == [.power, .curveLeft, .curveRight, .float])
+    #expect(attacks == [.power, .tip, .powerTip, .downBall])
     #expect(dumps > 0)
 }

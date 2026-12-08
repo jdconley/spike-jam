@@ -1,27 +1,40 @@
-/// The choice a thumb held without a push makes (thumb controls spec §1):
-/// decent, not the best. It's fixed per contact, so what is lit stays lit
-/// while you hold: it comes from the match seed and the contact's number
-/// alone (never `GameState.rng`) and reads only what doesn't change while the
-/// ball is on its way.
+/// The choice made when the left thumb isn't pushing: decent, not the best.
+/// Fixed per contact from the match seed and contact number alone (never
+/// `GameState.rng`) so what is lit stays put while you hold.
 public enum AutoAim {
-    /// Where a serve, attack or dump (`.set`, soft) goes.
-    public static func aim(_ c: ContactID, _ kind: TouchKind, _ thumb: PadThumb, _ s: GameState) -> PadAim? {
+    /// Where a serve, attack or dump (`.set`, `.tip`) goes for `shot`.
+    public static func aim(_ c: ContactID, _ kind: TouchKind, shot: Shot, _ s: GameState) -> PadAim? {
         guard let p = s.pending, p.id == c, p.kind == kind else { return nil }
         let side = p.team
-        switch (kind, thumb) {
-        case (.serve, _), (.attack, .power):
+        switch kind {
+        case .serve:
             var rng = rng(c, s, salt: 1)
-            let zones = AimPad.zones(kind, thumb, side: side, s).map(\.1)
-            let a = zones[rng.int(in: 0..<zones.count)], b = zones[rng.int(in: 0..<zones.count)]
-            guard kind == .attack else { return a }
-            // The better of two against where their defense plays this lane.
-            let defense = BaseSpots.perimeter(against: s.notes.play.map { PlayBook.spec($0).lane } ?? .middle)
-            func gap(_ aim: PadAim) -> Float {
-                let spot = LocalFrame.toLocal(aim.spot, team: side.other)
-                return PerimeterRole.allCases.map { defense[$0].distance(to: spot) }.min()!
+            let zones = AimPad.zones(kind, shot: shot, side: side, s).map(\.1)
+            return zones.isEmpty ? nil : zones[rng.int(in: 0..<zones.count)]
+        case .attack:
+            switch shot {
+            case .power, .downBall, .powerTip, .tip:
+                var rng = rng(c, s, salt: 1)
+                let zones = AimPad.zones(kind, shot: shot, side: side, s).map(\.1)
+                guard !zones.isEmpty else { return nil }
+                let a = zones[rng.int(in: 0..<zones.count)], b = zones[rng.int(in: 0..<zones.count)]
+                // The better of two against where their defense plays this lane.
+                let defense = BaseSpots.perimeter(against: s.notes.play.map { PlayBook.spec($0).lane } ?? .middle)
+                func gap(_ aim: PadAim) -> Float {
+                    let spot = LocalFrame.toLocal(aim.spot, team: side.other)
+                    return PerimeterRole.allCases.map { defense[$0].distance(to: spot) }.min()!
+                }
+                return gap(b) > gap(a) ? b : a
+            case .roll:
+                var spot = tip(c, side: side, s)
+                spot.shot = shot
+                return spot
+            case .tool:
+                return AimPad.aim(.attack, shot: .tool, .down, side: side, s)
+            default:
+                return nil
             }
-            return gap(b) > gap(a) ? b : a
-        case (.attack, .soft), (.set, .soft):
+        case .set where shot == .tip:
             return tip(c, side: side, s)
         default:
             return nil

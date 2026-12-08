@@ -76,6 +76,12 @@ enum FeelSettings {
         defaults.set(goodUses(kind, in: defaults) + 1, forKey: goodUsesKey(kind))
     }
 
+    static func resetHints(in defaults: UserDefaults = .standard) {
+        for kind in [TouchKind.serve, .receive, .dig, .set, .attack, .block] {
+            defaults.removeObject(forKey: goodUsesKey(kind))
+        }
+    }
+
     private static func goodUsesKey(_ kind: TouchKind) -> String { "hints.\(kind.rawValue)" }
 
     static func volume(in defaults: UserDefaults = .standard) -> Float {

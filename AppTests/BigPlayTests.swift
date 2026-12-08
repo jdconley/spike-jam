@@ -314,7 +314,13 @@ private func play(_ k: BigPlay.Kind, bits: UInt32 = 0, start: Int = 600, team: T
                 let d = map.first { $0.value == lit }?.key
                 #expect(d != nil)
                 let t = rig.clock(w.contactTime)
-                rig.play(.power, pushed ? d : nil, at: t)
+                if pushed, let d {
+                    rig.down(.aim, at: max(rig.now, t - 0.3))
+                    rig.push(.aim, d, at: max(rig.now, t - 0.25))
+                }
+                rig.down(.action, at: t)
+                rig.up(.action, at: t + 0.02)
+                if pushed { rig.up(.aim, at: t + 0.02) }
                 #expect(rig.sink.actions == [pushed ? .setTo(contact: w.id, hitter: lit) : .tap(contact: w.id)])
                 rig.go(for: 0.1)
                 #expect(rig.judged[w.id] == .perfect)
@@ -1025,10 +1031,10 @@ extension simd_float4x4 {
         let (rig, hud) = rig()
         rig.open(.set, 5, athlete: rig.home(.z2), inTicks: 200)
         update(hud, rig)
-        #expect(hud.prompt == Prompt.set && !hud.setLabels.isEmpty && !hud.hints.isEmpty && hud.ring != nil)
+        #expect(hud.prompt == Prompt.set && !hud.setLabels.isEmpty && hud.tip != nil && hud.ring != nil)
         rig.s.bigPlays.newest = play(.dig, start: rig.s.step)
         update(hud, rig)
-        #expect(hud.prompt == nil && hud.setLabels.isEmpty && hud.hints.isEmpty && hud.ring == nil && hud.arrowAt == nil && hud.landing == nil)
+        #expect(hud.prompt == nil && hud.setLabels.isEmpty && hud.tip == nil && hud.ring == nil && hud.arrowAt == nil && hud.landing == nil)
         rig.wait(play(.dig).steps + play(.dig).returnSteps)
         update(hud, rig)
         #expect(rig.s.bigPlay == nil && hud.prompt == Prompt.set && hud.ring != nil)

@@ -308,7 +308,7 @@ private let dt = Tuning.dt
         }
         var last: [Flight?] = [nil, nil], drawn: [[Int: BallSlam]] = [[:], [:]]
         var now = 0.0
-        while now < 260 {
+        while now < 400 {
             now += 1.0 / 60
             net.advance(to: now)
             server.tick(now: now)

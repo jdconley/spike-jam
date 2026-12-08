@@ -68,9 +68,18 @@ struct SettingsSheet: View {
                             }
                             section("CONTROLS") {
                                 row("Swap thumbs", isOn: $swapThumbs, id: FeelSettings.swapThumbsKey)
-                                Text(swapThumbs ? "Left is power, right is soft." : "Right is power, left is soft.")
+                                Text(swapThumbs ? "Right aims, left picks shot and times it." : "Left aims, right picks shot and times it.")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.6))
+                                Button {
+                                    FeelSettings.resetHints()
+                                } label: {
+                                    Text("Show control tips again")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.3))
+                                        .padding(.top, 4)
+                                }
+                                .accessibilityIdentifier("controls.resetTips")
                             }
                         }
                     }

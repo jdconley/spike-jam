@@ -261,8 +261,8 @@ extension BigPlays {
             guard let swing = s.notes.swing, swing.hitter.team == next.team else { return nil }
             var kind: BigPlay.Kind = switch swing.shot {
             case .tip: swing.isDump ? .dumpKill : .tipKill
-            case .roll: .rollKill
-            case .power, .tool: .kill
+            case .powerTip, .roll: .rollKill
+            case .power, .downBall, .tool, .curveLeft, .curveRight, .float: .kill
             }
             if quality(.block, events) != nil {
                 kind = .toolKill

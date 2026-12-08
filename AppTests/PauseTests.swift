@@ -72,7 +72,7 @@ import Testing
         let p = CGPoint(x: 800, y: 300)
         sticks.began(p, t: 49.8, touch: 1)
         match.freeze()
-        #expect(!pad.isFrozen && pad.choice?.thumb == .power)
+        #expect(!pad.isFrozen && pad.choice?.actionDown == true)
 
         hostLoop.pause()
         rig.hostPaused = true

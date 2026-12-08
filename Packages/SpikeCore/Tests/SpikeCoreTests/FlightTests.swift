@@ -51,3 +51,22 @@ private func near(_ a: Vec3, _ b: Vec3, _ tol: Float = 1e-4) -> Bool {
     let high = Flight.make(from: Vec3(x: -9.9, y: 2.6, z: 0), to: Vec3(x: 6, y: 0, z: 0), duration: 0.95, startTime: 0)
     #expect(Flight.makeClearing(from: high.p0, to: Vec3(x: 6, y: 0, z: 0), duration: 0.95, startTime: 0, netClearance: 2.58) == high)
 }
+
+@Test func curveAndWobblePreserveEndpoints() {
+    let from = Vec3(x: -9, y: 2.8, z: 0), to = Vec3(x: 6, y: 0, z: 0)
+    let curved = Flight.makeClearing(from: from, to: to, duration: 0.9, startTime: 1, netClearance: 2.58,
+                                     curve: Vec3(x: 0, y: 0.55, z: 1.35), wobble: 0.5)
+    #expect(near(curved.position(at: curved.startTime), from))
+    #expect(near(curved.position(at: curved.endTime), to, 1e-3))
+    #expect(curved.heightAtNet()! >= 2.58 - 1e-3)
+    // Mid-flight bows laterally by curve.z (wobble is 0 at u = 0.5).
+    let mid = curved.position(at: curved.startTime + curved.duration * 0.5)
+    #expect(abs(mid.z - 1.35) < 1e-3)
+    // Wobble deflects at u = 0.25 and u = 0.75 in opposite directions.
+    let float = Flight.make(from: from, to: to, duration: 1, startTime: 0, wobble: 0.55)
+    let q1 = float.position(at: 0.25).z, q3 = float.position(at: 0.75).z
+    #expect(q1 > 0.3 && q3 < -0.3)
+    // Descending time with topspin matches actual height.
+    let t = curved.timeDescending(through: 0.8)!
+    #expect(abs(curved.position(at: t).y - 0.8) < 1e-3)
+}

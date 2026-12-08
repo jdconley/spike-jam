@@ -25,17 +25,18 @@ import Testing
         CGPoint(x: c.x + CGFloat(r * sin(degrees * .pi / 180)), y: c.y - CGFloat(r * cos(degrees * .pi / 180)))
     }
 
-    /// The right half is power and the left one soft, anywhere in it; swapped, mirrored.
+    /// The left half is aim and the right half is action, anywhere in it; swapped, mirrored.
     @Test func halves() {
-        for (x, swapped, thumb) in [(10.0, false, PadThumb.soft), (436, false, .soft), (437, false, .power), (870, false, .power),
-                                    (10, true, .power), (436, true, .power), (437, true, .soft), (870, true, .soft)] {
+        for (x, swapped, thumb) in [(10.0, false, PadThumb.aim), (436, false, .aim), (437, false, .action), (870, false, .action),
+                                    (10, true, .action), (436, true, .action), (437, true, .aim), (870, true, .aim)] {
             for y in [20.0, 200, 400] {
                 let (rig, w, t) = attack()
                 let sticks = sticks(rig, swapped: swapped)
                 sticks.began(CGPoint(x: x, y: y), t: t - 0.4, touch: 1)
-                #expect(rig.pad.choice?.thumb == thumb, "\(x) \(swapped)")
+                #expect(sticks.sticks[thumb] != nil, "\(x) \(swapped)")
+                #expect(rig.pad.choice?.actionDown == (thumb == .action), "\(x) \(swapped)")
                 sticks.ended(CGPoint(x: x, y: y), t: t, touch: 1)
-                #expect(rig.contacts() == [w.id])
+                #expect(rig.contacts() == (thumb == .action ? [w.id] : []))
             }
         }
         // The setting is the switch's.
@@ -49,36 +50,48 @@ import Testing
     /// The stick is centered where the thumb lands, wherever that is; crossing the middle of the
     /// screen doesn't change whose thumb it is.
     @Test func floatingCenter() {
-        for c in [CGPoint(x: 800, y: 380), CGPoint(x: 450, y: 60)] {
+        for c in [CGPoint(x: 100, y: 380), CGPoint(x: 410, y: 60)] {
             let (rig, w, t) = attack()
             let sticks = sticks(rig)
             sticks.began(c, t: t - 0.4, touch: 1)
-            #expect(sticks.sticks[.power]?.center == c)
+            #expect(sticks.sticks[.aim]?.center == c)
             sticks.moved(CGPoint(x: c.x - 40, y: c.y - 40), t: t - 0.3, touch: 1)
-            let want = AimPad.aim(.attack, .power, .upLeft, side: .home, rig.s)!
+            let want = AimPad.aim(.attack, shot: .power, .upLeft, side: .home, rig.s)!
             #expect(rig.pad.choice?.aim == want && rig.pad.choice?.pushed == true)
-            sticks.ended(CGPoint(x: c.x - 40, y: c.y - 40), t: t, touch: 1)
+            let act = CGPoint(x: 780, y: 300)
+            sticks.began(act, t: t - 0.35, touch: 2)
+            sticks.ended(act, t: t, touch: 2)
+            sticks.ended(CGPoint(x: c.x - 40, y: c.y - 40), t: t + 0.02, touch: 1)
             #expect(rig.sink.actions == [.release(contact: w.id, aim: want.spot, shot: .power)])
             #expect(rig.sink.sent[0].time == t)
             #expect(sticks.sticks.isEmpty)
         }
     }
 
-    /// Every direction, through the glass.
+    /// Every 8-way direction on the aim thumb, and 4-way cardinal shots on the action thumb.
     @Test func eightDirections() {
         for d in PadDirection.allCases {
             let (rig, _, t) = attack()
             let sticks = sticks(rig), c = CGPoint(x: 100, y: 300)
             sticks.began(c, t: t - 0.4, touch: 1)
             sticks.moved(polar(c, Double(d.rawValue) * 45), t: t - 0.3, touch: 1)
-            #expect(rig.pad.choice?.aim == AimPad.aim(.attack, .soft, d, side: .home, rig.s), "\(d)")
+            #expect(rig.pad.choice?.aim == AimPad.aim(.attack, shot: .power, d, side: .home, rig.s), "\(d)")
+        }
+        // Action thumb snaps cleanly to 4 cardinal directions for shot selection.
+        for (deg, expectedShot) in [(0.0, Shot.powerTip), (30.0, .powerTip), (90.0, .downBall),
+                                    (180.0, .tip), (270.0, .downBall)] {
+            let (rig, _, t) = attack()
+            let sticks = sticks(rig), c = CGPoint(x: 760, y: 300)
+            sticks.began(c, t: t - 0.4, touch: 1)
+            sticks.moved(polar(c, deg), t: t - 0.3, touch: 1)
+            #expect(rig.pad.choice?.shot == expectedShot, "\(deg)")
         }
     }
 
     /// Within 14 points it's no push; past it it is.
     @Test func deadZone() {
         let (rig, _, t) = attack()
-        let sticks = sticks(rig), c = CGPoint(x: 700, y: 300)
+        let sticks = sticks(rig), c = CGPoint(x: 140, y: 300)
         sticks.began(c, t: t - 0.4, touch: 1)
         for a in stride(from: 0.0, to: 360, by: 30) {
             sticks.moved(polar(c, a, 13.9), t: t - 0.3, touch: 1)
@@ -93,7 +106,7 @@ import Testing
         #expect(rig.pad.choice?.pushed == false)
     }
 
-    /// A direction holds until the thumb is 8° past its edge.
+    /// A direction holds until the thumb is 8° past its edge (both 8-way aim and 4-way action).
     @Test func hysteresis() {
         for base in PadDirection.allCases {
             for sign in [-1.0, 1] {
@@ -113,17 +126,29 @@ import Testing
                 #expect(move(14.4) == base)
             }
         }
+        // 4-way cardinal mode holds 8° past 45°.
+        var four = PadPush(deadZone: 14, fourWay: true)
+        func move4(_ degrees: Double) -> PadDirection? {
+            let a = degrees * .pi / 180
+            _ = four.move(right: 30 * sin(a), up: 30 * cos(a))
+            return four.direction
+        }
+        #expect(move4(0) == .up)
+        #expect(move4(52.5) == .up)
+        #expect(move4(53.5) == .right)
+        #expect(move4(37.5) == .right)
+        #expect(move4(36.5) == .up)
     }
 
-    /// Lifting a thumb never moves the aim: a slide in its last 50 ms is ignored.
+    /// Lifting the action thumb never shifts its shot: a slide in its last 50 ms is ignored.
     @Test func liftLock() {
         let (rig, w, t) = attack()
         let sticks = sticks(rig), c = CGPoint(x: 700, y: 300)
         sticks.began(c, t: t - 0.4, touch: 1)
         sticks.moved(polar(c, 0), t: t - 0.3, touch: 1)
-        sticks.moved(polar(c, 90), t: t - 0.03, touch: 1)
+        sticks.moved(polar(c, 180), t: t - 0.03, touch: 1)
         sticks.ended(polar(c, 180), t: t, touch: 1)
-        #expect(rig.sink.actions == [.release(contact: w.id, aim: AimPad.aim(.attack, .power, .up, side: .home, rig.s)!.spot, shot: .power)])
+        #expect(rig.sink.actions == [.release(contact: w.id, aim: AutoAim.aim(w.id, .attack, shot: .powerTip, rig.s)!.spot, shot: .powerTip)])
     }
 
     /// Touches on the X and READY are theirs.
@@ -148,10 +173,10 @@ import Testing
     @Test func extraFingersIgnored() {
         let (rig, w, t) = attack()
         let sticks = sticks(rig)
-        let power = CGPoint(x: 800, y: 300), soft = CGPoint(x: 60, y: 300)
-        sticks.began(soft, t: t - 0.4, touch: 1)
-        sticks.began(power, t: t - 0.3, touch: 2)
-        sticks.moved(polar(power, 0), t: t - 0.25, touch: 2)
+        let action = CGPoint(x: 800, y: 300), aim = CGPoint(x: 60, y: 300)
+        sticks.began(aim, t: t - 0.4, touch: 1)
+        sticks.moved(polar(aim, 0), t: t - 0.35, touch: 1)
+        sticks.began(action, t: t - 0.3, touch: 2)
         let lit = rig.pad.choice
         for (key, p) in [(3, CGPoint(x: 700, y: 200)), (4, CGPoint(x: 200, y: 200))] {
             sticks.began(p, t: t - 0.2, touch: key)
@@ -161,8 +186,8 @@ import Testing
             sticks.cancelled(touch: key)
         }
         #expect(rig.sink.sent.isEmpty && sticks.sticks.count == 2)
-        sticks.ended(power, t: t, touch: 2)
-        sticks.ended(soft, t: t + 0.01, touch: 1)
+        sticks.ended(action, t: t, touch: 2)
+        sticks.ended(aim, t: t + 0.01, touch: 1)
         #expect(rig.sink.actions == [.release(contact: w.id, aim: lit!.aim!.spot, shot: .power)])
     }
 
@@ -173,9 +198,9 @@ import Testing
         sticks.began(CGPoint(x: 800, y: 300), t: t - 0.4, touch: 1)
         sticks.began(CGPoint(x: 60, y: 300), t: t - 0.3, touch: 2)
         sticks.cancelled(touch: 2)
-        #expect(rig.pad.choice?.thumb == .power)
+        #expect(rig.pad.choice?.actionDown == true)
         sticks.cancelAll()
-        #expect(rig.pad.choice?.thumb == nil && sticks.sticks.isEmpty)
+        #expect(rig.pad.choice?.actionDown == false && sticks.sticks.isEmpty)
         sticks.ended(CGPoint(x: 800, y: 300), t: t, touch: 1)
         #expect(rig.sink.sent.isEmpty)
         _ = w
@@ -189,7 +214,7 @@ import Testing
         loop.touches = sticks
         let p = CGPoint(x: 800, y: 300)
         loop.touch(.began, p, t: t - 0.3, key: 1)
-        #expect(rig.pad.choice?.thumb == .power)
+        #expect(rig.pad.choice?.actionDown == true)
         loop.pause()
         loop.touch(.ended, p, t: t, key: 1)
         loop.touch(.began, p, t: t, key: 2)
@@ -215,9 +240,9 @@ import Testing
         sticks.cancelAll()
         sticks.ended(p, t: t - 0.1, touch: 1)
         sticks.began(p, t: t - 0.09, touch: 2)
-        rig.pad.down(.soft, at: t - 0.09)
-        rig.pad.up(.soft, at: t - 0.08)
-        #expect(sticks.sticks.isEmpty && rig.pad.choice?.thumb == nil)
+        rig.pad.down(.aim, at: t - 0.09)
+        rig.pad.up(.aim, at: t - 0.08)
+        #expect(sticks.sticks.isEmpty && rig.pad.choice?.actionDown == false)
         rig.pad.isFrozen = false
         sticks.ended(p, t: t - 0.07, touch: 2)
         #expect(rig.sink.sent.isEmpty)
@@ -230,7 +255,7 @@ import Testing
     /// the client loop stamps them, and SpikeCore judges real touches of every kind.
     @Test func robotThumbsPlayEverything() {
         var grades: [Grade] = [], kinds: Set<TouchKind> = [], counts: [String: Int] = [:], rallies = 0
-        for seed in UInt64(21)...25 {
+        for seed in UInt64(21)...26 {
             let settings = StartChoices().matchSettings(seed: seed)
             let client = LocalClientLoop(state: GameState(settings: settings, humans: [HumanSlot(id: soloHuman, team: .home)]))
             let ownership = HumanOwnership(human: soloHuman, side: .home)
@@ -271,7 +296,8 @@ import Testing
         #expect(grades.count > 100)
         #expect(Double(good) / Double(max(grades.count, 1)) > 0.85, "\(grades)")
         #expect(kinds.isSuperset(of: [.serve, .receive, .set, .attack, .dig, .block]), "\(kinds)")
-        let all = ["toss", "jump serve", "float serve", "pass", "dig", "set", "dump", "kill", "tip", "roll", "tool", "block", "read"]
+        let all = ["toss", "topspin serve", "curve left serve", "curve right serve", "float serve",
+                   "pass", "dig", "set", "dump", "kill", "tip", "powerTip", "downBall", "block", "read"]
         for k in all { #expect(counts[k, default: 0] > 0, "no \(k): \(counts)") }
     }
 }

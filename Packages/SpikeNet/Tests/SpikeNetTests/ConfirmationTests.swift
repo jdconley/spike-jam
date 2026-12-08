@@ -82,8 +82,8 @@ func playBlindAttacks(seed: UInt64) -> CelebrationReport {
     /// Review Focus 3: a predicted kill the host turns into a stuff never shows as a kill, and the
     /// score drawn is only ever the host's.
     @Test func noTakeBackCelebrations() {
-        let out = LockedBox<[CelebrationReport]>(Array(repeating: CelebrationReport(), count: 6))
-        DispatchQueue.concurrentPerform(iterations: 6) { i in
+        let out = LockedBox<[CelebrationReport]>(Array(repeating: CelebrationReport(), count: 12))
+        DispatchQueue.concurrentPerform(iterations: 12) { i in
             let r = playBlindAttacks(seed: 700 + UInt64(i))
             out.withLock { $0[i] = r }
         }

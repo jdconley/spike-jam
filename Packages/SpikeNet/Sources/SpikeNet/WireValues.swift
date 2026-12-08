@@ -60,10 +60,13 @@ extension Flight: WireValue {
         v0.write(s)
         s.double(startTime)
         s.double(duration)
+        curve.write(s)
+        s.float(wobble)
     }
 
     static func read(_ r: Reader) throws -> Flight {
-        Flight(p0: try .read(r), v0: try .read(r), startTime: try r.double(), duration: try r.double())
+        Flight(p0: try .read(r), v0: try .read(r), startTime: try r.double(), duration: try r.double(),
+               curve: try .read(r), wobble: try r.float())
     }
 }
 

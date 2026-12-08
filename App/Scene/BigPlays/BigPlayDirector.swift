@@ -91,7 +91,10 @@ final class BigPlayDirector {
             own = now
             stage.framing = now
         }
-        let shot = own.map { BigPlayCamera.drawn($0, over: base, weight: weight, cut: cuts) } ?? base
+        var shot = own.map { BigPlayCamera.drawn($0, over: base, weight: weight, cut: cuts) } ?? base
+        if !still, !cuts, weight > 0, weight < 1, stage.ballIsThere, stage.flung == nil {
+            shot = shot.fitting([stage.ball], aspect: stage.aspect, edge: 0.9, top: 0.9, bottom: 0.9, maxFov: 78)
+        }
         stage.shot = shot
         let yours = p.athlete.team == localSide
         // A slam is down when it's drawn down.

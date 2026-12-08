@@ -110,7 +110,7 @@ let easyMatches: [EasyReport] = {
     @Test func tapsAtAHeldDigStayPut() {
         var moved: [String] = []
         var held = 0, opening = 0
-        for seed in UInt64(30)...37 {
+        for seed in UInt64(30)...39 {
             let rig = Rig(settings: Self.settings(seed: seed), seed: seed)
             let g = rig.join(team: .home, link: .init(oneWayDelay: 0.040), skill: nil)
             let box = SimBox(SimHuman(id: g.human, team: .home, skill: 0.95, seed: seed))
@@ -259,7 +259,7 @@ let easyMatches: [EasyReport] = {
     /// time.
     @Test func lateTouchesRewindThroughSlowTime() {
         var spans: [Span: Int] = [:], kinds: [String: Int] = [:], grades: [Grade: Int] = [:]
-        for seed in UInt64(70)...75 {
+        for seed in UInt64(70)...79 {
             let settings = Self.settings(seed: seed)
             // Good hands and poor ones: the poor ones are early enough to be in slow time.
             let played = Played(settings, skill: seed % 2 == 0 ? 0.9 : 0, steps: 60 * 100)
@@ -310,7 +310,7 @@ let easyMatches: [EasyReport] = {
     /// judged by when it was made.)
     @Test func beyondTheCapIsTooLateInSlowTime() throws {
         var late = 0
-        for seed in UInt64(70)...75 {
+        for seed in UInt64(70)...79 {
             let settings = Self.settings(seed: seed)
             let played = Played(settings, skill: 0.9, steps: 60 * 100)
             for (i, input) in played.log.enumerated() {
