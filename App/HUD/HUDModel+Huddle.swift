@@ -340,7 +340,14 @@ extension HUDModel {
         var ring: RadialRing?
         if let id = openAthlete, let spot = spots[id] {
             var slices = Self.slices(for: id, s, human: human, pick: pick, call: currentCall(id, s))
-            let offsets = RadialLayout.offsets(count: slices.count, center: spot.body, bounds: ringBounds)
+            var bounds = ringBounds
+            let l = layout.size.width > 0 ? layout : HUDLayout(size: viewSize)
+            let ready = l.readyRect
+            let reach: CGFloat = 80 + RadialLayout.button / 2 + 6
+            if spot.body.x + reach > ready.minX, spot.body.y + reach > ready.minY {
+                bounds.size.height = max(ready.minY - 6 - bounds.minY, RadialLayout.button + 4)
+            }
+            let offsets = RadialLayout.offsets(count: slices.count, center: spot.body, bounds: bounds)
             for i in slices.indices {
                 slices[i].offset = offsets[i]
                 slices[i].selected = slices[i].kind == pressed

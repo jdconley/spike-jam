@@ -23,8 +23,8 @@ public struct HumanPlay: Equatable, Sendable {
         self.dump = dump
     }
 
-    /// On a serve, a float: softer, and it moves, so it's tougher to pass.
-    public var float: Bool { shot != .power }
+    /// On a serve, a float: softer, and it wobbles, so it's tougher to pass.
+    public var float: Bool { shot == .float || shot == .tip }
 }
 
 /// A human's touch (spec §4.2): their inputs graded by `TimingJudge`, then
@@ -154,6 +154,11 @@ public enum HumanTouch {
                 // Softer, and it moves: a float that goes over is never easy to pass.
                 r.power = Tuning.floatServePower
                 if r.error == nil { r.quality = max(r.quality, Tuning.floatMinQuality) }
+            } else if play.shot == .curveLeft || play.shot == .curveRight {
+                // Curving jump serve: slightly less raw velocity than straight topspin,
+                // breaks laterally to disrupt passers.
+                r.power = Tuning.curveServePower
+                if r.error == nil { r.quality = max(r.quality, Tuning.curveServeMinQuality) }
             }
             guard r.error == nil else { return r }
             if let aim = play.aim {
@@ -164,16 +169,27 @@ public enum HumanTouch {
             }
         case .attack:
             let swing = TouchModel.attackPower(quality: r.quality, game: game, onFire: c.onFire)
-            r.tip = play.shot == .tip || play.shot == .roll
+            if play.shot == .downBall, r.error != nil,
+               play.grade != .wayEarly && play.grade != .wayLate && play.grade != .miss,
+               !rng.chance(Tuning.downBallErrorShare) {
+                // A controlled down ball keeps the ball in play far more reliably than a full swing.
+                r.error = nil
+                r.quality = max(r.quality, 0.35)
+            }
+            r.tip = play.shot == .tip || play.shot == .roll || play.shot == .powerTip
             r.power = switch play.shot {
             case .power: swing
             case .tip: Tuning.tipPower
+            case .powerTip: Tuning.powerTipPower
             case .roll: Tuning.rollPower
+            case .downBall: swing * Tuning.downBallPowerShare
             case .tool: swing * Tuning.toolPower
+            case .curveLeft, .curveRight, .float: swing
             }
-            // A tip or a roll only reaches so deep; a dump goes anywhere.
+            // A tip, power tip or roll only reaches so deep; a dump or down ball goes anywhere.
             let deepest: Float = switch play.shot {
             case .tip where !play.dump: Tuning.tipDepth
+            case .powerTip: Tuning.powerTipDepth
             case .roll: Tuning.rollDepth
             default: 8.6
             }

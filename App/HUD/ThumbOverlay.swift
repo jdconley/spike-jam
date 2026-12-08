@@ -1,48 +1,49 @@
 import SpikeCore
 import SwiftUI
 
-/// What the thumbs leave on the glass (thumb controls spec §1): a faint ring where each came down,
-/// its edge a little brighter the way it pushes, and, while a touch is yours, a faint word over each
-/// bottom corner. The words aren't buttons and have no background.
+/// What the thumbs leave on the glass: a faint ring where each thumb came down, its edge brighter
+/// the way it pushes (with subtle cardinal notches on the action ring). Never draws text or labels
+/// under where thumbs rest.
 struct ThumbOverlay: View {
     let model: HUDModel
     let layout: HUDLayout
 
     static let ringOpacity = 0.2
-    static let pushOpacity = 0.4
+    static let pushOpacity = 0.45
     static let ringRadius: CGFloat = 42
-    static let hintOpacity = 0.45
-    static let activeHintOpacity = 0.7
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Canvas { ctx, _ in
-                for t in model.thumbs {
-                    var faded = ctx
-                    faded.opacity = t.opacity
-                    let r = CGRect(x: t.center.x - Self.ringRadius, y: t.center.y - Self.ringRadius,
-                                   width: 2 * Self.ringRadius, height: 2 * Self.ringRadius)
-                    faded.stroke(Path(ellipseIn: r), with: .color(.white.opacity(Self.ringOpacity)), lineWidth: 3)
-                    if let d = t.direction {
-                        // Clockwise from up, in eighths; the canvas measures from the right.
-                        let middle = Angle.degrees(Double(d.rawValue) * 45 - 90)
-                        var arc = Path()
-                        arc.addArc(center: t.center, radius: Self.ringRadius, startAngle: middle - .degrees(20),
-                                   endAngle: middle + .degrees(20), clockwise: false)
-                        faded.stroke(arc, with: .color(.white.opacity(Self.pushOpacity)), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+        Canvas { ctx, _ in
+            for t in model.thumbs {
+                var faded = ctx
+                faded.opacity = t.opacity
+                let r = CGRect(x: t.center.x - Self.ringRadius, y: t.center.y - Self.ringRadius,
+                               width: 2 * Self.ringRadius, height: 2 * Self.ringRadius)
+                faded.stroke(Path(ellipseIn: r), with: .color(.white.opacity(Self.ringOpacity)), lineWidth: 3)
+                if t.thumb == .action {
+                    // Subtle 4-way cardinal ticks so the action thumb feels directional without text.
+                    for i in 0..<4 {
+                        let a = Double(i) * .pi / 2
+                        let p0 = CGPoint(x: t.center.x + (Self.ringRadius - 5) * CGFloat(sin(a)),
+                                         y: t.center.y - (Self.ringRadius - 5) * CGFloat(cos(a)))
+                        let p1 = CGPoint(x: t.center.x + (Self.ringRadius + 1) * CGFloat(sin(a)),
+                                         y: t.center.y - (Self.ringRadius + 1) * CGFloat(cos(a)))
+                        var tick = Path()
+                        tick.move(to: p0)
+                        tick.addLine(to: p1)
+                        faded.stroke(tick, with: .color(.white.opacity(Self.ringOpacity * 1.1)), lineWidth: 2)
                     }
                 }
-            }
-            ForEach(model.hints) { hint in
-                let rect = hint.rect
-                Text(hint.text)
-                    .font(HUDStyle.font(15)).italic()
-                    .foregroundStyle(.white.opacity(hint.active ? Self.activeHintOpacity : Self.hintOpacity))
-                    .shadow(color: .black.opacity(0.35), radius: 1)
-                    .frame(width: rect.width, height: rect.height, alignment: hint.right ? .trailing : .leading)
-                    .position(x: rect.midX, y: rect.midY)
-                    .animation(.easeOut(duration: 0.12), value: rect)
-                    .accessibilityHidden(true)
+                if let d = t.direction {
+                    // Clockwise from up, in eighths; the canvas measures from the right.
+                    let middle = Angle.degrees(Double(d.rawValue) * 45 - 90)
+                    let span: Double = t.thumb == .action ? 30 : 20
+                    var arc = Path()
+                    arc.addArc(center: t.center, radius: Self.ringRadius, startAngle: middle - .degrees(span),
+                               endAngle: middle + .degrees(span), clockwise: false)
+                    faded.stroke(arc, with: .color(.white.opacity(Self.pushOpacity)),
+                                 style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                }
             }
         }
         .frame(width: layout.size.width, height: layout.size.height)

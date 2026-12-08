@@ -127,9 +127,9 @@ final class WobbleEffect: PooledEffect {
         guard let id = who.first, let at = stage.feet(id) else { return nil }
         let arms = at + [0, 2.2, 0]
         let p = at + place
-        let shot = CameraShot(position: p, target: simd_mix(arms - [0, 0.3, 0], stage.ball, SIMD3(repeating: 0.25)), fov: 38)
-        stage.keep(stage.ball, stage.ball + [0, 0.3, 0], arms + [0, 0.5, 0])
-        return shot.fitting(stage.kept, aspect: stage.aspect, edge: 0.8, top: 0.8, bottom: 0.8, maxFov: 66)
+        let shot = CameraShot(position: p, target: simd_mix(arms - [0, 0.3, 0], stage.ball, SIMD3(repeating: 0.5)), fov: 38)
+        stage.keep(stage.ball, stage.ball + [0, 0.3, 0], stage.spot + [0, 0.3, 0], arms + [0, 0.5, 0])
+        return shot.fitting(stage.kept, aspect: stage.aspect, edge: 0.72, top: 0.76, bottom: 0.76, maxFov: 78)
     }
 
     override func draw(_ u: Double) {
@@ -142,9 +142,11 @@ final class WobbleEffect: PooledEffect {
             let right = stage.facingUpright.act([1, 0, 0])
             for k in 0..<4 {
                 let s: Float = k % 2 == 0 ? -1 : 1
-                let out: Float = 0.62 + 0.2 * Float(k / 2) + 0.05 * sinf(t * 17 + Float(k))
+                let baseOut: Float = 0.62 + 0.2 * Float(k / 2)
+                let baseAt = top + right * s * baseOut - [0, 0.05 + 0.1 * Float(k / 2), 0]
+                let out: Float = baseOut + 0.05 * sinf(t * 17 + Float(k))
                 let at = top + right * s * out - [0, 0.05 + 0.1 * Float(k / 2), 0]
-                waves[i * 4 + k].put(at, scale: stage.covers(at + [0, 0.42, 0], 0.5) ? 0 : (k < 2 ? 1 : 0.7) * amount,
+                waves[i * 4 + k].put(at, scale: stage.covers(baseAt + [0, 0.42, 0], 0.58) ? 0 : (k < 2 ? 1 : 0.7) * amount,
                                      turn: stage.facingUpright * .turn(0.12 * sinf(t * 17 + Float(k)), [0, 0, 1]))
             }
             // Behind them, and not over the ball.
@@ -201,9 +203,13 @@ final class RicochetEffect: PooledEffect {
             let end = simd_mix(a, b, SIMD3(repeating: part)), d = end - a
             let length = simd_length(d)
             let flicker = 1 + 0.18 * sinf(t * 15 + Float(i) * 1.9)
-            bars[i].put((a + end) / 2, scale: [length * (gone > 0.02 ? 1 : 0), gone * flicker, gone * flicker], turn: length > 0.01 ? .along(d) : .turn(0))
-            cores[i].put((a + end) / 2, scale: [length * (gone > 0.02 ? 1 : 0), gone * flicker, gone * flicker], turn: length > 0.01 ? .along(d) : .turn(0))
-            knots[i].put(a, scale: flown > Float(i) ? gone * (0.9 + 0.25 * sinf(t * 14 + Float(i) * 2)) : 0, turn: stage.facing * .turn(t * 3, [0, 0, 1]))
+            let mid = (a + end) / 2
+            let clearBar = !stage.covers(mid, 0.25) && !stage.covers(a, 0.2) && !stage.covers(end, 0.2)
+            let barLen = clearBar && gone > 0.02 ? length : 0
+            bars[i].put(mid, scale: [barLen, gone * flicker, gone * flicker], turn: length > 0.01 ? .along(d) : .turn(0))
+            cores[i].put(mid, scale: [barLen, gone * flicker, gone * flicker], turn: length > 0.01 ? .along(d) : .turn(0))
+            let knotScale = flown > Float(i) && !stage.covers(a, 0.42) ? gone * (0.9 + 0.25 * sinf(t * 14 + Float(i) * 2)) : 0
+            knots[i].put(a, scale: knotScale, turn: stage.facing * .turn(t * 3, [0, 0, 1]))
         }
         let pop = Curve.pop(u, land, land + 0.08) * gone
         star.put(stage.spot + [0, 0.35, 0] + stage.away * 0.55, scale: pop * (1 + 0.06 * sinf(t * 13)), turn: stage.facingUpright)

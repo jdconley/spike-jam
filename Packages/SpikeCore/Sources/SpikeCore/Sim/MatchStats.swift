@@ -221,7 +221,7 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                     dumping = call == .dump
                     if dumping { stats.tips += 1 }
                 case .shot(_, let how):
-                    if how != .tool { stats.tips += 1 }
+                    if how == .tip || how == .roll || how == .powerTip { stats.tips += 1 }
                     stats.shots[shot]! -= 1
                     stats.shots[how, default: 0] += 1
                     shot = how

@@ -12,23 +12,36 @@ enum Prompt {
     static let block = "BLOCK!"
 }
 
-/// The words in the bottom corners: what each thumb does with the touch that's yours.
+/// The new-player tips, shown cleanly under the top bar (never under thumbs) until learned.
 enum Hint {
-    /// A thumb's word for a touch; nil for a touch with no hints.
-    static func word(_ kind: TouchKind, _ thumb: PadThumb) -> String? {
-        switch (kind, thumb) {
-        case (.serve, .power): "JUMP"
-        case (.serve, .soft): "FLOAT"
-        case (.attack, .power): "KILL"
-        case (.attack, .soft): "TIP"
-        case (.set, .power): "SET"
-        case (.set, .soft): "DUMP"
-        default: nil
+    /// Display name for a serve or attack shot in the top shot badge.
+    static func shotName(_ kind: TouchKind, _ shot: Shot, dump: Bool = false) -> String? {
+        if dump { return "DUMP" }
+        switch kind {
+        case .serve:
+            return switch shot {
+            case .power: "TOPSPIN"
+            case .curveLeft: "CURVE ←"
+            case .curveRight: "CURVE →"
+            case .float, .tip: "FLOAT"
+            default: nil
+            }
+        case .attack:
+            return switch shot {
+            case .power: "SPIKE"
+            case .powerTip: "POWER TIP"
+            case .tip: "TIP"
+            case .downBall: "DOWN BALL"
+            case .roll: "ROLL"
+            case .tool: "TOOL"
+            default: nil
+            }
+        default:
+            return nil
         }
     }
 
-    static let tool = "TOOL"
-    /// After this many GOOD-or-better uses of a touch, its hints stop.
+    /// After this many GOOD-or-better uses of a touch, its top tip strip stops.
     static let enough = 5
 }
 
@@ -93,17 +106,34 @@ final class HUDModel {
         var id: PadThumb { thumb }
     }
 
-    /// A word over a bottom corner.
-    struct CornerHint: Equatable, Identifiable {
-        var thumb: PadThumb
+    /// The active shot badge shown right beside the top prompt (never under thumbs).
+    struct ShotBadge: Equatable {
         var text: String
-        /// Over the right corner.
-        var right: Bool
-        /// Where the word goes: over its corner, or above its thumb's ring when that's there.
-        var rect: CGRect
-        /// Its thumb is the one that counts now.
+        var shot: Shot
+        var dump: Bool
+        /// Highlighted brighter when the action thumb is actively held.
         var active: Bool
-        var id: PadThumb { thumb }
+    }
+
+    /// One compact item inside the top new-player tip strip.
+    struct TipItem: Equatable, Identifiable {
+        var id: String
+        var text: String
+        var active: Bool = false
+    }
+
+    /// New-player control tips strip tucked below the top bar, never in thumb zones.
+    struct ControlTip: Equatable {
+        var aimLabel: String?
+        var items: [TipItem]
+    }
+
+    /// Projected trajectory preview of the active serve or attack shot on the court.
+    struct ShotArc: Equatable {
+        var points: [CGPoint]
+        var shot: Shot
+        var dump: Bool
+        var active: Bool
     }
 
     struct SetLabel: Equatable, Identifiable {
@@ -233,12 +263,14 @@ final class HUDModel {
     // MARK: What's drawn
 
     var prompt: String?
+    var shotBadge: ShotBadge?
+    var tip: ControlTip?
+    var shotArc: ShotArc?
     var ring: RingState?
     /// A faint marker where the ball you receive or dig comes down.
     var landing: CGPoint?
     var setLabels: [SetLabel] = []
     var thumbs: [ThumbRing] = []
-    var hints: [CornerHint] = []
     var arrowAthlete: AthleteID?
     var arrowAt: CGPoint?
     var huddle: HuddleModel?
@@ -450,7 +482,9 @@ final class HUDModel {
         set(\.slow, want == 0 && eased < 0.01 ? 0 : eased)
 
         set(\.thumbs, thumbRings(f))
-        set(\.hints, playing ? [] : hints(s, f.choice))
+        set(\.shotBadge, playing ? nil : shotBadge(s, f.choice))
+        set(\.tip, playing ? nil : controlTip(s, f.choice))
+        set(\.shotArc, playing ? nil : shotArc(s, f.choice, view: f.view))
 
         // Grades, as they're judged.
         var flashes = self.flashes.filter { $0.until > f.time }
@@ -587,6 +621,8 @@ final class HUDModel {
         var moved = flashes
         for i in moved.indices {
             var at = moved[i].at
+            at.x = min(max(at.x, Self.flashHalf), size.width - Self.flashHalf)
+            at.y = min(max(at.y, HUDLayout.topBand + 16), size.height * Self.flashBottom)
             if let w = bigWord {
                 let box = Self.wordRect(w, size).insetBy(dx: -Self.flashHalf, dy: -14)
                 if box.contains(at) { at.y = w.high ? box.maxY : box.minY }
@@ -595,7 +631,7 @@ final class HUDModel {
                 at.x = ball.x + (ball.x < size.width / 2 ? 1 : -1) * Self.flashOffset * 1.3
             }
             at.x = min(max(at.x, Self.flashHalf), size.width - Self.flashHalf)
-            at.y = min(max(at.y, HUDLayout.topBand + 16), size.height * Self.flashBottom)
+            at.y = max(at.y, HUDLayout.topBand + 16)
             moved[i].at = at
         }
         set(\.flashes, moved)
@@ -603,10 +639,10 @@ final class HUDModel {
 
     static let wordSize: CGFloat = 86
 
-    /// Where a word goes in a view of `size`, about.
+    /// Where a word goes in a view of `size`, about: kept clear of the lower thumb zones.
     static func wordRect(_ w: BigWord, _ size: CGSize) -> CGRect {
         let width = min(CGFloat(w.text.count) * wordSize * 0.66, size.width * 0.9), height = wordSize * 1.05
-        let y = size.height * (w.high ? 0.205 : 0.81)
+        let y = size.height * (w.high ? 0.205 : 0.62)
         return CGRect(x: size.width / 2 - width / 2, y: y - height / 2, width: width, height: height)
     }
 
@@ -620,8 +656,8 @@ final class HUDModel {
     static let flashOffset: CGFloat = 72
     /// And how far down, off their floor over the net.
     static let flashDrop: CGFloat = 34
-    /// The lowest one, as a share of the screen: nothing but the thumbs' hints goes along the bottom.
-    static let flashBottom: CGFloat = 0.77
+    /// The lowest one, as a share of the screen: strictly above the lower thumb zones.
+    static let flashBottom: CGFloat = 0.62
     static let flashSeconds = 0.8
     /// Half a grade's width.
     static let flashHalf: CGFloat = 52
@@ -635,33 +671,118 @@ final class HUDModel {
         return CGPoint(x: x, y: min(max(p.y + flashDrop, HUDLayout.topBand + 16), size.height * flashBottom))
     }
 
-    /// The words over the corners, while a touch is yours and still worth a hint.
-    private func hints(_ s: GameState, _ choice: ActionPad.Choice?) -> [CornerHint] {
-        guard let w = ownership.next, s.phase == .rally, uses(w.kind) < Hint.enough else { return [] }
+    /// The active shot pill beside the top prompt, while a serve, attack, or setter dump is live.
+    private func shotBadge(_ s: GameState, _ choice: ActionPad.Choice?) -> ShotBadge? {
+        guard let w = ownership.next, s.phase == .rally else { return nil }
         let c = choice.flatMap { $0.contact == w.id && $0.kind == w.kind ? $0 : nil }
-        return [PadThumb.power, .soft].compactMap { thumb in
-            guard var text = Hint.word(w.kind, thumb) else { return nil }
-            if w.kind == .set, thumb == .soft, !AimPad.canDump(s, contact: w.id) { return nil }
-            if thumb == .soft, c?.aim?.shot == .tool { text = Hint.tool }
-            let right = (thumb == .power) != swapped()
-            let rect = Self.hintRect(layout.hintRect(right: right), clearOf: thumbs)
-            return CornerHint(thumb: thumb, text: text, right: right, rect: rect, active: c?.thumb == thumb)
-        }
+        let shot = c?.shot ?? .power
+        let dump = c?.dump ?? false
+        guard let text = Hint.shotName(w.kind, shot, dump: dump) else { return nil }
+        return ShotBadge(text: text, shot: shot, dump: dump, active: c?.actionDown == true)
     }
 
-    /// `home`, or right above the thumb's ring that's over it.
-    static func hintRect(_ home: CGRect, clearOf rings: [ThumbRing]) -> CGRect {
-        var rect = home
-        for r in rings {
-            let reach = ThumbOverlay.ringRadius + hintGap
-            let x = min(max(r.center.x, home.minX), home.maxX), y = min(max(r.center.y, home.minY), home.maxY)
-            if hypot(r.center.x - x, r.center.y - y) < reach { rect.origin.y = min(rect.minY, r.center.y - reach - home.height) }
+    /// The compact new-player control tip strip tucked under the top bar (never under thumbs),
+    /// auto-hiding once the player has `Hint.enough` good uses of this touch kind.
+    private func controlTip(_ s: GameState, _ choice: ActionPad.Choice?) -> ControlTip? {
+        guard s.phase == .rally else { return nil }
+        let swap = swapped()
+        let aimSide = swap ? "R" : "L"
+        let actSide = swap ? "L" : "R"
+        if let w = ownership.next {
+            guard uses(w.kind) < Hint.enough else { return nil }
+            let c = choice.flatMap { $0.contact == w.id && $0.kind == w.kind ? $0 : nil }
+            let down = c?.actionDown == true
+            switch w.kind {
+            case .serve:
+                return ControlTip(
+                    aimLabel: "\(aimSide) AIM",
+                    items: [
+                        TipItem(id: "topspin", text: "\(actSide) ↑ TOPSPIN", active: down && c?.shot == .power),
+                        TipItem(id: "curveL", text: "← CURVE", active: down && c?.shot == .curveLeft),
+                        TipItem(id: "curveR", text: "CURVE →", active: down && c?.shot == .curveRight),
+                        TipItem(id: "float", text: "↓ FLOAT", active: down && c?.shot == .float),
+                    ])
+            case .attack:
+                return ControlTip(
+                    aimLabel: "\(aimSide) AIM",
+                    items: [
+                        TipItem(id: "spike", text: "\(actSide) HOLD SPIKE", active: down && c?.shot == .power),
+                        TipItem(id: "powerTip", text: "↑ PWR TIP", active: down && c?.shot == .powerTip),
+                        TipItem(id: "downBall", text: "↔ DOWN", active: down && c?.shot == .downBall),
+                        TipItem(id: "tip", text: "↓ TIP", active: down && c?.shot == .tip),
+                    ])
+            case .set:
+                var items = [TipItem(id: "set", text: "\(actSide) TAP SET", active: down && c?.dump != true)]
+                if AimPad.canDump(s, contact: w.id) {
+                    items.append(TipItem(id: "dump", text: "↓ DUMP", active: down && c?.dump == true))
+                }
+                return ControlTip(aimLabel: "\(aimSide) HITTER", items: items)
+            case .receive, .dig:
+                return ControlTip(aimLabel: nil, items: [TipItem(id: "pass", text: "\(actSide) TAP ON RING", active: down)])
+            case .block:
+                return ControlTip(aimLabel: "\(aimSide) READ", items: [TipItem(id: "block", text: "\(actSide) TAP JUMP", active: down)])
+            }
         }
-        return rect
+        if let side = ownership.localSide, let c = s.pending, c.team == side.other,
+           c.kind == .receive || c.kind == .dig || c.kind == .set, uses(.block) < Hint.enough {
+            return ControlTip(aimLabel: "\(aimSide) READ HITTER", items: [TipItem(id: "jump", text: "\(actSide) TAP TO BLOCK", active: false)])
+        }
+        return nil
     }
 
-    /// Between a hint and its thumb's ring.
-    private static let hintGap: CGFloat = 4
+    /// Projected trajectory curve on the court so the player sees spin, curve, float, tip, power
+    /// tip, or down ball immediately without reading or looking at their thumbs.
+    private func shotArc(_ s: GameState, _ choice: ActionPad.Choice?, view: ScreenProjector?) -> ShotArc? {
+        guard let view, let w = ownership.next, s.phase == .rally,
+              let side = ownership.localSide, let c = choice,
+              c.contact == w.id, c.kind == w.kind, let aim = c.aim else { return nil }
+        guard w.kind == .serve || w.kind == .attack || (w.kind == .set && c.dump) else { return nil }
+        let from: Vec3
+        if w.kind == .serve {
+            guard let server = w.athlete, let m = s.motion[server] else { return nil }
+            let c = SceneMapping.tossContact(m.pos, team: side, game: s.settings.gameType)
+            from = Vec3(x: c.x, y: c.y, z: c.z)
+        } else if let b = s.ball {
+            let contact = Double(s.slow.tick(atStep: w.contactStep)) * Tuning.dt
+            from = b.position(at: min(contact, b.endTime))
+        } else if let hitter = w.athlete, let m = s.motion[hitter] {
+            from = m.pos.atHeight(s.settings.gameType.netHeight + 0.5)
+        } else {
+            return nil
+        }
+        let shot = aim.shot
+        let clearance = s.settings.gameType.netHeight + Tuning.netClearanceMargin
+        let (duration, curve, wobble): (Double, Vec3, Float) = switch w.kind {
+        case .serve:
+            switch shot {
+            case .power: (0.85, Vec3(x: 0, y: Tuning.topspinServeCurve, z: 0), 0)
+            case .curveLeft: (0.95, Vec3(x: 0, y: 0, z: side.dir * Tuning.serveCurveMeters), 0)
+            case .curveRight: (0.95, Vec3(x: 0, y: 0, z: -side.dir * Tuning.serveCurveMeters), 0)
+            case .float, .tip: (1.05, Vec3(x: 0, y: 0, z: 0), side.dir * Tuning.floatServeWobble)
+            default: (0.9, Vec3(x: 0, y: 0, z: 0), 0)
+            }
+        case .attack, .set:
+            switch shot {
+            case .tip: (Tuning.tipDuration, Vec3(x: 0, y: 0, z: 0), 0)
+            case .powerTip: (Tuning.powerTipDuration(s.settings.gameType), Vec3(x: 0, y: 0, z: 0), 0)
+            case .downBall: (Tuning.downBallDuration, Vec3(x: 0, y: Tuning.downBallTopspin, z: 0), 0)
+            default: (Tuning.attackDuration, Vec3(x: 0, y: 0, z: 0), 0)
+            }
+        default:
+            (0.6, Vec3(x: 0, y: 0, z: 0), 0)
+        }
+        let flight = Flight.makeClearing(from: from, to: aim.spot.atHeight(0.05), duration: duration, startTime: 0,
+                                         netClearance: clearance, curve: curve, wobble: wobble)
+        let steps = 16
+        var pts: [CGPoint] = []
+        pts.reserveCapacity(steps + 1)
+        for i in 0...steps {
+            let t = flight.duration * Double(i) / Double(steps)
+            if let p = view.point(flight.position(at: t)) { pts.append(p) }
+        }
+        guard pts.count >= 2 else { return nil }
+        return ShotArc(points: pts, shot: shot, dump: c.dump, active: c.actionDown || c.pushed)
+    }
 
     /// The GOOD-or-better uses of a touch so far.
     private func uses(_ kind: TouchKind) -> Int {
@@ -672,7 +793,7 @@ final class HUDModel {
     }
 
     private func countGoodUse(_ kind: TouchKind) {
-        guard Hint.word(kind, .power) != nil, uses(kind) < Hint.enough else { return }
+        guard uses(kind) < Hint.enough else { return }
         goodUses[kind] = uses(kind) + 1
         if let defaults { FeelSettings.countGoodUse(kind, in: defaults) }
     }
@@ -682,7 +803,7 @@ final class HUDModel {
 
     /// The rings under the thumbs on the glass, and of those just lifted.
     private func thumbRings(_ f: Frame) -> [ThumbRing] {
-        [PadThumb.power, .soft].compactMap { thumb in
+        [PadThumb.aim, .action].compactMap { thumb in
             if let stick = f.sticks[thumb] {
                 return ThumbRing(thumb: thumb, center: stick.center, direction: stick.push.direction, opacity: 1)
             }

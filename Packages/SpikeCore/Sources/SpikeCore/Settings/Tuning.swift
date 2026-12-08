@@ -175,18 +175,36 @@ extension Tuning {
     /// A roll shot: a little harder than a tip, and longer in the air.
     public static let rollPower: Float = 0.2
     public static let rollDuration: Double = 0.85
+    /// A power tip: firm push over and past the block, quicker and deeper than a soft tip.
+    public static let powerTipPower: Float = 0.34
+    public static func powerTipDuration(_ game: GameType) -> Double { game == .mens ? 0.79 : 0.71 }
+    public static let powerTipDepth: Float = 5.6
+    /// A down ball: controlled topspin swing—safer against blocks and lower error risk.
+    public static let downBallPowerShare: Float = 0.72
+    public static let downBallDuration: Double = 0.52
+    public static let downBallTopspin: Float = 0.45
+    public static let downBallBlockShare: Float = 0.55
+    public static let downBallErrorShare: Float = 0.35
+    /// Serve spin and float movement.
+    public static let topspinServeCurve: Float = 0.38
+    public static let serveCurveMeters: Float = 1.05
+    public static let curveServePower: Float = 0.68
+    public static let curveServeMinQuality: Float = 0.38
+    public static let curveServeFooled: Double = 0.08
+    public static let floatServeWobble: Float = 0.45
+    public static let floatServeFooled: Double = 0.11
     /// The deepest a human's tip and roll land.
     public static let tipDepth: Float = 3
     public static let rollDepth: Float = 6
-    /// A human's tip or roll by how it was timed: the share of its usual
+    /// A human's tip, power tip or roll by how it was timed: the share of its usual
     /// flight it takes, and how much longer the diggers take to read it, give
     /// or take half. A dump and an AI's tip fool nobody.
     public static func softShot(_ g: Grade) -> (flight: Double, fooled: Double) {
         switch g {
-        case .perfect: (0.88, 0.33)
-        case .good: (0.88, 0.26)
-        case .early, .late: (1, 0.1)
-        case .wayEarly, .wayLate, .miss: (1, 0)
+        case .perfect: (0.97, 0.16)
+        case .good: (1.04, 0.07)
+        case .early, .late: (1.14, 0.0)
+        case .wayEarly, .wayLate, .miss: (1.14, 0)
         }
     }
     /// A tool is swung this share as hard as a kill, flies this long, and is

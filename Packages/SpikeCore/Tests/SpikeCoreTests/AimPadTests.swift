@@ -34,7 +34,7 @@ private func front(_ p: Position, _ s: GameState, _ side: TeamSide = .home) -> A
     let s = GameState(settings: MatchSettings())
     // From behind your team, facing the net: forward is dir on x, and left is forward × up.
     let forward = Vec2(x: side.dir, z: 0), left = Vec2(x: 0, z: -side.dir)
-    func spot(_ kind: TouchKind, _ thumb: PadThumb, _ d: PadDirection) -> Vec2 { AimPad.aim(kind, thumb, d, side: side, s)!.spot }
+    func spot(_ kind: TouchKind, _ shot: Shot, _ d: PadDirection) -> Vec2 { AimPad.aim(kind, shot: shot, d, side: side, s)!.spot }
     func past(_ v: Vec2) -> Float { v.x * forward.x + v.z * forward.z }
     func leftOf(_ v: Vec2) -> Float { v.x * left.x + v.z * left.z }
     for kind in [TouchKind.serve, .attack] {
@@ -52,56 +52,60 @@ private func front(_ p: Position, _ s: GameState, _ side: TeamSide = .home) -> A
         }
         #expect(spot(kind, .power, .left) == spot(kind, .power, .downLeft))
         #expect(abs(leftOf(spot(kind, .power, .down))) < 1 && past(spot(kind, .power, .down)) < 6)
-        #expect(AimPad.aim(kind, .power, .up, side: side, s)?.shot == .power)
+        #expect(AimPad.aim(kind, shot: .power, .up, side: side, s)?.shot == .power)
     }
-    // A soft serve is a float to the same zones.
-    for d in PadDirection.allCases {
-        #expect(spot(.serve, .soft, d) == spot(.serve, .power, d))
-        #expect(AimPad.aim(.serve, .soft, d, side: side, s)!.shot != .power)
+    // Every serve shot aims at the same court zones and keeps its shot type.
+    for shot in [Shot.curveLeft, .curveRight, .float] {
+        for d in PadDirection.allCases {
+            #expect(spot(.serve, shot, d) == spot(.serve, .power, d))
+            #expect(AimPad.aim(.serve, shot: shot, d, side: side, s)?.shot == shot)
+        }
     }
-    // Soft attacks: a roll over the block on the up-diagonals, a tip sideways, a tool down.
-    for (d, sign) in [(PadDirection.upLeft, Float(1)), (.upRight, -1)] {
-        #expect(AimPad.aim(.attack, .soft, d, side: side, s)?.shot == .roll)
-        #expect((3.5...6.5).contains(past(spot(.attack, .soft, d))) && leftOf(spot(.attack, .soft, d)) * sign > 1.5)
+    // Right-thumb shot maps.
+    #expect(AimPad.serveShot(nil) == .power && AimPad.serveShot(.up) == .power)
+    #expect(AimPad.serveShot(.left) == .curveLeft && AimPad.serveShot(.right) == .curveRight && AimPad.serveShot(.down) == .float)
+    #expect(AimPad.attackShot(nil) == .power && AimPad.attackShot(.up) == .powerTip && AimPad.attackShot(.down) == .tip)
+    #expect(AimPad.attackShot(.left) == .downBall && AimPad.attackShot(.right) == .downBall)
+    // Attack variations: powerTip reaches mid-deep court, tip stays short behind the block, downBall covers full court.
+    for d in [PadDirection.upLeft, .up, .upRight] {
+        #expect((4.5...6.5).contains(past(spot(.attack, .powerTip, d))))
+        #expect(past(spot(.attack, .tip, d)) < Tuning.tipDepth)
+        #expect(spot(.attack, .downBall, d) == spot(.attack, .power, d))
     }
-    for (d, sign) in [(PadDirection.left, Float(1)), (.right, -1)] {
-        #expect(AimPad.aim(.attack, .soft, d, side: side, s)?.shot == .tip)
-        #expect(past(spot(.attack, .soft, d)) < 2.4 && leftOf(spot(.attack, .soft, d)) * sign > 1.5)
-    }
-    #expect(AimPad.aim(.attack, .soft, .up, side: side, s)?.shot == .tip)
-    for d in [PadDirection.down, .downLeft, .downRight] { #expect(AimPad.aim(.attack, .soft, d, side: side, s)?.shot == .tool) }
     // Dumps: short across the front, and the deep corners.
     for (d, sign) in [(PadDirection.left, Float(1)), (.up, 0), (.right, -1)] {
-        #expect(past(spot(.set, .soft, d)) < 2.6)
-        #expect(sign == 0 ? leftOf(spot(.set, .soft, d)) == 0 : leftOf(spot(.set, .soft, d)) * sign > 1.5)
+        #expect(past(spot(.set, .tip, d)) < 2.6)
+        #expect(sign == 0 ? leftOf(spot(.set, .tip, d)) == 0 : leftOf(spot(.set, .tip, d)) * sign > 1.5)
     }
-    #expect(past(spot(.set, .soft, .upLeft)) > 6.5 && leftOf(spot(.set, .soft, .upLeft)) > 2)
-    #expect(past(spot(.set, .soft, .upRight)) > 6.5 && leftOf(spot(.set, .soft, .upRight)) < -2)
+    #expect(past(spot(.set, .tip, .upLeft)) > 6.5 && leftOf(spot(.set, .tip, .upLeft)) > 2)
+    #expect(past(spot(.set, .tip, .upRight)) > 6.5 && leftOf(spot(.set, .tip, .upRight)) < -2)
     // No push is AutoAim's, and a set, pass or block isn't aimed at the floor.
-    #expect(AimPad.aim(.attack, .power, nil, side: side, s) == nil && AimPad.aim(.attack, .soft, nil, side: side, s) == nil)
-    for kind in [TouchKind.receive, .dig, .block] { #expect(AimPad.aim(kind, .power, .up, side: side, s) == nil) }
-    #expect(AimPad.aim(.set, .power, .up, side: side, s) == nil)
-    #expect(AimPad.zones(.set, .power, side: side, s).isEmpty && AimPad.zones(.block, .soft, side: side, s).isEmpty)
+    #expect(AimPad.aim(.attack, shot: .power, nil, side: side, s) == nil && AimPad.aim(.attack, shot: .tip, nil, side: side, s) == nil)
+    for kind in [TouchKind.receive, .dig, .block] { #expect(AimPad.aim(kind, shot: .power, .up, side: side, s) == nil) }
+    #expect(AimPad.aim(.set, shot: .power, .up, side: side, s) == nil)
+    #expect(AimPad.zones(.set, shot: .power, side: side, s).isEmpty && AimPad.zones(.block, shot: .tip, side: side, s).isEmpty)
 }
 
 @Test func zonesCoverTheirCourt() {
     for side in TeamSide.allCases {
         for s in [GameState(settings: MatchSettings()), settingState(side)] {
-            for (kind, thumb) in [(TouchKind.serve, PadThumb.power), (.serve, .soft), (.attack, .power), (.attack, .soft), (.set, .soft)] {
-                let zones = AimPad.zones(kind, thumb, side: side, s)
+            for (kind, shot) in [(TouchKind.serve, Shot.power), (.serve, .float), (.serve, .curveLeft),
+                                 (.attack, .power), (.attack, .powerTip), (.attack, .tip), (.attack, .downBall),
+                                 (.set, .tip)] {
+                let zones = AimPad.zones(kind, shot: shot, side: side, s)
                 #expect(zones.count == 6)
                 for (d, aim) in zones {
-                    #expect(AimPad.aim(kind, thumb, d, side: side, s) == aim)
+                    #expect(AimPad.aim(kind, shot: shot, d, side: side, s) == aim)
                     let p = LocalFrame.toLocal(aim.spot, team: side.other)
-                    #expect(p.d > 0.3 && p.d < Court.halfLength && abs(p.l) < Court.halfWidth, "\(kind) \(thumb) \(d) \(p)")
+                    #expect(p.d > 0.3 && p.d < Court.halfLength && abs(p.l) < Court.halfWidth, "\(kind) \(shot) \(d) \(p)")
                 }
                 // Every push lights one of them.
                 for d in PadDirection.allCases {
-                    #expect(zones.contains { $0.1 == AimPad.aim(kind, thumb, d, side: side, s) })
+                    #expect(zones.contains { $0.1 == AimPad.aim(kind, shot: shot, d, side: side, s) })
                 }
             }
             // The power zones leave nowhere past their 3 m line more than 2.6 m away.
-            let spots = AimPad.zones(.attack, .power, side: side, s).map { LocalFrame.toLocal($0.1.spot, team: side.other) }
+            let spots = AimPad.zones(.attack, shot: .power, side: side, s).map { LocalFrame.toLocal($0.1.spot, team: side.other) }
             var farthest: Float = 0
             for i in 0...60 {
                 for j in 0...90 {
@@ -265,22 +269,21 @@ private func front(_ p: Position, _ s: GameState, _ side: TeamSide = .home) -> A
         // The same answer on every step of the flight, whatever anyone does, and no dice rolled.
         var s = start
         let id = s.pending!.id
-        let power = AutoAim.aim(id, .attack, .power, s), soft = AutoAim.aim(id, .attack, .soft, s)
-        #expect(power?.shot == .power && soft?.shot == .tip)
+        let power = AutoAim.aim(id, .attack, shot: .power, s), tip = AutoAim.aim(id, .attack, shot: .tip, s)
+        #expect(power?.shot == .power && tip?.shot == .tip)
         spots.insert(Vec2Key(power!.spot))
-        // One of the zones that can be lit, and the soft one is what a push up means.
-        #expect(AimPad.zones(.attack, .power, side: .home, s).contains { $0.1 == power })
-        #expect(AimPad.aim(.attack, .soft, .up, side: .home, s) == soft)
+        // One of the zones that can be lit.
+        #expect(AimPad.zones(.attack, shot: .power, side: .home, s).contains { $0.1 == power })
         while s.pending?.id == id, s.tick < start.pending!.tick {
             let rng = s.rng
-            #expect(AutoAim.aim(id, .attack, .power, s) == power && AutoAim.aim(id, .attack, .soft, s) == soft)
+            #expect(AutoAim.aim(id, .attack, shot: .power, s) == power && AutoAim.aim(id, .attack, shot: .tip, s) == tip)
             #expect(s.rng == rng)
             _ = step(&s, inputs: [])
         }
         // Nothing for a contact that isn't coming, or one that isn't aimed.
-        #expect(AutoAim.aim(ContactID(raw: 9999), .attack, .power, start) == nil)
-        #expect(AutoAim.aim(id, .serve, .power, start) == nil && AutoAim.hitter(id, start) == nil)
-        for kind in [TouchKind.receive, .dig, .block] { #expect(AutoAim.aim(id, kind, .power, start) == nil) }
+        #expect(AutoAim.aim(ContactID(raw: 9999), .attack, shot: .power, start) == nil)
+        #expect(AutoAim.aim(id, .serve, shot: .power, start) == nil && AutoAim.hitter(id, start) == nil)
+        for kind in [TouchKind.receive, .dig, .block] { #expect(AutoAim.aim(id, kind, shot: .power, start) == nil) }
     }
     #expect(spots.count >= 3)
 }
@@ -298,16 +301,16 @@ private struct Vec2Key: Hashable {
         let id = ContactID(raw: raw)
         s.pending!.id = id
         s.pending!.kind = .attack
-        power.insert(Vec2Key(AutoAim.aim(id, .attack, .power, s)!.spot))
-        soft.insert(Vec2Key(AutoAim.aim(id, .attack, .soft, s)!.spot))
+        power.insert(Vec2Key(AutoAim.aim(id, .attack, shot: .power, s)!.spot))
+        soft.insert(Vec2Key(AutoAim.aim(id, .attack, shot: .tip, s)!.spot))
         s.pending!.kind = .set
-        let dump = AutoAim.aim(id, .set, .soft, s)!
-        #expect(AimPad.aim(.set, .soft, .down, side: .home, s) == dump)
-        #expect(AutoAim.aim(id, .set, .power, s) == nil)
+        let dump = AutoAim.aim(id, .set, shot: .tip, s)!
+        #expect(AimPad.aim(.set, shot: .tip, .down, side: .home, s) == dump)
+        #expect(AutoAim.aim(id, .set, shot: .power, s) == nil)
         dumps.insert(Vec2Key(dump.spot))
         s.pending!.kind = .serve
-        let jump = AutoAim.aim(id, .serve, .power, s)!, float = AutoAim.aim(id, .serve, .soft, s)!
-        #expect(jump.shot == .power && float.shot != .power && jump.spot == float.spot)
+        let jump = AutoAim.aim(id, .serve, shot: .power, s)!, float = AutoAim.aim(id, .serve, shot: .float, s)!
+        #expect(jump.shot == .power && float.shot == .float && jump.spot == float.spot)
         serves.insert(Vec2Key(jump.spot))
         // Short, on their court.
         for aim in [dump] {
@@ -315,15 +318,15 @@ private struct Vec2Key: Hashable {
             #expect(p.d > 0.5 && p.d < 3 && abs(p.l) < 4.2)
         }
     }
-    #expect(power.count >= 4 && serves.count == 6 && soft.count > 50 && dumps.count > 50)
+    #expect(power.count >= 4 && serves.count == 6 && soft.count >= 4 && dumps.count > 50)
     // Another match's contact with the same number gets its own.
     var other = s
     other.settings.seed &+= 1
     let a = (UInt32(1)...60).map { raw -> Vec2 in
-        s.pending!.id = ContactID(raw: raw); return AutoAim.aim(s.pending!.id, .serve, .power, s)!.spot
+        s.pending!.id = ContactID(raw: raw); return AutoAim.aim(s.pending!.id, .serve, shot: .power, s)!.spot
     }
     let b = (UInt32(1)...60).map { raw -> Vec2 in
-        other.pending!.id = ContactID(raw: raw); return AutoAim.aim(other.pending!.id, .serve, .power, other)!.spot
+        other.pending!.id = ContactID(raw: raw); return AutoAim.aim(other.pending!.id, .serve, shot: .power, other)!.spot
     }
     #expect(a != b)
 }

@@ -113,7 +113,7 @@ jobs:
   app-dev:
     name: SpikeJam build and tests (iOS Simulator)
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - run: xcodebuild -version

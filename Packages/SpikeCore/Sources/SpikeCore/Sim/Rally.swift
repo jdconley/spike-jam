@@ -73,8 +73,29 @@ enum Rally {
             }
             return
         }
+        var serveCurve = Vec3(x: 0, y: 0, z: 0)
+        var serveWobble: Float = 0
+        var serveFooled: Double?
+        if let play {
+            switch play.shot {
+            case .power:
+                serveCurve = Vec3(x: 0, y: Tuning.topspinServeCurve, z: 0)
+            case .curveLeft:
+                serveCurve = Vec3(x: 0, y: 0, z: team.dir * Tuning.serveCurveMeters)
+                serveFooled = Tuning.curveServeFooled
+            case .curveRight:
+                serveCurve = Vec3(x: 0, y: 0, z: -team.dir * Tuning.serveCurveMeters)
+                serveFooled = Tuning.curveServeFooled
+            case .float, .tip:
+                serveWobble = Tuning.floatServeWobble * (s.rng.chance(0.5) ? 1 : -1)
+                serveFooled = Tuning.floatServeFooled
+            default:
+                break
+            }
+        }
         incoming(.receive, to: team.other, spot: r.target!.xz, from: from, duration: duration, dropReason: .ace,
-                 quality: 1 - r.quality, power: r.power, &s, &events)
+                 quality: 1 - r.quality, power: r.power, curve: serveCurve, wobble: serveWobble, fooled: serveFooled,
+                 &s, &events)
     }
 
     // MARK: Touches
@@ -331,17 +352,20 @@ enum Rally {
         let r = touch(.attack, hitter, &s, src, quality: setQuality, power: 0, slack: 1, blockers: aligned, play: play)
         events.append(.touched(.attack, hitter, quality: r.quality))
         let shot: Shot = call == .dump ? .tip : play?.shot ?? (r.tip ? .tip : .power)
-        let soft = shot == .tip || shot == .roll
+        let soft = shot == .tip || shot == .roll || shot == .powerTip
         s.notes.swing = Swing(hitter: hitter, shot: shot, isDump: call == .dump)
         let power = call == .dump ? Tuning.tipPower : r.power
-        // How a human's tip or roll fools the defense; nil for anything else.
+        // How a human's tip, power tip or roll fools the defense; nil for anything else.
         let fooling = play.flatMap { soft && call != .dump ? Tuning.softShot($0.grade) : nil }
         var flight = switch shot {
         case .tip: Tuning.tipDuration
+        case .powerTip: Tuning.powerTipDuration(s.settings.gameType)
         case .roll: Tuning.rollDuration
+        case .downBall: Tuning.downBallDuration
         case .tool: Tuning.toolDuration
-        case .power: Tuning.attackDuration * Double(1.25 - 0.5 * power)
+        case .power, .curveLeft, .curveRight, .float: Tuning.attackDuration * Double(1.25 - 0.5 * power)
         }
+        let attackCurve = shot == .downBall ? Vec3(x: 0, y: Tuning.downBallTopspin, z: 0) : Vec3(x: 0, y: 0, z: 0)
         // An on-fire hitter's swing is faster.
         if !soft && OnFire.isOnFire(hitter, s) { flight /= Tuning.fireAttackSpeed }
         // A human's soft shot is as slow in every game.
@@ -361,7 +385,8 @@ enum Rally {
         let spot = r.target?.xz ?? attackTarget(&s, hitter: hitter, from: from, quality: r.quality, soft: soft)
         let playable = 1 - r.quality
         var (ball, after) = aim(.dig, to: defending, spot: spot, from: from, duration: duration, dropReason: .kill,
-                                quality: shot == .tool ? max(playable, Tuning.toolPlayable) : playable, power: power, &s,
+                                quality: shot == .tool ? max(playable, Tuning.toolPlayable) : playable, power: power,
+                                curve: attackCurve, &s,
                                 fooled: fooling.map { $0.fooled * Double(s.rng.float(in: 0.5...1.5)) })
         if shot == .tool {
             // Swung at the hands: if they aren't there it often sails out,
@@ -464,7 +489,9 @@ enum Rally {
                                    game: s.settings.gameType)
             if cover > 0 { covers.append((id, cover)) }
         }
-        var chance = touchChance(covers.map(\.cover), attackQuality: 1 - c.quality, tip: c.power < 0.3)
+        let isSoft = c.power < 0.3 || s.notes.swing?.shot == .powerTip
+        var chance = touchChance(covers.map(\.cover), attackQuality: 1 - c.quality, tip: isSoft)
+        if s.notes.swing?.shot == .downBall { chance *= Tuning.downBallBlockShare }
         if tool != nil {
             covers = toolBlock(covers, c, s)
             chance = covers.isEmpty ? 0 : 1
@@ -619,9 +646,10 @@ enum Rally {
     /// there in time, it drops for `dropReason`.
     static func incoming(_ kind: TouchKind, to team: TeamSide, spot: Vec2, from: Vec3, duration: Double,
                          dropReason: PointReason, quality: Float = 0.5, power: Float = 0.5,
+                         curve: Vec3 = Vec3(x: 0, y: 0, z: 0), wobble: Float = 0, fooled: Double? = nil,
                          _ s: inout GameState, _ events: inout [GameEvent]) {
         let (ball, next) = aim(kind, to: team, spot: spot, from: from, duration: duration, dropReason: dropReason,
-                               quality: quality, power: power, &s)
+                               quality: quality, power: power, curve: curve, wobble: wobble, &s, fooled: fooled)
         launch(&s, ball)
         s.pending = next
         if next.kind == nil { events.append(.outOfReach(kind, team: team)) }
@@ -633,15 +661,16 @@ enum Rally {
     /// that `fooled` the defense has them that many seconds later to move, and
     /// the setter in on it.
     static func aim(_ kind: TouchKind, to team: TeamSide, spot: Vec2, from: Vec3, duration: Double, dropReason: PointReason,
-                    quality: Float, power: Float, _ s: inout GameState, fooled: Double? = nil) -> (Flight, PendingContact) {
+                    quality: Float, power: Float, curve: Vec3 = Vec3(x: 0, y: 0, z: 0), wobble: Float = 0,
+                    _ s: inout GameState, fooled: Double? = nil) -> (Flight, PendingContact) {
         let clearance = s.settings.gameType.netHeight + Tuning.netClearanceMargin
         let reachable = Flight.makeClearing(from: from, to: spot.atHeight(Tuning.passContactHeight), duration: clamp(duration),
-                                            startTime: s.time, netClearance: clearance)
+                                            startTime: s.time, netClearance: clearance, curve: curve, wobble: wobble)
         let tick = contactTick(s, reachable)
         let reach = kind == .receive ? Tuning.passReach : Tuning.digReach
         let reaction = ticks(kind == .receive ? Tuning.receiveReaction : Tuning.digReaction) + ticks(fooled ?? 0)
         if let (who, eta, runnerUp) = quickestToBall(s, team, spot, reach: reach, contactTick: tick - reaction,
-                                                     setterToo: fooled != nil) {
+                                                     setterToo: kind == .dig && fooled != nil) {
             let confused = kind == .receive && runnerUp.map { $0 - eta <= ticks(Tuning.confusionWindow) } == true
                 && s.rng.unit() < Tuning.confusionChance
             if !confused {
@@ -651,7 +680,7 @@ enum Rally {
             }
         }
         let drop = Flight.makeClearing(from: from, to: spot.atHeight(0), duration: clamp(duration), startTime: s.time,
-                                       netClearance: clearance)
+                                       netClearance: clearance, curve: curve, wobble: wobble)
         return (drop, PendingContact(kind: nil, team: team.other, athlete: nil, tick: contactTick(s, drop), reason: dropReason))
     }
 

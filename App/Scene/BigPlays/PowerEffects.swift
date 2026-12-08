@@ -299,10 +299,30 @@ final class ConfettiEffect: PooledEffect {
 
     private func post(_ i: Int) -> SIMD3<Float> { [0, stage.netHeight + 0.15, i == 0 ? -5.5 : 5.5] }
 
+    private var camShift: SIMD3<Float> = .zero
+
+    override func begin() {
+        let up = stage.up, near = min(stage.spot.x * up, 0)
+        let base = SIMD3<Float>(up * (near - 8.2), 3.3, stage.spot.z * 0.3)
+        let players = stage.people()
+        let spot = stage.spot + [0, SceneMapping.ballRadius, 0]
+        var best = Float.infinity
+        for dy in [Float(0), 0.9, 1.8] {
+            for dz in [Float(0), -1.8, 1.8, -3.2, 3.2] {
+                let shift = SIMD3<Float>(0, dy, dz)
+                let p = base + shift
+                let cost = BigPlayCamera.blocked(p, spot, players) * 4 + BigPlayCamera.blocked(p, stage.ball, players) * 2
+                    + dy * 0.15 + abs(dz) * 0.05
+                if cost < best { (best, camShift) = (cost, shift) }
+            }
+        }
+    }
+
     /// Wide, from your side, with both posts in it.
     override func camera(_ u: Double) -> CameraShot? {
         let up = stage.up, near = min(stage.spot.x * up, 0)
-        let shot = CameraShot(position: [up * (near - 8.2), 3.3 - 0.4 * Float(u), stage.spot.z * 0.3], target: [up * 1.2, 1.5, stage.spot.z * 0.12], fov: 34)
+        let shot = CameraShot(position: [up * (near - 8.2), 3.3 - 0.4 * Float(u), stage.spot.z * 0.3] + camShift,
+                              target: [up * 1.2, 1.5, stage.spot.z * 0.12], fov: 34)
         stage.keep(stage.anchor, stage.anchor + [0, 0.3, 0], post(0) + [0, 0.9, 0], post(1) + [0, 0.9, 0])
         return shot.fitting(stage.kept, aspect: stage.aspect, edge: 0.8, top: 0.75, bottom: 0.78, maxFov: 64)
     }

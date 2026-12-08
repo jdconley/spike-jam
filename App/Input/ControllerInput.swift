@@ -4,22 +4,34 @@ import GameController
 import QuartzCore
 import SpikeCore
 
-/// A game controller (thumb controls spec §1, radial huddle design). In a rally the right trigger
-/// or A is the power thumb, the left trigger or X the soft one, and the left stick or d-pad is
-/// their push, feeding the same `ActionPad` as the screen. In the huddle the pad drives the ring:
-/// the stick moves a highlight between your players and A opens their ring; with it open the stick
-/// picks a slice, A takes it and B closes it; Y toggles following the ball; Start (Menu) is READY. Any
-/// button that is a thumb skips an argument with the referee.
+/// A game controller mapped to the twin-thumb `ActionPad`:
+/// - Left stick / d-pad continuously drives `.aim` (8-way aim / hitter / read).
+/// - Right stick drives `.action`'s 4-way shot selection; A or Right Trigger presses/releases
+///   `.action`.
+/// - Face-button / Left-Trigger shortcuts also press `.action` with a fixed shot direction:
+///   X = down (float / tip / dump), Y = up (topspin / power tip), B = right (curve right / down
+///   ball), Left Trigger = left (curve left / down ball).
+/// In the huddle, the left stick moves the highlight, A opens/picks, B closes, Y toggles follow
+/// the ball, and Start (Menu) is READY.
 @MainActor
 final class ControllerInput {
-    /// A button that is a thumb.
+    /// A button that presses the action thumb, optionally with a fixed shot direction.
     enum Button {
-        case a, x, rightTrigger, leftTrigger
+        case a, x, y, b, rightTrigger, leftTrigger
 
-        var thumb: PadThumb { self == .a || self == .rightTrigger ? .power : .soft }
+        /// Preset shot direction for shortcut buttons; nil uses the right stick's direction.
+        var presetDirection: PadDirection? {
+            switch self {
+            case .a, .rightTrigger: nil
+            case .x: .down
+            case .y: .up
+            case .b: .right
+            case .leftTrigger: .left
+            }
+        }
     }
 
-    /// How far the stick tilts before it's a push, of 1.
+    /// How far a stick tilts before it's a push, of 1.
     static let deadZone = 0.4
 
     /// A trigger is down at this pull, and up at that one: never chattering in between.
@@ -39,13 +51,16 @@ final class ControllerInput {
     /// The left stick, screen-down positive.
     private var stick: CGPoint = .zero
     private var dpad: CGPoint = .zero
-    private var push = PadPush(deadZone: ControllerInput.deadZone)
-    /// When the push last changed.
-    private var pushTime = 0.0
+    private var aimPush = PadPush(deadZone: ControllerInput.deadZone)
+    private var aimDown = false
+    /// The right stick, screen-down positive (4-way shot selection).
+    private var rightStick: CGPoint = .zero
+    private var actionPush = PadPush(deadZone: ControllerInput.deadZone, fourWay: true)
+    private var actionPushTime = 0.0
     /// The triggers pulled, paused or not.
     private var pulled: Set<Button> = []
-    /// The buttons down, as thumbs.
-    private var held: Set<Button> = []
+    /// The action buttons currently held down (newest last).
+    private var held: [Button] = []
     private var observers: [NSObjectProtocol] = []
 
     init(pad: ActionPad, hud: HUDModel) {
@@ -78,8 +93,14 @@ final class ControllerInput {
 
     /// Lets go of the thumbs without acting (the match paused).
     func letGo() {
-        for b in held { pad.cancel(b.thumb) }
-        held = []
+        if aimDown {
+            pad.cancel(.aim)
+            aimDown = false
+        }
+        if !held.isEmpty {
+            pad.cancel(.action)
+            held = []
+        }
     }
 
     /// Controller `id` isn't there any more: what it held never comes up. Nothing happens to a press
@@ -91,7 +112,9 @@ final class ControllerInput {
         pulled = []
         stick = .zero
         dpad = .zero
-        push = PadPush(deadZone: Self.deadZone)
+        rightStick = .zero
+        aimPush = PadPush(deadZone: Self.deadZone)
+        actionPush = PadPush(deadZone: Self.deadZone, fourWay: true)
     }
 
     /// Reads where the sticks and triggers are, while presses don't count: the app may have missed
@@ -104,6 +127,7 @@ final class ControllerInput {
         trigger(.leftTrigger, Double(g.leftTrigger.value), at: t, from: id)
         moved(stick: Self.point(g.leftThumbstick.xAxis.value, g.leftThumbstick.yAxis.value), at: t, from: id)
         moved(dpad: Self.point(g.dpad.xAxis.value, g.dpad.yAxis.value), at: t, from: id)
+        moved(rightStick: Self.point(g.rightThumbstick.xAxis.value, g.rightThumbstick.yAxis.value), at: t, from: id)
     }
 
     private static func point(_ x: Float, _ y: Float) -> CGPoint { CGPoint(x: CGFloat(x), y: CGFloat(-y)) }
@@ -113,7 +137,7 @@ final class ControllerInput {
     private func attach(_ c: GCController) {
         guard let g = c.extendedGamepad else { return }
         let id = ObjectIdentifier(c)
-        for (input, button) in [(g.buttonA, Button.a), (g.buttonX, .x)] {
+        for (input, button) in [(g.buttonA, Button.a), (g.buttonX, .x), (g.buttonY, .y), (g.buttonB, .b)] {
             input.pressedChangedHandler = { [weak self] _, _, pressed in
                 MainActor.assumeIsolated { self?.button(button, pressed, at: CACurrentMediaTime(), from: id) }
             }
@@ -129,11 +153,8 @@ final class ControllerInput {
         g.dpad.valueChangedHandler = { [weak self] _, x, y in
             MainActor.assumeIsolated { self?.moved(dpad: Self.point(x, y), at: CACurrentMediaTime(), from: id) }
         }
-        g.buttonB.pressedChangedHandler = { [weak self] _, _, pressed in
-            MainActor.assumeIsolated { self?.huddle(pressed) { $0.controllerB() } }
-        }
-        g.buttonY.pressedChangedHandler = { [weak self] _, _, pressed in
-            MainActor.assumeIsolated { self?.huddle(pressed) { $0.controllerY() } }
+        g.rightThumbstick.valueChangedHandler = { [weak self] _, x, y in
+            MainActor.assumeIsolated { self?.moved(rightStick: Self.point(x, y), at: CACurrentMediaTime(), from: id) }
         }
         g.buttonMenu.pressedChangedHandler = { [weak self] _, _, pressed in
             MainActor.assumeIsolated { self?.huddle(pressed) { $0.controllerStart() } }
@@ -166,24 +187,43 @@ final class ControllerInput {
 
     func button(_ b: Button, _ pressed: Bool, at t: Double, from id: ObjectIdentifier) {
         guard takes(id, over: pressed) else { return }
-        let thumb = b.thumb
         if pressed {
             guard !isPaused() else { return }
             if skipArgument() { return }
-            // In the huddle, A is the ring's and the others do nothing.
+            // In the huddle, A/B/Y drive the radial ring.
             if hud.huddle != nil {
-                if b == .a { hud.controllerA() }
+                switch b {
+                case .a: hud.controllerA()
+                case .b: hud.controllerB()
+                case .y: hud.controllerY()
+                default: break
+                }
                 return
             }
             guard !pad.isFrozen else { return }
-            let first = !held.contains { $0.thumb == thumb }
-            held.insert(b)
-            guard first else { return }
-            pad.down(thumb, at: t)
-            // The stick may already be over: it has pushed since then.
-            if let d = push.direction { pad.push(thumb, d, at: pushTime) }
-        } else if held.remove(b) != nil, !held.contains(where: { $0.thumb == thumb }) {
-            pad.up(thumb, at: t)
+            let wasEmpty = held.isEmpty
+            held.removeAll { $0 == b }
+            held.append(b)
+            if wasEmpty {
+                pad.down(.action, at: t)
+            }
+            if let preset = b.presetDirection {
+                // Preset takes effect immediately as if held since before the press.
+                pad.push(.action, preset, at: t - ActionPad.liftLock)
+            } else if let d = actionPush.direction {
+                pad.push(.action, d, at: actionPushTime)
+            } else {
+                pad.push(.action, nil, at: t - ActionPad.liftLock)
+            }
+        } else {
+            let wasPresent = held.contains(b)
+            held.removeAll { $0 == b }
+            guard wasPresent else { return }
+            if held.isEmpty {
+                pad.up(.action, at: t)
+            } else if let remaining = held.last {
+                pad.push(.action, remaining.presetDirection ?? actionPush.direction, at: t)
+            }
         }
     }
 
@@ -191,21 +231,41 @@ final class ControllerInput {
     func moved(stick v: CGPoint, at t: Double, from id: ObjectIdentifier) {
         guard takes(id, over: hypot(v.x, v.y) > Self.deadZone) else { return }
         stick = v
-        pushed(at: t)
+        aimMoved(at: t)
     }
 
     func moved(dpad v: CGPoint, at t: Double, from id: ObjectIdentifier) {
         guard takes(id, over: v != .zero) else { return }
         dpad = v
-        pushed(at: t)
+        aimMoved(at: t)
     }
 
-    /// The d-pad's push, else the stick's, to every thumb down.
-    private func pushed(at t: Double) {
+    /// The right stick, screen-down positive (4-way shot selection).
+    func moved(rightStick v: CGPoint, at t: Double, from id: ObjectIdentifier) {
+        guard takes(id, over: hypot(v.x, v.y) > Self.deadZone) else { return }
+        rightStick = v
+        guard actionPush.move(right: Double(v.x), up: Double(-v.y)) else { return }
+        actionPushTime = t
+        if let active = held.last, active.presetDirection == nil {
+            pad.push(.action, actionPush.direction, at: t)
+        }
+    }
+
+    /// The d-pad's push, else the left stick's, to `.aim`.
+    private func aimMoved(at t: Double) {
         let v = dpad == .zero ? stick : dpad
-        guard push.move(right: Double(v.x), up: Double(-v.y)) else { return }
-        pushTime = t
-        for thumb in Set(held.map(\.thumb)) { pad.push(thumb, push.direction, at: t) }
+        guard aimPush.move(right: Double(v.x), up: Double(-v.y)) else { return }
+        if let d = aimPush.direction {
+            if !aimDown && !pad.isFrozen {
+                pad.down(.aim, at: t)
+                aimDown = true
+            }
+            if aimDown { pad.push(.aim, d, at: t) }
+        } else if aimDown {
+            pad.push(.aim, nil, at: t)
+            pad.up(.aim, at: t)
+            aimDown = false
+        }
     }
 
     /// Once a frame: in the huddle the stick moves the ring's highlight.

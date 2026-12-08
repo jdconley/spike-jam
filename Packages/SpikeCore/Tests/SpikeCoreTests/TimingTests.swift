@@ -114,26 +114,34 @@ private func attackContext(_ s: GameState, team: TeamSide = .home) -> TouchConte
         let l = Float(i % 9) - 4
         for d: Float in [1.4, 6.5] {
             let aim = LocalFrame.toWorld(LocalSpot(d: d, l: l), team: .away)
-            for shot in [Shot.power, .tip, .roll, .tool] {
+            for shot in [Shot.power, .tip, .powerTip, .downBall, .roll, .tool] {
                 let r = HumanTouch.result(HumanPlay(grade: .perfect, aim: aim, shot: shot), attackContext(s), rng: &rng,
                                           settings: s.settings)
-                #expect(r.tip == (shot == .tip || shot == .roll))
+                #expect(r.tip == (shot == .tip || shot == .roll || shot == .powerTip))
                 guard r.error == nil else { continue }
                 landed[shot, default: 0] += 1
                 // The ball goes about where it was aimed, as deep as the shot can.
-                let reach = shot == .tip ? Tuning.tipDepth : shot == .roll ? Tuning.rollDepth : 9
+                let reach: Float = switch shot {
+                case .tip: Tuning.tipDepth
+                case .powerTip: Tuning.powerTipDepth
+                case .roll: Tuning.rollDepth
+                default: 9
+                }
                 let reached = LocalFrame.toWorld(LocalSpot(d: min(d, reach), l: l), team: .away)
                 #expect((r.target!.xz - reached).length < 1.5)
                 switch shot {
                 case .power: #expect(r.power > 0.6)
                 case .tip: #expect(r.power == Tuning.tipPower)
+                case .powerTip: #expect(r.power == Tuning.powerTipPower && r.power > Tuning.tipPower)
+                case .downBall: #expect(r.power > Tuning.powerTipPower && r.power < 0.85)
                 case .roll: #expect(r.power == Tuning.rollPower && r.power > Tuning.tipPower)
                 case .tool: #expect(r.power > Tuning.rollPower && r.power < 0.6)
+                case .curveLeft, .curveRight, .float: break
                 }
             }
         }
     }
-    for shot in [Shot.power, .tip, .roll, .tool] { #expect(landed[shot]! > 160, "\(shot)") }
+    for shot in [Shot.power, .tip, .powerTip, .downBall, .roll, .tool] { #expect(landed[shot]! > 160, "\(shot)") }
 }
 
 @Test func floatIsTheReleasesShot() {
@@ -152,8 +160,11 @@ private func attackContext(_ s: GameState, team: TeamSide = .home) -> TouchConte
     func serve(_ tick: Int, _ shot: Shot) -> HumanPlay {
         HumanTouch.play(for: c, inputs: tossed + [input(tick, .release(contact: c.id, aim: spot, shot: shot))], slow: SlowTime())
     }
-    for shot in [Shot.tip, .roll, .tool] {
+    for shot in [Shot.float, .tip] {
         #expect(serve(contactTick, shot).float && serve(contactTick, shot).grade == .perfect && serve(contactTick, shot).aim == spot)
+    }
+    for shot in [Shot.power, .curveLeft, .curveRight] {
+        #expect(!serve(contactTick, shot).float && serve(contactTick, shot).grade == .perfect && serve(contactTick, shot).aim == spot)
     }
     let float = serve(contactTick, .tip), jump = serve(contactTick, .power)
     #expect(serve(contactTick - 12, .tip).float && serve(contactTick - 12, .tip).grade == .early)

@@ -27,40 +27,39 @@ import Testing
         fatalError("no rotation can dump")
     }
 
-    /// The lit zone is exactly where the release then sends the ball, for each thumb and push, and
-    /// every other zone is faint. A tool lights the blockers' hands and no floor zone.
-    @Test(arguments: [TouchKind.serve, .attack], [PadThumb.power, .soft])
-    func litZoneIsWhereTheSentAimLands(kind: TouchKind, thumb: PadThumb) {
+    /// The lit zone is exactly where the release then sends the ball, for each shot and left-thumb
+    /// push, and every other zone is faint.
+    @Test(arguments: [TouchKind.serve, .attack], [nil, PadDirection.up, .down, .left, .right] as [PadDirection?])
+    func litZoneIsWhereTheSentAimLands(kind: TouchKind, actionDir: PadDirection?) {
         for d in directions {
             var g = AimGlow()
             let rig = WindowRig()
             let athlete = kind == .serve ? rig.s.lineups[0].server() : rig.home(.z4)
             let w = rig.open(kind, 3, athlete: athlete, inTicks: kind == .serve ? 300 : 40)
             var t = rig.clock(w.contactTime)
-            rig.pad.down(thumb, at: rig.clock(rig.s.time))
+            rig.pad.down(.action, at: rig.clock(rig.s.time))
             if kind == .serve { t = rig.clock(rig.s.time + Tuning.tossSeconds) }
-            if let d { rig.pad.push(thumb, d, at: t - 0.3) }
+            if let actionDir { rig.pad.push(.action, actionDir, at: t - 0.35) }
+            if let d {
+                rig.pad.down(.aim, at: t - 0.35)
+                rig.pad.push(.aim, d, at: t - 0.3)
+            }
             let lit = glow(rig, &g)
-            rig.pad.up(thumb, at: t)
+            rig.pad.up(.action, at: t)
             guard case .release(_, let aim?, let shot)? = rig.sink.actions.last else {
-                Issue.record("\(kind) \(thumb) \(String(describing: d)): nothing sent")
+                Issue.record("\(kind) \(String(describing: actionDir)) \(String(describing: d)): nothing sent")
                 continue
             }
             let on = lit.zones.filter { $0.lit != .no }
             #expect(lit.side == .away)
             #expect(lit.zones.filter { $0.lit == .no }.allSatisfy { $0.light.alpha <= AimGlow.faint && $0.light.edge == 0 })
-            if shot == .tool {
-                #expect(on.isEmpty)
-                #expect(!lit.blockers.isEmpty && lit.blockers.allSatisfy { $0.lit == .pushed && $0.athlete.team == .away })
-            } else {
-                #expect(on.map(\.aim) == [PadAim(spot: aim, shot: shot)], "\(kind) \(thumb) \(String(describing: d))")
-                #expect(on.allSatisfy { $0.lit == (d == nil ? .auto : .pushed) })
-                #expect(lit.blockers.allSatisfy { $0.lit == .no })
-            }
+            #expect(on.map(\.aim) == [PadAim(spot: aim, shot: shot)], "\(kind) \(String(describing: actionDir)) \(String(describing: d))")
+            #expect(on.allSatisfy { $0.lit == (d == nil ? .auto : .pushed) })
+            #expect(lit.blockers.allSatisfy { $0.lit == .no })
         }
     }
 
-    /// A dump, the same: its zones replace the lanes while the soft thumb is down.
+    /// A dump, the same: its zones replace the lanes while the action thumb pushes down.
     @Test func litZoneIsWhereTheDumpLands() {
         for d in directions {
             var g = AimGlow()
@@ -68,10 +67,14 @@ import Testing
             let w = rig.ownership.next!
             #expect(glow(rig, &g).zones.isEmpty)
             let t = rig.clock(w.contactTime)
-            rig.pad.down(.soft, at: t - 0.4)
-            if let d { rig.pad.push(.soft, d, at: t - 0.3) }
+            rig.pad.down(.action, at: t - 0.4)
+            rig.pad.push(.action, .down, at: t - 0.35)
+            if let d {
+                rig.pad.down(.aim, at: t - 0.35)
+                rig.pad.push(.aim, d, at: t - 0.3)
+            }
             let lit = glow(rig, &g)
-            rig.pad.up(.soft, at: t)
+            rig.pad.up(.action, at: t)
             guard case .dump(_, let aim?)? = rig.sink.actions.last else {
                 Issue.record("\(String(describing: d)): no dump")
                 continue
@@ -87,26 +90,24 @@ import Testing
         let rig = WindowRig()
         let w = rig.open(.attack, 3, athlete: rig.home(.z4))
         let rest = glow(rig, &g)
-        #expect(Set(rest.zones.map(\.direction)) == Set(AimPad.zones(.attack, .power, side: .home, rig.s).map(\.0)))
+        #expect(Set(rest.zones.map(\.direction)) == Set(AimPad.zones(.attack, shot: .power, side: .home, rig.s).map(\.0)))
         #expect(rest.blockers.isEmpty)
         let auto = rest.zones.filter { $0.lit != .no }
-        #expect(auto.map(\.aim) == [AutoAim.aim(w.id, .attack, .power, rig.s)!])
+        #expect(auto.map(\.aim) == [AutoAim.aim(w.id, .attack, shot: .power, rig.s)!])
         #expect(auto.allSatisfy { $0.lit == .auto })
         for t in stride(from: 0.0, to: 4, by: 0.05) {
             let no = AimGlow.light(.no, time: t), auto = AimGlow.light(.auto, time: t), pushed = AimGlow.light(.pushed, time: t)
             #expect(auto.alpha > no.alpha + 0.08 && auto.alpha < pushed.alpha - 0.12)
             #expect(no.edge == 0 && auto.edge > 0 && auto.edge < pushed.edge - 0.3)
         }
-        // The soft thumb lights its own, and the hands it can tool.
-        rig.pad.down(.soft, at: rig.clock(w.contactTime - 0.4))
-        let soft = glow(rig, &g)
-        #expect(soft.zones.allSatisfy { $0.aim.shot == .tip || $0.aim.shot == .roll })
-        #expect(!soft.blockers.isEmpty && soft.blockers.allSatisfy { $0.lit == .no })
-        // Right over the blocker's head, so it reads as theirs.
-        for b in soft.blockers {
-            let m = rig.s.motion[b.athlete]!, head = rig.s.rosters[1][b.athlete].heightM + m.height(atTick: rig.s.tick)
-            #expect(b.hands.x == m.pos.x && b.hands.z == m.pos.z && b.hands.y > head && b.hands.y < head + 0.4)
-        }
+        // Pushing the action thumb up/down switches the zones to powerTip / tip.
+        rig.pad.down(.action, at: rig.clock(w.contactTime - 0.4))
+        rig.pad.push(.action, .up, at: rig.clock(w.contactTime - 0.35))
+        let ptip = glow(rig, &g)
+        #expect(ptip.zones.allSatisfy { $0.aim.shot == .powerTip })
+        rig.pad.push(.action, .down, at: rig.clock(w.contactTime - 0.3))
+        let tip = glow(rig, &g)
+        #expect(tip.zones.allSatisfy { $0.aim.shot == .tip })
     }
 
     /// Nothing for the other windows, no window, the huddle, or when nobody plays.
@@ -132,18 +133,19 @@ import Testing
     /// cover it.
     @Test(arguments: TeamSide.allCases)
     func zonesCoverTheCourt(side: TeamSide) {
-        for (kind, thumb) in [(TouchKind.serve, PadThumb.power), (.attack, .power), (.attack, .soft), (.set, .soft)] {
-            for (d, aim) in AimPad.zones(kind, thumb, side: side, WindowRig().s) where aim.shot != .tool {
-                let r = AimGlow.area(kind, thumb, d, aim, side: side)
+        for (kind, shot) in [(TouchKind.serve, Shot.power), (.attack, .power), (.attack, .powerTip), (.attack, .tip),
+                             (.attack, .downBall), (.set, .tip)] {
+            for (d, aim) in AimPad.zones(kind, shot: shot, side: side, WindowRig().s) where aim.shot != .tool {
+                let r = AimGlow.area(kind, shot: shot, d, aim, side: side)
                 let a = LocalFrame.toLocal(aim.spot, team: side.other), c = LocalFrame.toLocal(r.center, team: side.other)
-                #expect(abs(a.d - c.d) < 0.45 && abs(a.l - c.l) < 0.55, "\(kind) \(thumb) \(d)")
+                #expect(abs(a.d - c.d) < 0.45 && abs(a.l - c.l) < 0.55, "\(kind) \(shot) \(d)")
                 #expect(c.d - r.depth / 2 >= -1e-3 && c.d + r.depth / 2 <= Court.halfLength + 1e-3)
                 #expect(abs(c.l) + r.across / 2 <= Court.halfWidth + 1e-3)
                 #expect(r.depth >= 1.2 && r.across >= 1.2)
             }
         }
-        let areas = AimPad.zones(.attack, .power, side: side, WindowRig().s)
-            .map { AimGlow.area(.attack, .power, $0.0, $0.1, side: side) }
+        let areas = AimPad.zones(.attack, shot: .power, side: side, WindowRig().s)
+            .map { AimGlow.area(.attack, shot: .power, $0.0, $0.1, side: side) }
         var covered = 0, all = 0
         for d in stride(from: Float(3.3), to: 9, by: 0.25) {
             for l in stride(from: Float(-4.4), through: 4.4, by: 0.2) {
@@ -174,68 +176,35 @@ import Testing
         let t = rig.clock(w.contactTime)
         func pop(_ time: Double) -> Float { glow(rig, &g, time: time).zones.map(\.light.pop).max()! }
         #expect(pop(10) == 0)
-        rig.pad.down(.power, at: t - 0.5)
+        rig.pad.down(.aim, at: t - 0.5)
         #expect(pop(10) == 0)
-        rig.pad.push(.power, .upLeft, at: t - 0.45)
+        rig.pad.push(.aim, .upLeft, at: t - 0.45)
         #expect(pop(10.1) == 1)
         let later = pop(10.2)
         #expect(later > 0 && later < 1)
         #expect(pop(10.11 + AimGlow.popSeconds) == 0)
         // Back to the same zone: it isn't new.
-        rig.pad.push(.power, .left, at: t - 0.3)
+        rig.pad.push(.aim, .left, at: t - 0.3)
         #expect(pop(10.5) == 1)
-        rig.pad.push(.power, .downLeft, at: t - 0.28)
+        rig.pad.push(.aim, .downLeft, at: t - 0.28)
         #expect(pop(10.8) == 0)
         // The zone the AI had chosen, pushed: it's yours now.
         let auto = WindowRig()
         let wa = auto.open(.attack, 3, athlete: auto.home(.z4))
         var a = AimGlow()
         let its = glow(auto, &a, time: 10).zones.first { $0.lit == .auto }!.direction
-        auto.pad.down(.power, at: auto.clock(wa.contactTime) - 0.5)
-        auto.pad.push(.power, its, at: auto.clock(wa.contactTime) - 0.4)
+        auto.pad.down(.aim, at: auto.clock(wa.contactTime) - 0.5)
+        auto.pad.push(.aim, its, at: auto.clock(wa.contactTime) - 0.4)
         #expect(glow(auto, &a, time: 10.1).zones.first { $0.direction == its }!.light.pop == 1)
         // A hitter, the same.
         let set = WindowRig()
         let ws = set.open(.set, 7, athlete: setter(set))
         var h = AimGlow()
         #expect(glow(set, &h, time: 10).lanes.allSatisfy { $0.light.pop == 0 })
-        set.pad.down(.power, at: set.clock(ws.contactTime) - 0.5)
-        set.pad.push(.power, .left, at: set.clock(ws.contactTime) - 0.4)
+        set.pad.down(.aim, at: set.clock(ws.contactTime) - 0.5)
+        set.pad.push(.aim, .left, at: set.clock(ws.contactTime) - 0.4)
         let lanes = glow(set, &h, time: 10).lanes
         #expect(lanes.filter { $0.light.pop == 1 }.map(\.hitter) == lanes.filter { $0.lit == .pushed }.map(\.hitter))
-    }
-
-    /// Every blocker a tool would go off glows, there already or on the way, and no one else; with
-    /// nobody lined up, the nearest does.
-    @Test func everyBlockerLinedUpGlows() {
-        let rig = WindowRig()
-        let w = rig.open(.attack, 3, athlete: rig.home(.z4))
-        let front = [Zone.z4, .z3, .z2].map { rig.s.lineups[1].occupant($0, isServing: rig.s.isServing(.away)) }
-        func stand(_ i: Int, _ l: Float, d: Float = 0.5, goal: Float? = nil) {
-            rig.s.motion[front[i]]!.pos = LocalFrame.toWorld(LocalSpot(d: d, l: l), team: .away)
-            rig.s.motion[front[i]]!.goal = LocalFrame.toWorld(LocalSpot(d: 0.5, l: goal ?? l), team: .away)
-        }
-        func lit() -> Set<AthleteID> {
-            rig.update()
-            var g = AimGlow()
-            let b = glow(rig, &g).blockers
-            #expect(b.allSatisfy { $0.lit == .pushed && $0.light.edge >= 0.75 && $0.light.alpha >= 0.4 })
-            return Set(b.map(\.athlete))
-        }
-        rig.s.ball = nil // met in the middle
-        stand(0, -0.7)
-        stand(1, 0.1)
-        stand(2, 3.5, goal: 0.8)
-        rig.pad.down(.soft, at: rig.clock(w.contactTime - 0.4))
-        rig.pad.push(.soft, .down, at: rig.clock(w.contactTime - 0.3))
-        #expect(lit() == Set(front))
-        stand(2, 3.5)
-        #expect(lit() == Set(front.prefix(2)))
-        stand(1, 0.1, d: 2.5, goal: 2)
-        #expect(lit() == [front[0]])
-        stand(0, -3)
-        stand(1, 2)
-        #expect(lit() == [front[1]])
     }
 
     /// After the strike the flash is what was sent, even when the thumb slid as it lifted, and the
@@ -245,11 +214,12 @@ import Testing
         let rig = WindowRig()
         let w = rig.open(.attack, 3, athlete: rig.home(.z4))
         let t = rig.clock(w.contactTime)
-        rig.pad.down(.power, at: t - 0.4)
-        rig.pad.push(.power, .upLeft, at: t - 0.3)
-        rig.pad.push(.power, .right, at: t - 0.02)
+        rig.pad.down(.aim, at: t - 0.4)
+        rig.pad.push(.aim, .upLeft, at: t - 0.3)
+        rig.pad.down(.action, at: t - 0.3)
+        rig.pad.push(.aim, .right, at: t - 0.02)
         #expect(glow(rig, &g, time: 10).zones.first { $0.lit != .no }?.direction == .right)
-        rig.pad.up(.power, at: t)
+        rig.pad.up(.action, at: t)
         for a in rig.sink.actions { g.sent(a) }
         guard case .release(_, let aim?, _)? = rig.sink.actions.last else {
             Issue.record("nothing sent")
@@ -269,28 +239,11 @@ import Testing
         var g = AimGlow()
         let rig = WindowRig()
         let w = rig.open(.attack, 3, athlete: rig.home(.z4))
-        rig.pad.down(.power, at: rig.clock(w.contactTime - 0.4))
+        rig.pad.down(.action, at: rig.clock(w.contactTime - 0.4))
         _ = glow(rig, &g, time: 10)
         rig.closeAll()
         #expect(glow(rig, &g, time: 10.05).zones.allSatisfy { $0.lit == .no })
         #expect(glow(rig, &g, time: 10.3).isEmpty)
-    }
-
-    /// A tool's flash is the hands.
-    @Test func toolFlashesTheHands() {
-        var g = AimGlow()
-        let rig = WindowRig()
-        let w = rig.open(.attack, 3, athlete: rig.home(.z4))
-        let t = rig.clock(w.contactTime)
-        rig.pad.down(.soft, at: t - 0.4)
-        rig.pad.push(.soft, .downLeft, at: t - 0.3)
-        _ = glow(rig, &g, time: 10)
-        rig.pad.up(.soft, at: t)
-        for a in rig.sink.actions { g.sent(a) }
-        rig.closeAll()
-        let f = glow(rig, &g, time: 10.05)
-        #expect(!f.blockers.isEmpty && f.blockers.allSatisfy { $0.lit == .pushed })
-        #expect(f.zones.allSatisfy { $0.lit == .no })
     }
 
     /// A serve stays lit from the toss to the strike, through an early release.
@@ -300,8 +253,8 @@ import Testing
         let c = ContactID(raw: 2)
         rig.open(.serve, 2, athlete: rig.s.lineups[0].server(), inTicks: 300)
         let t = rig.clock(rig.s.time)
-        rig.pad.down(.soft, at: t)
-        rig.pad.up(.soft, at: t + 0.1)
+        rig.pad.down(.action, at: t)
+        rig.pad.up(.action, at: t + 0.1)
         rig.ownership.observe([.window(c, .serve, owner: soloHuman, contactStep: rig.s.tick + 60)], in: rig.s)
         let lit = glow(rig, &g)
         #expect(lit.side == .away && lit.zones.filter { $0.lit != .no }.count == 1)
@@ -322,18 +275,20 @@ import Testing
             #expect(rest.lanes.filter { $0.lit != .no }.map(\.lit) == [.auto])
             #expect(rest.lanes.allSatisfy { $0.from == rig.s.motion[setter]!.pos && $0.to == rig.s.motion[$0.hitter]!.pos })
             let t = rig.clock(w.contactTime)
-            rig.pad.down(.power, at: t - 0.4)
-            if let d { rig.pad.push(.power, d, at: t - 0.3) }
+            if let d {
+                rig.pad.down(.aim, at: t - 0.4)
+                rig.pad.push(.aim, d, at: t - 0.3)
+            }
             let lit = glow(rig, &g).lanes.filter { $0.lit != .no }
-            #expect(lit.count == 1 && lit[0].lit == (d == nil ? .auto : .pushed) 
+            #expect(lit.count == 1 && lit[0].lit == (d == nil ? .auto : .pushed)
                     && lit[0].light.alpha == AimGlow.light(lit[0].lit, time: 10).alpha)
-            rig.pad.up(.power, at: t)
+            rig.pad.down(.action, at: t)
             #expect(rig.sink.actions == [d == nil ? .tap(contact: w.id) : .setTo(contact: w.id, hitter: lit[0].hitter)])
             #expect(d != nil || lit[0].hitter == AutoAim.hitter(w.id, rig.s))
         }
     }
 
-    /// A soft thumb that can't dump sets the AI's choice: its lane is lit, no zones.
+    /// Pulling down to dump when dump isn't allowed falls back to setting the lit lane, no zones.
     @Test func noDumpLightsTheLane() {
         var g = AimGlow()
         let rig = WindowRig()
@@ -341,10 +296,10 @@ import Testing
         let w = rig.open(.set, 7, athlete: setter(rig))
         #expect(!AimPad.canDump(rig.s, contact: w.id))
         let t = rig.clock(w.contactTime)
-        rig.pad.down(.soft, at: t - 0.4)
-        rig.pad.push(.soft, .upLeft, at: t - 0.3)
+        rig.pad.down(.action, at: t - 0.4)
+        rig.pad.push(.action, .down, at: t - 0.3)
         let lit = glow(rig, &g)
-        rig.pad.up(.soft, at: t)
+        rig.pad.up(.action, at: t)
         #expect(lit.zones.isEmpty)
         #expect(rig.sink.actions == [.tap(contact: w.id)])
         #expect(lit.lanes.first { $0.lit != .no }!.hitter == AutoAim.hitter(w.id, rig.s))
@@ -404,8 +359,8 @@ import Testing
             func frame() -> GlowState { g.frame(live: p.s, ownership: p.ownership, choice: p.pad.choice, time: p.s.realTime) }
             let rest = frame()
             #expect(Set(rest.lanes.map(\.hitter)) == hitters && rest.lanes.allSatisfy { $0.lit == .no && $0.from == $0.to })
-            p.down(.power, at: p.now)
-            p.push(.power, d, at: p.now + 0.02)
+            p.down(.aim, at: p.now)
+            p.push(.aim, d, at: p.now + 0.02)
             p.go(for: 0.08)
             let lit = frame().lanes.filter { $0.lit != .no }
             guard case .read(let hitter)? = p.reads.last else {

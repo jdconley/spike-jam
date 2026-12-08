@@ -96,28 +96,34 @@ struct BigPlayCamera {
         }
         let forward = stage.up
         let ways = (0...4).map { stage.along(0.5 + Double($0) / 8) } + subjects
+        let spot = stage.spot + [0, SceneMapping.ballRadius, 0]
+        let allNow = stage.people()
+        let allGoals: [SIMD3<Float>] = stage.state.motion.values.map { SIMD3($0.goal.x, 0, $0.goal.z) }
         var best: (SIMD3<Float>, Float)?
-        for degrees in stride(from: Float(-110), through: 110, by: 10) {
-            let a = degrees * .pi / 180
-            let off = SIMD3<Float>(-forward * cosf(a) * r, high, sinf(a) * r)
-            let at = f + off
-            let shot = CameraShot(position: at, target: f, fov: 34)
-            let b = shot.basis
-            var cost = abs(degrees) / 90 * 0.5
-            for w in ways {
-                let d = w - at, z = simd_dot(d, b.forward)
-                // Behind the camera, or so close that it's all you'd see.
-                if z < 1.2 { cost += 3; continue }
-                cost += max(0, max(abs(simd_dot(d, b.right)) / (z * aspect), abs(simd_dot(d, b.up)) / z) - 0.45) * 2
+        for dh in [Float(0), 0.7] {
+            for degrees in stride(from: Float(-110), through: 110, by: 10) {
+                let a = degrees * .pi / 180
+                let off = SIMD3<Float>(-forward * cosf(a) * r, high + dh, sinf(a) * r)
+                let at = f + off
+                let shot = CameraShot(position: at, target: f, fov: 34)
+                let b = shot.basis
+                var cost = abs(degrees) / 90 * 0.5 + dh * 0.35
+                for w in ways {
+                    let d = w - at, z = simd_dot(d, b.forward)
+                    // Behind the camera, or so close that it's all you'd see.
+                    if z < 1.2 { cost += 3; continue }
+                    cost += max(0, max(abs(simd_dot(d, b.right)) / (z * aspect), abs(simd_dot(d, b.up)) / z) - 0.45) * 2
+                }
+                cost += blocked(at, f, players) * 3 + blocked(at, spot, allNow) * 3 + blocked(at, spot, allGoals) * 2
+                    + blocked(at, ways[0], players) + crowded(at, b.forward, players) * 1.5
+                // In the net, or looking through it at the landing.
+                if abs(at.x) < 0.5, abs(at.z) < 6 { cost += 2 }
+                if at.x * f.x < 0, at.y < stage.netHeight + 1.2 { cost += 1.2 }
+                // In the stands, or up the first referee's stand.
+                if abs(at.z) > 10 || abs(at.x) > 14 { cost += 3 }
+                if hypot(at.x, at.z + 6) < 2 || hypot(at.x, at.z - 6) < 1.5 { cost += 2 }
+                if best == nil || cost < best!.1 { best = (off, cost) }
             }
-            cost += blocked(at, f, players) * 3 + blocked(at, ways[0], players) + crowded(at, b.forward, players) * 1.5
-            // In the net, or looking through it at the landing.
-            if abs(at.x) < 0.5, abs(at.z) < 6 { cost += 2 }
-            if at.x * f.x < 0, at.y < stage.netHeight + 1.2 { cost += 1.2 }
-            // In the stands, or up the first referee's stand.
-            if abs(at.z) > 10 || abs(at.x) > 14 { cost += 3 }
-            if hypot(at.x, at.z + 6) < 2 || hypot(at.x, at.z - 6) < 1.5 { cost += 2 }
-            if best == nil || cost < best!.1 { best = (off, cost) }
         }
         return best!.0
     }

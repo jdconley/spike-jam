@@ -111,9 +111,11 @@ struct AimGlow {
 
     // MARK: Zones
 
-    /// The patch of `side`'s opponents' floor that stands for zone `d`: the power zones tile the
-    /// court in three columns, deep and short; the soft ones are patches round their spots.
-    nonisolated static func area(_ kind: TouchKind, _ thumb: PadThumb, _ d: PadDirection, _ aim: PadAim, side: TeamSide) -> Area {
+    /// The patch of `side`'s opponents' floor that stands for zone `d` of `shot`:
+    /// power, down ball and serve zones tile the court in three columns (deep and
+    /// short); power tips sit mid-court behind the front row; tips sit short behind
+    /// the block.
+    nonisolated static func area(_ kind: TouchKind, shot: Shot, _ d: PadDirection, _ aim: PadAim, side: TeamSide) -> Area {
         let x: Float = switch d {
         case .upLeft, .left, .downLeft: -1
         case .up, .down: 0
@@ -133,23 +135,42 @@ struct AimGlow {
             let depth = min(1.4, 2 * p.d, 2 * (Court.halfLength - p.d)), across = min(1.8, 2 * (Court.halfWidth - abs(p.l)))
             return Area(center: aim.spot, depth: max(depth, 1.2), across: max(across, 1.2))
         }
-        switch (kind, thumb, d) {
-        case (.attack, .power, .upLeft), (.attack, .power, .upRight):
-            return column(5.7, 9, edge + gap, Court.halfWidth)
-        case (.serve, _, .upLeft), (.serve, _, .up), (.serve, _, .upRight), (.attack, .power, .up), (.set, _, .upLeft),
-             (.set, _, .upRight):
+        switch (kind, shot, d) {
+        case (.serve, _, .upLeft), (.serve, _, .up), (.serve, _, .upRight):
             return deep()
-        case (.serve, _, .down), (.attack, .power, .down):
+        case (.serve, _, .down):
             return column(3.3, 6, 0, edge - gap)
-        case (.attack, .power, _):
-            // Sharp: round a spot inside the 3 m line.
-            return column(0.8, 5.6, edge + gap, Court.halfWidth)
         case (.serve, _, _):
             return column(2, 6, edge + gap, Court.halfWidth)
-        case (.attack, _, .upLeft), (.attack, _, .upRight):
+        case (.attack, .power, .upLeft), (.attack, .power, .upRight),
+             (.attack, .downBall, .upLeft), (.attack, .downBall, .upRight):
+            return column(5.7, 9, edge + gap, Court.halfWidth)
+        case (.attack, .power, .up), (.attack, .downBall, .up):
+            return deep()
+        case (.attack, .power, .down), (.attack, .downBall, .down):
+            return column(3.3, 6, 0, edge - gap)
+        case (.attack, .power, _), (.attack, .downBall, _):
+            return column(0.8, 5.6, edge + gap, Court.halfWidth)
+        case (.attack, .powerTip, .upLeft), (.attack, .powerTip, .upRight):
+            return column(4.3, 5.8, edge + gap, 4.0)
+        case (.attack, .powerTip, .up):
+            return column(4.3, 5.8, 0, edge - gap)
+        case (.attack, .powerTip, .down):
+            return column(2.9, 4.4, 0, edge - gap)
+        case (.attack, .powerTip, _):
+            return column(2.9, 4.4, edge + gap, 4.0)
+        case (.attack, .tip, .upLeft), (.attack, .tip, .upRight):
+            return column(1.9, 3.2, 1.4, 3.6)
+        case (.attack, .tip, .up):
+            return column(1.9, 3.2, 0, 1.3)
+        case (.attack, .tip, .down):
+            return column(1.2, 2.6, 0, 1.3)
+        case (.attack, .tip, _):
+            return column(1.2, 2.6, 1.4, 3.6)
+        case (.attack, .roll, .upLeft), (.attack, .roll, .upRight):
             return column(3.3, 6.1, 0.4, 4)
-        case (.attack, _, .left), (.attack, _, .right):
-            return column(0.6, 3.2, 1.3, 4.3)
+        case (.set, _, .upLeft), (.set, _, .upRight):
+            return deep()
         case (.set, _, .left), (.set, _, .right), (.set, _, .downLeft), (.set, _, .downRight):
             return column(0.5, 3.1, edge + gap, Court.halfWidth)
         case (.set, _, .up):
@@ -261,7 +282,6 @@ struct AimGlow {
     /// The window's zones, hands or lanes, what `c` chooses lit.
     private static func show(_ w: OwnedWindow, _ s: GameState, _ at: GameState, _ tick: Double, _ c: ActionPad.Choice?,
                              _ side: TeamSide, _ time: Double, _ pop: Float) -> Shown {
-        let thumb = c?.thumb ?? .power
         let on: Lit = c?.pushed == true ? .pushed : .auto
         var out = Shown(contact: w.id, kind: w.kind, side: side, glow: GlowState())
         if w.kind == .set, c?.dump != true {
@@ -275,8 +295,8 @@ struct AimGlow {
             return out
         }
         out.glow.side = side.other
-        let zoneThumb: PadThumb = w.kind == .set ? .soft : thumb
-        for (d, aim) in AimPad.zones(w.kind, zoneThumb, side: side, s) {
+        let shot: Shot = w.kind == .set ? .tip : (c?.shot ?? .power)
+        for (d, aim) in AimPad.zones(w.kind, shot: shot, side: side, s) {
             if aim.shot == .tool {
                 let lit = c?.aim?.shot == .tool ? on : .no
                 out.glow.blockers = blockers(against: side, s, at).map {
@@ -284,7 +304,7 @@ struct AimGlow {
                 }
             } else {
                 let lit = aim == c?.aim ? on : .no
-                out.glow.zones.append(GlowState.Zone(direction: d, aim: aim, area: area(w.kind, zoneThumb, d, aim, side: side),
+                out.glow.zones.append(GlowState.Zone(direction: d, aim: aim, area: area(w.kind, shot: shot, d, aim, side: side),
                                                      light: light(lit, time: time, pop: pop)))
             }
         }
@@ -296,9 +316,9 @@ struct AimGlow {
         var g = shown.glow
         for i in g.zones.indices { g.zones[i].light.lit = g.zones[i].aim == aim ? .pushed : .no }
         for i in g.blockers.indices { g.blockers[i].light.lit = aim?.shot == .tool ? .pushed : .no }
-        // The other thumb struck before its zones were ever drawn: the spot itself.
+        // A shot struck whose zones weren't drawn yet: light the spot itself.
         if let aim, aim.shot != .tool, !g.zones.contains(where: { $0.aim == aim }) {
-            let spot = area(.attack, .soft, .up, aim, side: shown.side)
+            let spot = area(shown.kind, shot: aim.shot, .up, aim, side: shown.side)
             g.side = shown.side.other
             g.zones = [GlowState.Zone(direction: .up, aim: aim, area: spot, light: light(.pushed, time: 0))]
         }

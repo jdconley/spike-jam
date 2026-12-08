@@ -147,13 +147,16 @@ final class DizzyEffect: PooledEffect {
             // Once they know it's past them.
             let on = Curve.pop(u, 0.04 + 0.06 * Double(i), 0.2 + 0.06 * Double(i)) * Curve.gone(u)
             let head = rig.headTop + [0, 0.14, 0]
-            hoops[i].put(head, scale: [on, on, on], turn: .turn(0.16 * sinf(t * 3), [1, 0, 0]))
+            let hs = stage.covers(head, 0.55) ? 0 : on
+            hoops[i].put(head, scale: [hs, hs, hs], turn: .turn(0.16 * sinf(t * 3), [1, 0, 0]))
             for k in 0..<Self.each {
                 let a = t * 5.5 + Float(k) / Float(Self.each) * 2 * .pi + Float(i)
-                stars[i * Self.each + k].put(head + [cosf(a) * 0.5, 0.05 * sinf(a * 2), sinf(a) * 0.5], scale: on,
+                let sp = head + [cosf(a) * 0.5, 0.05 * sinf(a * 2), sinf(a) * 0.5]
+                stars[i * Self.each + k].put(sp, scale: stage.covers(sp, 0.24) ? 0 : on,
                                              turn: stage.facingUpright * .turn(t * 2 + Float(k), [0, 0, 1]))
             }
-            birds[i].put(head + [0, 0.42 + 0.04 * sinf(t * 4), 0], scale: on, turn: stage.facing * .turn(-t * 6, [0, 0, 1]))
+            let bp = head + [0, 0.42 + 0.04 * sinf(t * 4), 0]
+            birds[i].put(bp, scale: stage.covers(bp, 0.42) ? 0 : on, turn: stage.facing * .turn(-t * 6, [0, 0, 1]))
         }
     }
 }

@@ -86,12 +86,14 @@ public struct SimHuman: Sendable {
             let press = s.realTime + Double(rng.float(in: 0.2...0.7))
             planned.append(at(press, .press(contact: c.id), s))
             let release = HumanTouch.apexTime(pressTime: press) + error()
-            planned.append(at(release, strike(c.id, .serve, rng.chance(0.3) ? .soft : .power, s), s))
+            let serveShots: [Shot] = [.power, .curveLeft, .curveRight, .float]
+            let shot = rng.chance(0.55) ? .power : serveShots[rng.int(in: 0..<serveShots.count)]
+            planned.append(at(release, strike(c.id, .serve, shot, s), s))
         case .receive, .dig:
             planned.append(at(contact + error(), .tap(contact: c.id), s))
         case .set:
             if AimPad.canDump(s, contact: c.id), rng.chance(0.05) {
-                let aim = push(c.id, .set, .soft, s)
+                let aim = push(c.id, .set, .tip, s)
                 planned.append(at(contact + error(), .dump(contact: c.id, aim: aim?.spot), s))
                 return
             }
@@ -109,7 +111,9 @@ public struct SimHuman: Sendable {
             let action: InputAction = hitter.map { .setTo(contact: c.id, hitter: $0) } ?? .tap(contact: c.id)
             planned.append(at(contact + error(), action, s))
         case .attack:
-            planned.append(at(contact + error(), strike(c.id, .attack, rng.chance(0.25) ? .soft : .power, s), s))
+            let craft: [Shot] = [.tip, .powerTip, .downBall]
+            let shot = rng.chance(0.65) ? .power : craft[rng.int(in: 0..<craft.count)]
+            planned.append(at(contact + error(), strike(c.id, .attack, shot, s), s))
         case .block:
             break
         }
@@ -146,16 +150,16 @@ public struct SimHuman: Sendable {
     }
 
     /// The pad's answer to a push in a random direction, or sometimes none.
-    mutating func push(_ id: ContactID, _ kind: TouchKind, _ thumb: PadThumb, _ s: GameState) -> PadAim? {
+    mutating func push(_ id: ContactID, _ kind: TouchKind, _ shot: Shot, _ s: GameState) -> PadAim? {
         let i = rng.int(in: 0..<PadDirection.allCases.count + 1)
-        guard i > 0 else { return AutoAim.aim(id, kind, thumb, s) }
-        return AimPad.aim(kind, thumb, PadDirection.allCases[i - 1], side: team, s)
+        guard i > 0 else { return AutoAim.aim(id, kind, shot: shot, s) }
+        return AimPad.aim(kind, shot: shot, PadDirection.allCases[i - 1], side: team, s)
     }
 
-    /// A serve or attack struck with `thumb`, pushed somewhere.
-    mutating func strike(_ id: ContactID, _ kind: TouchKind, _ thumb: PadThumb, _ s: GameState) -> InputAction {
-        let aim = push(id, kind, thumb, s)
-        return .release(contact: id, aim: aim?.spot, shot: aim?.shot ?? .power)
+    /// A serve or attack struck as `shot`, pushed somewhere.
+    mutating func strike(_ id: ContactID, _ kind: TouchKind, _ shot: Shot, _ s: GameState) -> InputAction {
+        let aim = push(id, kind, shot, s)
+        return .release(contact: id, aim: aim?.spot, shot: aim?.shot ?? shot)
     }
 
     func input(_ step: Int, _ a: InputAction) -> PlayerInput {

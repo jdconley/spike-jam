@@ -1,50 +1,53 @@
 import SpikeCore
 
-/// Two thumbs to SpikeCore actions (thumb controls spec §1): the right one is power, the left one
-/// soft, and each is down, pushes one of eight directions and comes up. It knows no screen and no
-/// device: `ThumbSticks` (the touch screen) and `ControllerInput` (a gamepad) feed it the same
-/// calls, and a console would write another front end.
+/// Twin-thumb controls to SpikeCore actions:
+/// - **Left thumb (`.aim`):** always direction — aims zones on serve & attack, picks a hitter on
+///   set, and reads their hitter on block. Never tosses or strikes by itself.
+/// - **Right thumb (`.action`):** selects what happens and times the touch:
+///   - serve: fresh press tosses; hold + push direction (neutral/up = topspin, left = curve left,
+///     right = curve right, down = float), release on the ring to strike;
+///   - pass & dig: tap on the ring (a press within `earlyLine` fires on down; earlier press holds
+///     and fires on release);
+///   - set: tap on the ring (or hold & release) sets the aimed hitter; hold + push down dumps when
+///     the front-row setter is eligible;
+///   - attack: hold + push direction (neutral = spike, up = power tip, down = tip, left/right =
+///     down ball), release on the ring to strike;
+///   - block: tap on the ring (or hold & release) jumps; left thumb reads their hitter while they
+///     pass and set.
+/// No left-thumb push falls back to `AutoAim`.
 ///
-/// It works on the local human's next window:
-/// - serve: a fresh press tosses, and the release on the ring strikes: power is a jump serve,
-///   soft a float;
-/// - pass and dig: a press within `earlyLine` of the contact is the tap; otherwise the release is;
-/// - set: the release sets the hitter the push means, or with the soft thumb dumps;
-/// - attack: the release swings at the zone the push means, with that thumb's shot;
-/// - block: the push reads their hitter while they pass and set, and the release jumps.
-/// No push is `AutoAim`'s choice.
-///
-/// A thumb already down when a window opens is the hold for it (a serve still needs a fresh press).
-/// A release more than `earlyLine` before the contact does nothing. A window gets one action. With
-/// both thumbs down the newest one counts; lifting the older one does nothing.
-///
-/// Times are seconds on the touch clock (`UITouch.timestamp`, the client loop's clock), and every
-/// deadline is in the player's own time: slow time never moves them.
+/// Device-independent: `ThumbSticks` (touch) and `ControllerInput` (gamepad) feed the same calls.
 @MainActor
 final class ActionPad {
-    /// What a release would do now, or for a window already played, what it did: the lit zone or
-    /// hitter.
+    /// What a strike would do now, or for a window already played, what it did: the lit zone or
+    /// hitter, and the active shot.
     struct Choice: Equatable {
         /// For a read, the other side's coming touch.
         var contact: ContactID
         /// `.block` for a read too.
         var kind: TouchKind
-        /// The thumb that counts; nil with none down.
-        var thumb: PadThumb?
-        /// A serve's, attack's or dump's.
+        /// The shot chosen by the action thumb (default `.power`).
+        var shot: Shot
+        /// Whether the action thumb is currently held down.
+        var actionDown: Bool
+        /// The direction pushed on the action thumb, if any.
+        var actionDirection: PadDirection?
+        /// A serve's, attack's or dump's aim spot + shot.
         var aim: PadAim?
         /// Who a set goes to, or a block reads.
         var hitter: AthleteID?
         var dump: Bool
-        /// The push chose it, not `AutoAim`.
+        /// The aim thumb actively chose the zone/hitter (not `AutoAim`).
         var pushed: Bool
     }
 
     /// A release earlier than this before the contact is safe, and a press later than this is a
-    /// pass's tap.
+    /// pass/set/block tap.
     nonisolated static let earlyLine = 0.250
-    /// Direction changes this soon before the thumb lifts are ignored.
+    /// Direction changes this soon before a thumb lifts are ignored.
     nonisolated static let liftLock = 0.050
+    /// If the aim thumb lifts just before the action thumb strikes, keep its aim for this long.
+    nonisolated static let aimReleaseGrace = 0.150
     /// Times this close are the same.
     nonisolated private static let hair = 1e-6
 
@@ -74,8 +77,9 @@ final class ActionPad {
     }
 
     private var holds: [PadThumb: Hold] = [:]
-    /// The thumbs down, oldest press first.
-    private var order: [PadThumb] = []
+    /// Last aimed direction briefly retained after lifting `.aim` so lifting slightly before
+    /// striking doesn't snap back to AutoAim.
+    private var recentAim: (direction: PadDirection, liftedAt: Double)?
     /// The newest live state, and the real match time it was at which touch time.
     private var state: GameState?
     private var realTime = 0.0
@@ -97,14 +101,19 @@ final class ActionPad {
         cancel(t)
         guard !isFrozen else { return }
         holds[t] = Hold()
-        order.append(t)
+        if t == .aim {
+            recentAim = nil
+            return
+        }
         guard let w = window(at: matchTime(time)) else { return }
         switch w.kind {
         case .serve where !isTossed(w):
             tossed[w.id] = matchTime(time)
             send(.press(contact: w.id), time)
-        case .receive, .dig:
-            if isClose(w, time) { act(w, choice(w, t, nil), at: time) }
+        case .receive, .dig, .set, .block:
+            if isClose(w, time) {
+                act(w, choice(w, aim: aimDirection(at: time), action: nil, actionDown: true), at: time)
+            }
         default:
             break
         }
@@ -115,28 +124,33 @@ final class ActionPad {
     func push(_ t: PadThumb, _ d: PadDirection?, at time: Double) {
         guard let hold = holds[t], hold.direction != d else { return }
         holds[t]!.pushes.append((time, d))
+        if t == .aim { recentAim = nil }
         if d != nil { onDirection?() }
     }
 
     func up(_ t: PadThumb, at time: Double) {
         guard let hold = holds[t] else { return }
-        let newest = order.last == t
-        cancel(t)
-        guard newest else { return }
         let d = hold.direction(liftedAt: time)
-        read(d, at: time)
+        cancel(t)
+        if t == .aim {
+            if let d {
+                recentAim = (d, time)
+                read(d, at: time)
+            }
+            return
+        }
         guard let w = window(at: matchTime(time)), w.kind != .serve || isTossed(w), isClose(w, time) else { return }
-        act(w, choice(w, t, d), at: time)
+        act(w, choice(w, aim: aimDirection(at: time), action: d, actionDown: true), at: time)
     }
 
     /// The system took the thumb away: nothing is sent.
     func cancel(_ t: PadThumb) {
         holds[t] = nil
-        order.removeAll { $0 == t }
+        if t == .aim { recentAim = nil }
     }
 
     func cancelAll() {
-        for t in order { cancel(t) }
+        for t in [PadThumb.aim, .action] { cancel(t) }
     }
 
     /// Takes the newest live state, after `ownership` observed its events: the match is at real time
@@ -148,8 +162,9 @@ final class ActionPad {
         played = played.filter { ownership.window($0.key) != nil }
         tossed = tossed.filter { ownership.isOpen($0.key) }
         if !isTheirs(s) { lastRead = nil }
-        // A push settles once it has held as long as a lift would count it.
-        if let t = order.last, let push = holds[t]!.pushes.last, push.time <= now - Self.liftLock + Self.hair {
+        if let recent = recentAim, now - recent.liftedAt > Self.aimReleaseGrace { recentAim = nil }
+        // An aim push settles once it has held as long as a lift would count it.
+        if let push = holds[.aim]?.pushes.last, push.time <= now - Self.liftLock + Self.hair {
             read(push.direction, at: now)
         }
     }
@@ -160,20 +175,39 @@ final class ActionPad {
         played = [:]
         tossed = [:]
         lastRead = nil
+        recentAim = nil
     }
 
     /// What is lit now.
     var choice: Choice? {
         guard let s = state else { return nil }
-        let t = order.last
-        let d = t.flatMap { holds[$0]?.direction }
-        if let w = window(at: realTime) { return choice(w, t, d) }
+        let aimD = liveAimDirection()
+        let actHold = holds[.action]
+        let actD = actHold?.direction
+        if let w = window(at: realTime) {
+            return choice(w, aim: aimD, action: actD, actionDown: actHold != nil)
+        }
         if let w = ownership.open.values.filter(isPlayed).min(by: { $0.id < $1.id }) { return played[w.id] }
-        guard let c = s.pending, canRead, let hitter = reading(d) ?? lastRead else { return nil }
-        return Choice(contact: c.id, kind: .block, thumb: t, aim: nil, hitter: hitter, dump: false, pushed: d != nil)
+        guard let c = s.pending, canRead, let hitter = reading(aimD) ?? lastRead else { return nil }
+        return Choice(contact: c.id, kind: .block, shot: .power, actionDown: actHold != nil, actionDirection: actD,
+                      aim: nil, hitter: hitter, dump: false, pushed: aimD != nil)
     }
 
     // MARK: Windows
+
+    /// The live aim direction while aiming (for HUD/glow preview).
+    private func liveAimDirection() -> PadDirection? {
+        if let hold = holds[.aim] { return hold.direction }
+        if let recent = recentAim, touchTime - recent.liftedAt <= Self.aimReleaseGrace { return recent.direction }
+        return nil
+    }
+
+    /// The aim direction that counts for a strike at `time`.
+    private func aimDirection(at time: Double) -> PadDirection? {
+        if let hold = holds[.aim] { return hold.direction(liftedAt: time) ?? hold.direction }
+        if let recent = recentAim, time - recent.liftedAt <= Self.aimReleaseGrace + Self.hair { return recent.direction }
+        return nil
+    }
 
     /// The window the thumbs act on at real match time `t`: the earliest still to play. A block's is open
     /// until the attack crosses the net, but past the attack it's too late to jump: a tap then is for the dig.
@@ -203,27 +237,36 @@ final class ActionPad {
         matchTime(time) >= actTime(w) - Self.earlyLine - Self.hair
     }
 
-    /// What thumb `t` pushing `d` means in `w`.
-    private func choice(_ w: OwnedWindow, _ t: PadThumb?, _ d: PadDirection?) -> Choice {
-        var c = Choice(contact: w.id, kind: w.kind, thumb: t, aim: nil, hitter: nil, dump: false, pushed: false)
+    /// What left-thumb `aimD` and right-thumb `actionD` mean in `w`.
+    private func choice(_ w: OwnedWindow, aim aimD: PadDirection?, action actionD: PadDirection?, actionDown: Bool) -> Choice {
+        var c = Choice(contact: w.id, kind: w.kind, shot: .power, actionDown: actionDown, actionDirection: actionD,
+                       aim: nil, hitter: nil, dump: false, pushed: false)
         guard let s = state, let side = ownership.localSide else { return c }
-        let thumb = t ?? .power
         switch w.kind {
-        case .serve, .attack:
-            let aim = AimPad.aim(w.kind, thumb, d, side: side, s)
-            c.aim = aim ?? AutoAim.aim(w.id, w.kind, thumb, s)
+        case .serve:
+            let shot = AimPad.serveShot(actionD)
+            c.shot = shot
+            let aim = AimPad.aim(.serve, shot: shot, aimD, side: side, s)
+            c.aim = aim ?? AutoAim.aim(w.id, .serve, shot: shot, s)
             c.pushed = aim != nil
-        case .set where thumb == .soft && AimPad.canDump(s, contact: w.id):
-            let aim = AimPad.aim(.set, .soft, d, side: side, s)
-            c.aim = aim ?? AutoAim.aim(w.id, .set, .soft, s)
+        case .attack:
+            let shot = AimPad.attackShot(actionD)
+            c.shot = shot
+            let aim = AimPad.aim(.attack, shot: shot, aimD, side: side, s)
+            c.aim = aim ?? AutoAim.aim(w.id, .attack, shot: shot, s)
+            c.pushed = aim != nil
+        case .set where AimPad.wantsDump(actionD) && AimPad.canDump(s, contact: w.id):
+            c.shot = .tip
+            let aim = AimPad.aim(.set, shot: .tip, aimD, side: side, s)
+            c.aim = aim ?? AutoAim.aim(w.id, .set, shot: .tip, s)
             c.dump = true
             c.pushed = aim != nil
         case .set:
-            let pushed = thumb == .power ? d.flatMap { AimPad.pick($0, AimPad.hitters(s, team: side)) } : nil
+            let pushed = aimD.flatMap { AimPad.pick($0, AimPad.hitters(s, team: side)) }
             c.hitter = pushed ?? AutoAim.hitter(w.id, s)
             c.pushed = pushed != nil
         case .block:
-            let pushed = reading(d)
+            let pushed = reading(aimD)
             c.hitter = pushed ?? lastRead
             c.pushed = pushed != nil
         case .receive, .dig:
@@ -237,7 +280,7 @@ final class ActionPad {
         played[w.id] = c
         switch w.kind {
         case .serve, .attack:
-            send(.release(contact: w.id, aim: c.aim?.spot, shot: c.aim?.shot ?? (c.thumb == .soft ? .tip : .power)), time)
+            send(.release(contact: w.id, aim: c.aim?.spot, shot: c.aim?.shot ?? c.shot), time)
         case .receive, .dig:
             send(.tap(contact: w.id), time)
         case .set:

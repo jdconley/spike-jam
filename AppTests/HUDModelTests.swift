@@ -53,8 +53,8 @@ import Testing
         let ball = rig.view.point(SceneMapping.tossContact(rig.s.motion[server]!.pos, team: .home, game: rig.s.settings.gameType))!
         // Aiming: the ring stays on the ball.
         let spot = LocalFrame.toWorld(LocalSpot(d: 6, l: 1), team: .away)
-        let choice = ActionPad.Choice(contact: c, kind: .serve, thumb: .power, aim: PadAim(spot: spot, shot: .power), hitter: nil,
-                                      dump: false, pushed: true)
+        let choice = ActionPad.Choice(contact: c, kind: .serve, shot: .power, actionDown: true, actionDirection: nil,
+                                      aim: PadAim(spot: spot, shot: .power), hitter: nil, dump: false, pushed: true)
         hud.update(.init(live: rig.s, time: press + 0.3, view: rig.view, choice: choice))
         guard let ring = hud.ring else {
             Issue.record("no ring")
@@ -140,8 +140,8 @@ import Testing
             let rig = WindowRig()
             let w = rig.open(.set, 7, athlete: rig.s.lineups[0].settingSetter(isServing: rig.s.isServing(.home)))
             let (hud, _) = model(rig)
-            rig.pad.down(.power, at: rig.clock(w.contactTime - 0.4))
-            if let d { rig.pad.push(.power, d, at: rig.clock(w.contactTime - 0.3)) }
+            rig.pad.down(.aim, at: rig.clock(w.contactTime - 0.4))
+            if let d { rig.pad.push(.aim, d, at: rig.clock(w.contactTime - 0.3)) }
             hud.update(.init(live: rig.s, view: rig.view, choice: rig.pad.choice))
             let lit = hud.setLabels.filter { $0.lit != .no }
             #expect(lit.map(\.lit) == [d == nil ? .auto : .pushed])
@@ -156,9 +156,11 @@ import Testing
                 sticks.ended(label.at, t: rig.clock(w.contactTime - 0.35), touch: 1)
             }
             #expect(rig.sink.actions.isEmpty)
-            rig.pad.down(.power, at: rig.clock(w.contactTime - 0.4))
-            if let d { rig.pad.push(.power, d, at: rig.clock(w.contactTime - 0.3)) }
-            rig.pad.up(.power, at: rig.clock(w.contactTime))
+            if let d {
+                rig.pad.down(.aim, at: rig.clock(w.contactTime - 0.4))
+                rig.pad.push(.aim, d, at: rig.clock(w.contactTime - 0.3))
+            }
+            rig.pad.down(.action, at: rig.clock(w.contactTime))
             #expect(rig.sink.actions == [d == nil ? .tap(contact: w.id) : .setTo(contact: w.id, hitter: lit[0].id)])
         }
     }
@@ -182,11 +184,11 @@ import Testing
         let w = rig.open(.attack, 3, athlete: rig.home(.z4))
         #expect(prompt() == "AIM!")
         let w0 = rig.clock(w.contactTime - 0.5)
-        rig.pad.down(.power, at: w0)
+        rig.pad.down(.aim, at: w0)
         #expect(prompt() == "AIM!")
         // The ring doesn't follow the aim.
         let ring = hud.ring
-        rig.pad.push(.power, .upLeft, at: w0)
+        rig.pad.push(.aim, .upLeft, at: w0)
         _ = prompt()
         #expect(hud.ring == ring)
         rig.closeAll()
@@ -204,65 +206,60 @@ import Testing
         #expect(prompt() == "BLOCK!")
     }
 
-    private func hints(_ hud: HUDModel, right: Bool) -> String? { hud.hints.first { $0.right == right }?.text }
-
-    /// The corner words, per window: power on the right and soft on the left, or swapped.
+    /// Top control tips, shot badge, and trajectory arc reflect the live action thumb direction and
+    /// respect Swap Thumbs.
     @Test(arguments: [false, true])
-    func cornerHints(swapped: Bool) {
+    func topTipsAndShotBadges(swapped: Bool) {
         let rig = WindowRig()
         let (hud, _) = model(rig)
         hud.swapped = { swapped }
         func update() { hud.update(.init(live: rig.s, view: rig.view, choice: rig.pad.choice)) }
-        func words() -> [String?] { [hints(hud, right: !swapped), hints(hud, right: swapped)] }
         update()
-        #expect(hud.hints.isEmpty)
+        #expect(hud.tip == nil && hud.shotBadge == nil && hud.shotArc == nil)
 
         rig.open(.serve, 2, athlete: rig.s.lineups[0].server(), inTicks: 300)
         update()
-        #expect(words() == ["JUMP", "FLOAT"])
+        #expect(hud.tip?.aimLabel == (swapped ? "R AIM" : "L AIM"))
+        #expect(hud.shotBadge?.text == "TOPSPIN")
+        #expect(hud.shotArc != nil)
+        let st = rig.clock(rig.s.time)
+        rig.pad.down(.action, at: st)
+        for (dir, label, shot) in [(PadDirection.up, "TOPSPIN", Shot.power), (.left, "CURVE ←", .curveLeft),
+                                   (.right, "CURVE →", .curveRight), (.down, "FLOAT", .float)] {
+            rig.pad.push(.action, dir, at: st + 0.1)
+            update()
+            #expect(hud.shotBadge?.text == label && hud.shotBadge?.shot == shot && hud.shotBadge?.active == true)
+            #expect(hud.shotArc?.shot == shot)
+        }
+        rig.pad.cancelAll()
         rig.closeAll()
 
-        // TOOL while the soft thumb points down, TIP otherwise.
         let w = rig.open(.attack, 3, athlete: rig.home(.z4))
         update()
-        #expect(words() == ["KILL", "TIP"])
-        #expect(hud.hints.allSatisfy { !$0.active })
+        #expect(hud.shotBadge?.text == "SPIKE" && hud.shotBadge?.active == false)
         let t = rig.clock(w.contactTime)
-        rig.pad.down(.soft, at: t - 0.4)
-        for d in PadDirection.allCases {
-            rig.pad.push(.soft, d, at: t - 0.3)
+        rig.pad.down(.action, at: t - 0.4)
+        for (dir, label, shot) in [(nil, "SPIKE", Shot.power), (.up, "POWER TIP", .powerTip),
+                                   (.down, "TIP", .tip), (.left, "DOWN BALL", .downBall), (.right, "DOWN BALL", .downBall)] as [(PadDirection?, String, Shot)] {
+            rig.pad.push(.action, dir, at: t - 0.3)
             update()
-            #expect(words() == ["KILL", [.down, .downLeft, .downRight].contains(d) ? "TOOL" : "TIP"], "\(d)")
-            #expect(hud.hints.filter(\.active).map(\.thumb) == [.soft])
+            #expect(hud.shotBadge?.text == label && hud.shotBadge?.shot == shot && hud.shotBadge?.active == true, "\(String(describing: dir))")
+            #expect(hud.shotArc?.shot == shot)
         }
-        // The power thumb's down isn't a tool.
-        rig.pad.down(.power, at: t - 0.25)
-        rig.pad.push(.power, .down, at: t - 0.2)
-        update()
-        #expect(words() == ["KILL", "TIP"])
+        rig.pad.cancelAll()
         rig.closeAll()
         update()
-        #expect(hud.hints.isEmpty)
+        #expect(hud.tip == nil && hud.shotBadge == nil)
 
-        for kind in [TouchKind.receive, .dig, .block] {
-            rig.open(kind, 4, athlete: rig.home(.z2))
-            update()
-            #expect(hud.hints.isEmpty, "\(kind)")
-            rig.closeAll()
-        }
-
-        // Never outside a window of yours, or a rally.
-        rig.s.pending = PendingContact(kind: .attack, team: .home, athlete: rig.home(.z4), tick: rig.s.tick + 50, id: ContactID(raw: 8), owner: nil)
-        update()
-        #expect(hud.hints.isEmpty)
+        // Never outside a rally.
         rig.open(.attack, 10, athlete: rig.home(.z4))
         rig.s.phase = .huddle(untilTick: rig.s.tick + 600)
         update()
-        #expect(hud.hints.isEmpty)
+        #expect(hud.tip == nil && hud.shotBadge == nil)
     }
 
-    /// DUMP only when the set can be dumped.
-    @Test func dumpHintOnlyWhenItCan() {
+    /// DUMP appears in the set tip strip only when the set can be dumped.
+    @Test func dumpTipOnlyWhenItCan() {
         var seen: Set<Bool> = []
         for rotation in 0..<6 {
             for quality: Float in [0.2, 1] {
@@ -275,16 +272,15 @@ import Testing
                 hud.update(.init(live: rig.s, view: rig.view, choice: rig.pad.choice))
                 let can = AimPad.canDump(rig.s, contact: w.id)
                 seen.insert(can)
-                #expect(hints(hud, right: true) == "SET")
-                #expect(hints(hud, right: false) == (can ? "DUMP" : nil))
+                #expect(hud.tip?.items.contains { $0.id == "dump" } == can)
             }
         }
         #expect(seen == [true, false])
     }
 
-    /// After 5 GOOD-or-better uses of a touch its words are gone, and stay gone; other touches keep
-    /// theirs, and a worse grade doesn't count.
-    @Test func hintsStopOnceLearned() {
+    /// After 5 GOOD-or-better uses of a touch its tip strip is gone, and stay gone until reset; other
+    /// touches keep theirs, and a worse grade doesn't count.
+    @Test func tipsStopOnceLearnedAndCanReset() {
         let name = "HUDModelTests.\(UUID())"
         let d = UserDefaults(suiteName: name)!
         defer { d.removePersistentDomain(forName: name) }
@@ -296,11 +292,11 @@ import Testing
             id += 1
             let w = rig.open(kind, id, athlete: rig.home(.z4), inTicks: 20)
             hud.update(.init(live: rig.s, view: rig.view))
-            let shown = !hud.hints.isEmpty
+            let shown = hud.tip != nil
             rig.ownership.observe([.judged(w.id, grade)], in: rig.s)
             rig.closeAll()
             hud.update(.init(live: rig.s, events: [.judged(w.id, grade)], view: rig.view))
-            #expect(hud.hints.isEmpty)
+            #expect(hud.tip == nil)
             return shown
         }
         for g in [Grade.perfect, .early, .good, .miss, .late, .good, .wayLate, .perfect] { #expect(play(.attack, g)) }
@@ -313,7 +309,13 @@ import Testing
         next.defaults = d
         rig.open(.attack, 90, athlete: rig.home(.z4))
         next.update(.init(live: rig.s, view: rig.view))
-        #expect(next.hints.isEmpty)
+        #expect(next.tip == nil)
+        // Resetting restores tips.
+        FeelSettings.resetHints(in: d)
+        let (reset, _) = model(rig)
+        reset.defaults = d
+        reset.update(.init(live: rig.s, view: rig.view))
+        #expect(reset.tip != nil)
     }
 
     /// A ring shows where a thumb came down, with the way it pushes, and fades as it lifts.
@@ -333,7 +335,7 @@ import Testing
         let p = CGPoint(x: 800, y: 320)
         sticks.began(p, t: 1010, touch: 1)
         update(10.01)
-        #expect(hud.thumbs == [HUDModel.ThumbRing(thumb: .power, center: p, direction: nil, opacity: 1)])
+        #expect(hud.thumbs == [HUDModel.ThumbRing(thumb: .action, center: p, direction: nil, opacity: 1)])
         sticks.moved(CGPoint(x: 800, y: 280), t: 1010.1, touch: 1)
         update(10.1)
         #expect(hud.thumbs.map(\.center) == [p] && hud.thumbs[0].direction == .up)
@@ -345,59 +347,36 @@ import Testing
         #expect(hud.thumbs.isEmpty)
     }
 
-    /// A hint keeps off its thumb's ring wherever the thumb comes down: over its corner, or right above
-    /// the ring.
-    @Test func hintsKeepOffTheRings() {
+    /// Nothing presented during a rally (prompts, tips, grades, big words) ever enters the lower
+    /// thumb zones; and READY in the huddle sits cleanly in the bottom-right corner off the top bar.
+    @Test func nothingUnderThumbsAndReadyInCorner() {
         for layout in phoneLayouts {
-            for right in [false, true] {
-                let home = layout.hintRect(right: right)
-                #expect(HUDModel.hintRect(home, clearOf: []) == home)
-                for x in stride(from: CGFloat(0), through: layout.size.width, by: 9) {
-                    for y in stride(from: layout.size.height * 0.3, through: layout.size.height, by: 7) {
-                        let ring = HUDModel.ThumbRing(thumb: .power, center: CGPoint(x: x, y: y), direction: nil, opacity: 1)
-                        let r = HUDModel.hintRect(home, clearOf: [ring])
-                        let near = CGPoint(x: min(max(x, r.minX), r.maxX), y: min(max(y, r.minY), r.maxY))
-                        #expect(hypot(near.x - x, near.y - y) > ThumbOverlay.ringRadius)
-                        #expect(r.minX == home.minX && r.maxY <= home.maxY && r.minY > HUDLayout.topBand)
-                    }
+            let thumbs = layout.thumbZones
+            #expect(thumbs.count == 2)
+            for rect in layout.fixedRects + [layout.tipRect] {
+                for tz in thumbs {
+                    #expect(!rect.intersects(tz), "\(rect) intersects thumb zone \(tz)")
                 }
-            }
-        }
-        // Through the model, from where the thumb is.
-        let rig = WindowRig()
-        rig.open(.attack, 3, athlete: rig.home(.z4))
-        let (hud, _) = model(rig)
-        hud.swapped = { false }
-        hud.layout = HUDLayout(size: rig.view.size)
-        let sticks = ThumbSticks(pad: rig.pad)
-        sticks.size = rig.view.size
-        sticks.swapped = { false }
-        sticks.began(CGPoint(x: 800, y: 320), t: rig.clock(rig.s.time), touch: 1)
-        var f = HUDModel.Frame(live: rig.s, view: rig.view, choice: rig.pad.choice)
-        f.sticks = sticks.sticks
-        hud.update(f)
-        let kill = hud.hints.first { $0.thumb == .power }!, tip = hud.hints.first { $0.thumb == .soft }!
-        #expect(kill.rect.maxY < 320 - ThumbOverlay.ringRadius && tip.rect == hud.layout.hintRect(right: false))
-    }
-
-    /// The fixed pieces: the hints sit in the corners, under the court you aim on and inside the safe
-    /// area; a grade is beside the ball, on screen and under the top band.
-    @Test func cornersAndGrades() {
-        for layout in phoneLayouts {
-            for right in [false, true] {
-                let r = layout.hintRect(right: right)
-                #expect(r.minY >= layout.hintTop && r.maxY <= layout.courtBottom)
-                #expect(r.minX >= layout.leading && r.maxX <= layout.size.width - layout.trailing)
-                #expect(right ? r.minX > layout.size.width * 0.7 : r.maxX < layout.size.width * 0.3)
             }
             for x in stride(from: CGFloat(0), through: layout.size.width, by: 20) {
                 for y in stride(from: CGFloat(0), through: layout.size.height, by: 40) {
                     let p = HUDModel.beside(CGPoint(x: x, y: y), in: layout.size)
                     #expect(abs(p.x - x) >= HUDModel.flashHalf + 12)
                     #expect(p.x >= HUDModel.flashHalf && p.x <= layout.size.width - HUDModel.flashHalf && p.y > HUDLayout.topBand)
-                    #expect(p.y < layout.hintTop + HUDLayout.hintBand / 2, "nothing along the bottom")
+                    #expect(p.y < layout.thumbZoneTop, "grade flash entered thumb zone")
                 }
             }
+            // Big words (high or low) stay above the thumb zones.
+            for high in [true, false] {
+                let w = HUDModel.BigWord(text: "BOUNCE!", pool: .power, tilt: 4, high: high, serial: 1)
+                #expect(HUDModel.wordRect(w, layout.size).midY < layout.thumbZoneTop)
+            }
+            // Huddle READY floats cleanly in the bottom-right safe area, well clear of the top bar & score.
+            let ready = layout.readyRect
+            #expect(ready.minY > HUDLayout.topBand + 100)
+            #expect(ready.maxX <= layout.size.width - layout.trailing)
+            #expect(ready.maxY <= layout.size.height - max(layout.insets.bottom, HUDLayout.edge))
+            #expect(!ready.intersects(layout.scoreRect))
         }
     }
 

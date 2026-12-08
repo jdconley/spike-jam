@@ -72,9 +72,19 @@ func busyState(seed: UInt64 = 7, bigPlays: BigPlayMode = .off) -> GameState {
         #expect(GameState(settings: s.settings, rosters: s.rosters, dynamic: back.dynamic) == s)
     }
 
-    /// Phones on an earlier build don't play with this one's big plays.
-    @Test func versionCountsBigPlays() {
-        #expect(Wire.version == 5)
+    /// Phones on an earlier build don't play with this one's curved flights and shots.
+    @Test func versionCountsBigPlays() throws {
+        #expect(Wire.version == 6)
+        var s = busyState()
+        s.ball = Flight.make(from: Vec3(x: -9, y: 2.8, z: 0), to: Vec3(x: 6, y: 0, z: 1), duration: 0.9, startTime: s.time,
+                             curve: Vec3(x: 0, y: 0.38, z: 1.05), wobble: 0.45)
+        let snap = Snapshot(step: s.step, dynamic: s.dynamic(), confirmedThrough: [],
+                            confirmed: Confirmed(step: 0, points: [0, 0], winner: nil, celebrations: []))
+        guard case .snapshot(let back) = try Wire.decode(try Wire.encode(.snapshot(snap))) else {
+            Issue.record("not a snapshot")
+            return
+        }
+        #expect(back.dynamic.ball == s.ball)
     }
 
     /// A tool on its way to the block is part of the snapshot.

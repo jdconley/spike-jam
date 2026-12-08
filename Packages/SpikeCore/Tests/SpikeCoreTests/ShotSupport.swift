@@ -115,16 +115,15 @@ func openZones(_ state: GameState, _ shot: Shot = .power) -> [PadAim] {
     let lineup = s.lineups[1]
     let defenders = Zone.allCases.compactMap { s.motion[lineup.occupant($0, isServing: s.isServing(.away))]?.pos }
     func gap(_ a: PadAim) -> Float { defenders.map { ($0 - a.spot).length }.min()! }
-    return AimPad.zones(.attack, shot == .power ? .power : .soft, side: .home, s)
-        .filter { $0.1.shot == shot && ($0.0 != .up || shot == .power) }.map(\.1).sorted { gap($0) > gap($1) }
+    return AimPad.zones(.attack, shot: shot, side: .home, s).map(\.1).sorted { gap($0) > gap($1) }
 }
 
-func toolAim(_ s: GameState) -> PadAim { AimPad.aim(.attack, .soft, .down, side: .home, s)! }
+func toolAim(_ s: GameState) -> PadAim { AimPad.aim(.attack, shot: .tool, .down, side: .home, s)! }
 
 /// Straight on over the blockers: the zone nearest the line of the ball, deep.
 func overTheBlock(_ s: GameState) -> PadAim {
     let l = AimPad.ballAcross(.home, s)
-    return AimPad.aim(.attack, .power, l < -1.6 ? .upLeft : l > 1.6 ? .upRight : .up, side: .home, s)!
+    return AimPad.aim(.attack, shot: .power, l < -1.6 ? .upLeft : l > 1.6 ? .upRight : .up, side: .home, s)!
 }
 
 /// Away blockers lined up on the ball at the attack.

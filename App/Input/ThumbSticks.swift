@@ -1,10 +1,11 @@
 import CoreGraphics
 import SpikeCore
 
-/// Fingers on the court to `ActionPad` thumbs (thumb controls spec §1, "The stick"): the right
-/// half of the screen is the power thumb and the left half the soft one (or mirrored), a thumb's
-/// stick is centered where it lands, and a push past the dead zone is one of eight directions. One
-/// finger per half: another is ignored, as is one that lands on the HUD's own buttons.
+/// Fingers on the court to `ActionPad` thumbs: the left half of the screen is
+/// the aim thumb (8-way direction for serve/set/attack/block) and the right half
+/// is the action thumb (4-way shot selection + timing), or mirrored via Swap
+/// Thumbs. A thumb's stick is centered where it lands. One finger per half:
+/// another is ignored, as is one that lands on the HUD's own buttons.
 @MainActor
 final class ThumbSticks {
     /// A thumb on the glass.
@@ -24,7 +25,7 @@ final class ThumbSticks {
     var size: CGSize = .zero
     /// The menu button and READY, in this view's coordinates.
     var excludedRects: [CGRect] = []
-    /// The left half is power and the right one soft.
+    /// When true, left half is action and right half is aim.
     var swapped: () -> Bool = { FeelSettings.swapThumbs() }
     /// The thumbs down, for drawing.
     private(set) var sticks: [PadThumb: Stick] = [:]
@@ -35,14 +36,14 @@ final class ThumbSticks {
 
     /// The thumb whose half `p` is in.
     func thumb(at p: CGPoint) -> PadThumb {
-        (p.x >= size.width / 2) != swapped() ? .power : .soft
+        (p.x >= size.width / 2) != swapped() ? .action : .aim
     }
 
     func began(_ p: CGPoint, t: Double, touch key: Int) {
         guard size.width > 0, !pad.isFrozen, !excludedRects.contains(where: { $0.contains(p) }) else { return }
         let thumb = thumb(at: p)
         guard sticks[thumb] == nil else { return }
-        sticks[thumb] = Stick(key: key, center: p, at: p, push: PadPush(deadZone: Self.deadZone))
+        sticks[thumb] = Stick(key: key, center: p, at: p, push: PadPush(deadZone: Self.deadZone, fourWay: thumb == .action))
         pad.down(thumb, at: t)
     }
 
@@ -56,7 +57,7 @@ final class ThumbSticks {
     }
 
     func ended(_ p: CGPoint, t: Double, touch key: Int) {
-        // Where it lifts is inside the lift lock: the aim is already set.
+        // Where it lifts is inside the lift lock: the direction is already set.
         guard let thumb = thumb(of: key) else { return }
         sticks[thumb] = nil
         pad.up(thumb, at: t)

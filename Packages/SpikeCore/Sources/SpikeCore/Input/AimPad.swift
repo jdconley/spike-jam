@@ -31,8 +31,9 @@ public enum PadDirection: UInt8, Codable, CaseIterable, Sendable {
     var mirrored: PadDirection { PadDirection(rawValue: (8 - rawValue) % 8)! }
 }
 
-/// The right thumb is power, the left one soft.
-public enum PadThumb: UInt8, Codable, Sendable { case power, soft }
+/// Left thumb aims (direction for serve/set/attack/block); right thumb selects
+/// the shot and times the touch (or mirrored via Swap Thumbs).
+public enum PadThumb: UInt8, Codable, Sendable { case aim, action }
 
 /// What a push aims at: a world spot on the other court's floor, and how the
 /// ball is struck.
@@ -46,35 +47,94 @@ public struct PadAim: Equatable, Sendable {
     }
 }
 
-/// What each push of a thumb means (thumb controls spec §1): the zones of
-/// the other court, the hitters of your team, and theirs for the read.
+/// What each thumb push means: the left thumb picks the zone on the other court
+/// (or a hitter for sets and block reads), and the right thumb picks the shot
+/// type (serve spin/float, attack shot, or setter dump).
 public enum AimPad {
-    // MARK: Zones
+    // MARK: Shot selection (right thumb)
 
-    /// The spot a push aims a serve, attack or dump (`.set`, soft) at; nil
-    /// without a push (`AutoAim` picks) and for touches that aren't aimed.
-    public static func aim(_ kind: TouchKind, _ thumb: PadThumb, _ d: PadDirection?, side: TeamSide, _ s: GameState) -> PadAim? {
+    /// Serve shot from the right thumb's push: neutral or up is jump topspin,
+    /// left/right curve that way, and down is a float.
+    public static func serveShot(_ d: PadDirection?) -> Shot {
+        switch d {
+        case nil, .up: .power
+        case .left, .upLeft, .downLeft: .curveLeft
+        case .right, .upRight, .downRight: .curveRight
+        case .down: .float
+        }
+    }
+
+    /// Attack shot from the right thumb's push: neutral is a full spike, up is
+    /// a power tip, down is a soft tip, and either side is a down ball.
+    public static func attackShot(_ d: PadDirection?) -> Shot {
+        switch d {
+        case nil: .power
+        case .up: .powerTip
+        case .down: .tip
+        case .left, .right, .upLeft, .upRight, .downLeft, .downRight: .downBall
+        }
+    }
+
+    /// Whether the right thumb's push requests a setter dump.
+    public static func wantsDump(_ d: PadDirection?) -> Bool {
+        switch d {
+        case .down, .downLeft, .downRight: true
+        default: false
+        }
+    }
+
+    // MARK: Zones (left thumb)
+
+    /// The spot a left-thumb push aims a serve, attack or dump (`.set`, `.tip`)
+    /// at, given `shot`; nil without a push (`AutoAim` picks) and for touches
+    /// that aren't aimed.
+    public static func aim(_ kind: TouchKind, shot: Shot, _ d: PadDirection?, side: TeamSide, _ s: GameState) -> PadAim? {
         guard let d else { return nil }
         func at(_ depth: Float, _ l: Float, _ shot: Shot) -> PadAim { PadAim(spot: over(depth, l, side), shot: shot) }
         let x = Float(d.across)
-        switch (kind, thumb) {
-        case (.serve, _), (.attack, .power):
-            let shot: Shot = thumb == .power ? .power : .tip
+        switch kind {
+        case .serve:
             return switch d {
             case .up: at(7.6, 0, shot)
             case .upLeft, .upRight: at(7.4, 3.2 * x, shot)
-            // A swing's comes down inside the 3 m line (a bounce); a serve's, a little past it.
-            case .left, .right, .downLeft, .downRight: at(kind == .attack ? 2.8 : 3.8, 3.4 * x, shot)
+            case .left, .right, .downLeft, .downRight: at(3.8, 3.4 * x, shot)
             case .down: at(4.9, 0, shot)
             }
-        case (.attack, .soft):
-            return switch d {
-            case .up: AutoAim.tip(contact(.attack, side, s), side: side, s)
-            case .left, .right: at(1.9, 2.75 * x, .tip)
-            case .upLeft, .upRight: at(4.7, 2.2 * x, .roll)
-            case .down, .downLeft, .downRight: at(8.4, ballAcross(side, s), .tool)
+        case .attack:
+            switch shot {
+            case .power, .downBall:
+                return switch d {
+                case .up: at(7.6, 0, shot)
+                case .upLeft, .upRight: at(7.4, 3.2 * x, shot)
+                case .left, .right, .downLeft, .downRight: at(2.8, 3.4 * x, shot)
+                case .down: at(4.9, 0, shot)
+                }
+            case .powerTip:
+                return switch d {
+                case .up: at(5.0, 0, .powerTip)
+                case .upLeft, .upRight: at(5.0, 2.8 * x, .powerTip)
+                case .left, .right, .downLeft, .downRight: at(3.7, 2.8 * x, .powerTip)
+                case .down: at(3.7, 0, .powerTip)
+                }
+            case .tip:
+                return switch d {
+                case .up: at(2.6, 0, .tip)
+                case .upLeft, .upRight: at(2.5, 2.5 * x, .tip)
+                case .left, .right, .downLeft, .downRight: at(1.9, 2.6 * x, .tip)
+                case .down: at(2.0, 0, .tip)
+                }
+            case .roll:
+                return switch d {
+                case .up: at(4.7, 0, .roll)
+                case .upLeft, .upRight, .left, .right, .downLeft, .downRight: at(4.7, 2.2 * x, .roll)
+                case .down: at(4.7, 0, .roll)
+                }
+            case .tool:
+                return at(8.4, ballAcross(side, s), .tool)
+            default:
+                return nil
             }
-        case (.set, .soft):
+        case .set where shot == .tip:
             return switch d {
             case .down: AutoAim.tip(contact(.set, side, s), side: side, s)
             case .left, .right, .downLeft, .downRight: at(1.8, 3 * x, .tip)
@@ -86,11 +146,14 @@ public enum AimPad {
         }
     }
 
-    /// Every zone a thumb can light for this touch, each once, with the
-    /// direction that means it.
-    public static func zones(_ kind: TouchKind, _ thumb: PadThumb, side: TeamSide, _ s: GameState) -> [(PadDirection, PadAim)] {
-        [PadDirection.up, .upRight, .right, .down, .left, .upLeft].compactMap { d in
-            aim(kind, thumb, d, side: side, s).map { (d, $0) }
+    /// Every zone the left thumb can light for this touch and `shot`, each once,
+    /// with the direction that means it.
+    public static func zones(_ kind: TouchKind, shot: Shot, side: TeamSide, _ s: GameState) -> [(PadDirection, PadAim)] {
+        if kind == .attack && shot == .tool {
+            return aim(kind, shot: shot, .down, side: side, s).map { [(.down, $0)] } ?? []
+        }
+        return [PadDirection.up, .upRight, .right, .down, .left, .upLeft].compactMap { d in
+            aim(kind, shot: shot, d, side: side, s).map { (d, $0) }
         }
     }
 

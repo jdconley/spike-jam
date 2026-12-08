@@ -5,8 +5,8 @@ import SwiftUI
 /// "#7 · 4" tags; the one you play as stands on a glowing ring with a ME badge, and a teammate's
 /// pick shows their nickname. Tapping a player fans a ring of round buttons out around them: ME,
 /// their plays and BALL. Pressing a play draws its approach and set on the court; one tap picks
-/// and the ring closes. The countdown drains along the top edge, and READY sits beside the score.
-/// It all goes when the huddle does.
+/// and the ring closes. The countdown drains along the top edge, and READY floats in the
+/// bottom-right corner. It all goes when the huddle does.
 struct HuddleOverlay: View {
     let model: HUDModel
     let huddle: HUDModel.HuddleModel
@@ -50,13 +50,14 @@ struct HuddleOverlay: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.62), value: huddle.ring?.athlete)
     }
 
-    /// The line in the top bar: the meaning after a long press, else the one rule.
+    /// The line in the top bar: the meaning after a long press, else the one rule, cleanly centered
+    /// between the menu button and the score.
     private var hint: some View {
-        let x0 = layout.menuRect.maxX + 10, x1 = layout.readyRect.minX - 10
+        let x0 = layout.menuRect.maxX + 10, x1 = layout.scoreRect.minX - 10
         return Text(huddle.meaning ?? (huddle.ring == nil ? "TAP A PLAYER" : "PICK ONE"))
             .font(HUDStyle.font(13)).italic()
             .lineLimit(1).minimumScaleFactor(0.6)
-            .foregroundStyle(.white.opacity(huddle.meaning == nil ? 0.8 : 1))
+            .foregroundStyle(.white.opacity(huddle.meaning == nil ? 0.85 : 1))
             .padding(.horizontal, 14).padding(.vertical, 6)
             .background(HUDStyle.ink, in: Capsule())
             .frame(maxWidth: max(x1 - x0, 0))
@@ -316,22 +317,40 @@ private struct Countdown: View {
     }
 }
 
-/// READY, beside the score.
+/// READY, floating in the open bottom-right corner at natural thumb reach.
 private struct ReadyPill: View {
     let ready: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                if ready { Image(systemName: "checkmark").font(.system(size: 12, weight: .black)) }
-                Text("READY").font(HUDStyle.font(14))
+            HStack(spacing: 8) {
+                Image(systemName: ready ? "checkmark.circle.fill" : "play.fill")
+                    .font(.system(size: ready ? 16 : 13, weight: .black))
+                Text(ready ? "READY" : "READY")
+                    .font(HUDStyle.font(16)).italic()
+                    .tracking(0.6)
             }
-            .foregroundStyle(ready ? .white.opacity(0.7) : .black)
+            .foregroundStyle(ready ? .white.opacity(0.85) : .black)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(ready ? HUDStyle.ink : HUDStyle.gold, in: Capsule())
+            .background {
+                if ready {
+                    Capsule()
+                        .fill(HUDStyle.ink)
+                        .overlay(Capsule().stroke(.white.opacity(0.35), lineWidth: 1.5))
+                } else {
+                    Capsule()
+                        .fill(LinearGradient(colors: [Color(red: 1, green: 0.9, blue: 0.38),
+                                                      Color(red: 1, green: 0.72, blue: 0.16)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .overlay(Capsule().stroke(.white.opacity(0.85), lineWidth: 2))
+                        .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
+                }
+            }
         }
         .buttonStyle(.plain)
+        .scaleEffect(ready ? 0.96 : 1)
+        .animation(.spring(response: 0.22, dampingFraction: 0.65), value: ready)
         .disabled(ready)
         .accessibilityIdentifier("huddle-ready")
     }

@@ -47,7 +47,9 @@ public enum Wire {
     /// 4: slow time (`DynamicState.step`, `.slow`); inputs and packets count real steps.
     /// 5: big plays (`MatchSettings.bigPlays`, `DynamicState.bigPlays`, `RallyNotes.swing`, shapes of
     /// slow time), and `Jump.lead` and `.rise`.
-    public static let version = 5
+    /// 6: curved/topspin/float flights (`Flight.curve`, `.wobble`) and new `Shot` cases
+    /// (`curveLeft`, `curveRight`, `float`, `powerTip`, `downBall`).
+    public static let version = 6
 
     public static func encode(_ m: Message) throws -> Data {
         Data([format] + (try BinaryEncoder().encode(m)))

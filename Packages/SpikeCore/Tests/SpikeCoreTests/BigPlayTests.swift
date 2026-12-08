@@ -418,8 +418,8 @@ private struct Commentator {
             if touched == .block { return ([.toolKill], hitter) }
             switch shot {
             case .tip: return ([dump ? .dumpKill : .tipKill], hitter)
-            case .roll: return ([.rollKill], hitter)
-            case .tool: return ([.kill], hitter)
+            case .powerTip, .roll: return ([.rollKill], hitter)
+            case .tool, .downBall, .curveLeft, .curveRight, .float: return ([.kill], hitter)
             case .power:
                 let steep = touched == .attack && LocalFrame.toLocal(spot, team: winner.other).d < 3
                 return ([steep ? .bounce : .kill], hitter)
@@ -469,7 +469,7 @@ private struct Commentator {
                 var s = state
                 s.settings.bigPlays = .pointsOnly
                 s.rng = SeededRNG(seed: UInt64(k) * 1000 + seed)
-                let c = s.pending!, aim = AimPad.aim(.attack, .power, d, side: .home, s)!
+                let c = s.pending!, aim = AimPad.aim(.attack, shot: .power, d, side: .home, s)!
                 var done = false
                 for _ in 0..<400 where !done {
                     let swing = s.step == s.contactStep(c)
