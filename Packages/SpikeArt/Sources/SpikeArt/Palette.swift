@@ -68,6 +68,9 @@ public enum Palette {
         public static let shirt: SIMD3<Float> = [0.97, 0.97, 0.97]
         /// The polo's collar and placket.
         public static let collar: SIMD3<Float> = [0.9, 0.9, 0.92]
+        /// Skills Camp coach polo: deep navy with gold collar trim.
+        public static let coachShirt: SIMD3<Float> = [0.13, 0.22, 0.38]
+        public static let coachCollar: SIMD3<Float> = [0.96, 0.8, 0.24]
         public static let trousers: SIMD3<Float> = [0.07, 0.07, 0.09]
         public static let shoes: SIMD3<Float> = [0.05, 0.05, 0.06]
         public static let belt: SIMD3<Float> = [0.12, 0.1, 0.1]

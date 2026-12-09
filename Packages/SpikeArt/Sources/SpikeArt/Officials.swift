@@ -12,6 +12,8 @@ public struct OfficialLook: Sendable, Hashable {
         case secondReferee
         /// At a corner, with a flag.
         case lineJudge
+        /// Skills Camp coach on the practice court: navy polo, gold collar trim, whistle.
+        case coach
     }
 
     public var role: Role

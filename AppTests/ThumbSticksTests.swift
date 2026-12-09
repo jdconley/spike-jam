@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import SpikeCore
 import Testing
+import UIKit
 @testable import SpikeJam
 
 /// Fingers to thumbs (thumb controls spec §1, "The stick").
@@ -299,5 +300,182 @@ import Testing
         let all = ["toss", "topspin serve", "curve left serve", "curve right serve", "float serve",
                    "pass", "dig", "set", "dump", "kill", "tip", "powerTip", "downBall", "block", "read"]
         for k in all { #expect(counts[k, default: 0] > 0, "no \(k): \(counts)") }
+    }
+
+    /// `CourtARView` must always claim hit-testing itself with multitouch enabled so RealityKit's
+    /// internal subviews (defaulting to `isMultipleTouchEnabled == false`) never swallow the right
+    /// thumb while the left aim thumb is held down.
+    @Test func courtARViewClaimsMultitouchOverInternalSubviews() {
+        let view = CourtARView(frame: CGRect(x: 0, y: 0, width: 844, height: 390),
+                               cameraMode: .nonAR, automaticallyConfigureSession: false)
+        view.isMultipleTouchEnabled = true
+        let internalSubview = UIView(frame: view.bounds)
+        internalSubview.isMultipleTouchEnabled = false
+        internalSubview.isUserInteractionEnabled = true
+        view.addSubview(internalSubview)
+
+        #expect(view.isMultipleTouchEnabled)
+        #expect(!internalSubview.isUserInteractionEnabled)
+        #expect(view.hitTest(CGPoint(x: 120, y: 200), with: nil) === view)
+        #expect(view.hitTest(CGPoint(x: 720, y: 200), with: nil) === view)
+    }
+
+    /// End-to-end Skills Camp drills driven through the real `LocalClientLoop` + `HumanOwnership`
+    /// + `ActionPad` + `ThumbSticks` pipeline using simultaneous left-thumb aim and right-thumb
+    /// tap / hold-and-release across multiple reps.
+    @Test func campDrillsPlayCleanlyThroughTwinThumbStack() {
+        let cases: [(DrillID, Bool)] = [
+            (DrillID(.passing, .basic), false),
+            (DrillID(.serving, .club), true),
+            (DrillID(.setting, .club), true),
+            (DrillID(.hitting, .club), true),
+            (DrillID(.blocking, .club), true),
+        ]
+        for (drillID, useLeftThumb) in cases {
+            var session = DrillSession(id: drillID, seed: 42)
+            let client = LocalClientLoop(state: session.state) { state, inputs in
+                let events = session.step(inputs: inputs)
+                state = session.state
+                return events
+            }
+            let ownership = HumanOwnership(human: soloHuman, side: .home)
+            let pad = ActionPad(human: soloHuman, ownership: ownership) { _, _ in }
+            let sticks = ThumbSticks(pad: pad)
+            sticks.size = phoneLayouts[1].size
+            pad.send = { [weak client] a, t in
+                client?.send(PlayerInput(human: soloHuman, tick: 0, action: a), at: t)
+            }
+
+            var clock = 500.0
+            _ = client.advance(to: clock)
+            var leftDown = false
+            var rightDown = false
+            var activeContact: ContactID?
+            var tossedContact: ContactID?
+            var repIndex = 0
+            let leftOrigin = CGPoint(x: 140, y: 280)
+            let rightOrigin = CGPoint(x: 720, y: 280)
+
+            for _ in 0..<4000 {
+                clock += Tuning.dt
+                let events = client.advance(to: clock)
+                let live = client.current
+                let cast = session.status.cast
+                pad.allowedHitters = cast.activeHitters
+                pad.allowedReads = cast.activeReads
+                ownership.observe(events, in: live)
+                pad.update(live, time: client.realTime, now: clock)
+
+                // Club Blocking read beat before the block window opens.
+                if drillID.station == .blocking, live.pending?.team == .away, live.pending?.kind == .set, !leftDown {
+                    sticks.began(leftOrigin, t: clock, touch: 1)
+                    let dx: CGFloat = repIndex % 2 == 0 ? -40 : 40
+                    sticks.moved(CGPoint(x: leftOrigin.x + dx, y: leftOrigin.y), t: clock + 0.005, touch: 1)
+                    leftDown = true
+                }
+
+                if let w = ownership.next {
+                    if activeContact != w.id {
+                        activeContact = w.id
+                        tossedContact = nil
+                        repIndex += 1
+                    }
+                    let actClock = clock + (w.actTime - client.realTime)
+
+                    switch w.kind {
+                    case .receive:
+                        if !rightDown && client.realTime >= w.actTime {
+                            sticks.began(rightOrigin, t: clock, touch: 2)
+                            sticks.ended(rightOrigin, t: clock + 0.05, touch: 2)
+                            rightDown = true
+                        }
+                    case .serve:
+                        if tossedContact != w.id {
+                            // Hold right thumb to toss, drag for spin/curve/float, and hold left thumb to aim!
+                            tossedContact = w.id
+                            sticks.began(rightOrigin, t: clock, touch: 2)
+                            let shotOffsets: [CGPoint] = [CGPoint(x: 0, y: -40), CGPoint(x: -40, y: 0), CGPoint(x: 0, y: 40), CGPoint(x: 40, y: 0)]
+                            let d = shotOffsets[(repIndex - 1) % shotOffsets.count]
+                            sticks.moved(CGPoint(x: rightOrigin.x + d.x, y: rightOrigin.y + d.y), t: clock + 0.05, touch: 2)
+                            rightDown = true
+                            if useLeftThumb && !leftDown {
+                                sticks.began(leftOrigin, t: clock + 0.02, touch: 1)
+                                sticks.moved(CGPoint(x: leftOrigin.x - 35, y: leftOrigin.y - 35), t: clock + 0.05, touch: 1)
+                                leftDown = true
+                            }
+                        } else if rightDown && client.realTime >= w.actTime {
+                            sticks.ended(rightOrigin, t: actClock, touch: 2)
+                            rightDown = false
+                            if leftDown {
+                                sticks.ended(leftOrigin, t: actClock + 0.02, touch: 1)
+                                leftDown = false
+                            }
+                        }
+                    case .set:
+                        // Hold left thumb toward alternating hitters while tapping right thumb on green!
+                        if useLeftThumb && !leftDown && client.realTime >= w.actTime - 0.55 {
+                            sticks.began(leftOrigin, t: clock, touch: 1)
+                            let d: CGPoint = repIndex % 2 == 0 ? CGPoint(x: -45, y: 0) : CGPoint(x: 0, y: -45)
+                            sticks.moved(CGPoint(x: leftOrigin.x + d.x, y: leftOrigin.y + d.y), t: clock + 0.02, touch: 1)
+                            leftDown = true
+                        }
+                        if !rightDown && client.realTime >= w.actTime {
+                            sticks.began(rightOrigin, t: clock, touch: 2)
+                            sticks.ended(rightOrigin, t: clock + 0.05, touch: 2)
+                            rightDown = true
+                            if leftDown {
+                                sticks.ended(leftOrigin, t: clock + 0.06, touch: 1)
+                                leftDown = false
+                            }
+                        }
+                    case .attack:
+                        // Hold left thumb to aim + hold right thumb (with shot direction) & release on green!
+                        if useLeftThumb && !leftDown && client.realTime >= w.actTime - 0.55 {
+                            sticks.began(leftOrigin, t: clock, touch: 1)
+                            sticks.moved(CGPoint(x: leftOrigin.x + 35, y: leftOrigin.y - 35), t: clock + 0.02, touch: 1)
+                            leftDown = true
+                        }
+                        if !rightDown && client.realTime >= w.actTime - 0.45 {
+                            sticks.began(rightOrigin, t: clock, touch: 2)
+                            let shotOffsets: [CGPoint] = [.zero, CGPoint(x: 0, y: -40), CGPoint(x: 0, y: 40), CGPoint(x: 40, y: 0)]
+                            let d = shotOffsets[(repIndex - 1) % shotOffsets.count]
+                            if d != .zero {
+                                sticks.moved(CGPoint(x: rightOrigin.x + d.x, y: rightOrigin.y + d.y), t: clock + 0.03, touch: 2)
+                            }
+                            rightDown = true
+                        } else if rightDown && client.realTime >= w.actTime {
+                            sticks.ended(rightOrigin, t: actClock, touch: 2)
+                            rightDown = false
+                            if leftDown {
+                                sticks.ended(leftOrigin, t: actClock + 0.02, touch: 1)
+                                leftDown = false
+                            }
+                        }
+                    case .block:
+                        if !rightDown && client.realTime >= w.actTime {
+                            sticks.began(rightOrigin, t: clock, touch: 2)
+                            sticks.ended(rightOrigin, t: clock + 0.05, touch: 2)
+                            rightDown = true
+                            if leftDown {
+                                sticks.ended(leftOrigin, t: clock + 0.06, touch: 1)
+                                leftDown = false
+                            }
+                        }
+                    default:
+                        break
+                    }
+                } else {
+                    if rightDown {
+                        sticks.cancelAll()
+                        rightDown = false
+                        leftDown = false
+                    }
+                }
+
+                if session.status.isComplete { break }
+            }
+
+            #expect(session.status.isComplete, "\(drillID) failed to complete through real twin-thumb stack: reps=\(session.status.repsCompleted)/\(session.status.spec.goalCount) subs=\(session.status.checkedSubs)")
+        }
     }
 }

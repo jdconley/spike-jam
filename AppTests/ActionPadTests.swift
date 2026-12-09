@@ -571,4 +571,39 @@ import Testing
         rig.pad.down(.action, at: rig.clock(again.contactTime))
         #expect(rig.sink.sent.count == 2)
     }
+
+    /// A natural 120 ms attack tap landing right on green (or +30 ms) lifts past 100 ms but still
+    /// stamps at touch-down and grades PERFECT instead of being killed by graceWindow.
+    @Test func attackTapAndLateHoldReleaseGradeCleanly() {
+        // Natural 120 ms tap starting 25 ms past contact: lifts at +145 ms, still PERFECT!
+        do {
+            let rig = PlayRig(.opening(.attack))
+            let w = rig.w
+            let downAt = rig.clock(w.contactTime, 0.025)
+            rig.down(.aim, at: downAt - 0.35)
+            rig.push(.aim, .upLeft, at: downAt - 0.30)
+            rig.down(.action, at: downAt)
+            rig.up(.action, at: downAt + 0.120)
+            let want = AimPad.aim(.attack, shot: .power, .upLeft, side: .home, rig.s)!
+            #expect(rig.sink.actions == [.release(contact: w.id, aim: want.spot, shot: .power)])
+            #expect(rig.sink.sent[0].time == downAt)
+            rig.go(for: 0.3)
+            #expect(rig.judged[w.id] == .perfect)
+        }
+        // Hold-and-release slightly late (+125 ms, inside goodWindow 145 ms): grades GOOD, not MISS!
+        do {
+            let rig = PlayRig(.opening(.attack))
+            let w = rig.w
+            let t = rig.clock(w.contactTime)
+            rig.down(.aim, at: t - 0.35)
+            rig.push(.aim, .right, at: t - 0.30)
+            rig.down(.action, at: t - 0.30)
+            rig.push(.action, .up, at: t - 0.20)
+            rig.up(.action, at: t + 0.125)
+            let want = AimPad.aim(.attack, shot: .powerTip, .right, side: .home, rig.s)!
+            #expect(rig.sink.actions == [.release(contact: w.id, aim: want.spot, shot: .powerTip)])
+            rig.go(for: 0.3)
+            #expect(rig.judged[w.id] == .good)
+        }
+    }
 }

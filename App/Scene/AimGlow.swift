@@ -208,6 +208,11 @@ struct AimGlow {
         var start: Double
     }
 
+    /// Optional Skills Camp filter: only show set lanes for active drill hitters.
+    var allowedHitters: Set<AthleteID>?
+    /// Optional Skills Camp filter: only show read discs for active opponent drill hitters.
+    var allowedReads: Set<AthleteID>?
+
     /// The last strike the pad sent.
     private var strike: (contact: ContactID, aim: PadAim?)?
     private var shown: Shown?
@@ -244,7 +249,7 @@ struct AimGlow {
         let window = ownership.open.values.sorted { $0.id < $1.id }.first { [.serve, .attack, .set].contains($0.kind) }
         let pop = popped(choice, time)
         let mine = choice.flatMap { c in c.contact == window?.id && c.kind == window?.kind ? c : nil }
-        let now = window.map { Self.show($0, s, at, tick, mine, side, time, pop) }
+        let now = window.map { Self.show($0, s, at, tick, mine, side, time, pop, allowedHitters: allowedHitters) }
         if let shown, shown.contact != now?.contact || shown.kind != now?.kind {
             // Played (or the rally ended): a set's flash is who it went to, the attack coming next
             // on your side.
@@ -267,7 +272,7 @@ struct AimGlow {
                 flash = nil
             }
         }
-        if window == nil, out.lanes.isEmpty { out.lanes = Self.reads(s, at, ownership, choice, time, pop) }
+        if window == nil, out.lanes.isEmpty { out.lanes = Self.reads(s, at, ownership, choice, time, pop, allowedReads: allowedReads) }
         return out
     }
 
@@ -284,12 +289,14 @@ struct AimGlow {
 
     /// The window's zones, hands or lanes, what `c` chooses lit.
     private static func show(_ w: OwnedWindow, _ s: GameState, _ at: GameState, _ tick: Double, _ c: ActionPad.Choice?,
-                             _ side: TeamSide, _ time: Double, _ pop: Float) -> Shown {
+                             _ side: TeamSide, _ time: Double, _ pop: Float,
+                             allowedHitters: Set<AthleteID>? = nil) -> Shown {
         let on: Lit = c?.pushed == true ? .pushed : .auto
         var out = Shown(contact: w.id, kind: w.kind, side: side, glow: GlowState())
         if w.kind == .set, c?.dump != true {
             guard let setter = w.athlete, let from = floor(setter, at, s) else { return out }
             for id in hitters(AimPad.hitters(s, team: side)) {
+                if let allowedHitters, !allowedHitters.contains(id) { continue }
                 guard let to = floor(id, at, s) else { continue }
                 let lit = id == c?.hitter ? on : .no
                 out.glow.lanes.append(GlowState.Lane(hitter: id, from: from, to: to,
@@ -356,12 +363,14 @@ struct AimGlow {
 
     /// Discs under their hitters while a read can still change, or is being played.
     private static func reads(_ s: GameState, _ at: GameState, _ ownership: HumanOwnership, _ choice: ActionPad.Choice?,
-                              _ time: Double, _ pop: Float) -> [GlowState.Lane] {
+                              _ time: Double, _ pop: Float,
+                              allowedReads: Set<AthleteID>? = nil) -> [GlowState.Lane] {
         guard let side = ownership.localSide, let c = s.pending, c.team == side.other, let kind = c.kind else { return [] }
         let blocking = ownership.open.values.contains { $0.kind == .block }
         guard [.receive, .dig, .set].contains(kind) || kind == .attack && blocking else { return [] }
         let pointed = choice?.kind == .block ? choice : nil
         return hitters(AimPad.reads(s, against: c.team)).compactMap { id in
+            if let allowedReads, !allowedReads.contains(id) { return nil }
             guard let p = floor(id, at, s) else { return nil }
             let lit: Lit = id == pointed?.hitter ? .pushed : .no
             return GlowState.Lane(hitter: id, from: p, to: p, light: light(lit, time: time, faint: laneFaint, pop: pop))

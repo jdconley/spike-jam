@@ -130,7 +130,8 @@ public final class PlayerRig {
         let shoe = isOfficial ? Palette.Official.shoes : Palette.shoes[min(max(look.shoeColor, 0), Palette.shoes.count - 1)]
         let gear = look.gear.contains(.darkGear) ? Palette.gearDark : Palette.gearLight
         let jerseyTex = isOfficial ? nil : try? JerseyTexture.texture(team: look.team, number: look.number, libero: look.isLibero)
-        let jersey = isOfficial ? Palette.Official.shirt : Palette.jersey(look.team, libero: look.isLibero)
+        let isCoach = official?.role == .coach
+        let jersey = isCoach ? Palette.Official.coachShirt : (isOfficial ? Palette.Official.shirt : Palette.jersey(look.team, libero: look.isLibero))
         let shorts = isOfficial ? Palette.Official.trousers : Palette.shorts(look.team, libero: look.isLibero)
         // Trousers to the shoe for an official; bare legs for a player.
         let thighColor = isOfficial ? Palette.Official.trousers : skin
@@ -255,10 +256,11 @@ public final class PlayerRig {
     /// The polo's collar and placket, a belt, the lanyard and whistle, fingers, and the flag.
     private func buildOfficialKit(_ o: OfficialLook, width w: Float) {
         let kit = Palette.Official.self
+        let collarColor = o.role == .coach ? kit.coachCollar : kit.collar
         let collar = LowPolyMesh.frustum(y0: -0.03, y1: 0.03, r0: 0.085, r1: 0.075, sides: 10, depthScale: 0.9)
             .translated([0, Dim.torsoH - 0.06, 0])
-        spine.addChild(part(collar, kit.collar, name: "collar"))
-        spine.addChild(part(.box([0.06, 0.16, 0.012], center: [0, Dim.torsoH - 0.16, 0.128 * w]), kit.collar, outline: false,
+        spine.addChild(part(collar, collarColor, name: "collar"))
+        spine.addChild(part(.box([0.06, 0.16, 0.012], center: [0, Dim.torsoH - 0.16, 0.128 * w]), collarColor, outline: false,
                             name: "placket"))
         pelvis.addChild(part(.box([0.38 * w, 0.05, 0.24 * w], center: [0, 0.13, 0]), kit.belt, outline: false, name: "belt"))
         if o.hasWhistle {

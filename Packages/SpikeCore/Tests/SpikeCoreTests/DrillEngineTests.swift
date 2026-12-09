@@ -288,4 +288,79 @@ struct DrillEngineTests {
         }
         #expect(pro.status.repsAttempted >= 5)
     }
+
+    @Test("Every drill isolates the player with Coach and at most 1-2 drill partners")
+    func isolatedDrillCasts() {
+        for id in DrillID.all {
+            var session = DrillSession(id: id)
+            _ = session.step(inputs: [])
+            let cast = session.status.cast
+            #expect(cast.coach != nil, "\(id) should have Coach on court")
+
+            switch (id.station, id.tier) {
+            case (.passing, _):
+                #expect(cast.visibleAthletes.count == 1, "\(id) should be just you + Coach")
+                #expect(cast.homeTargetSpot != nil, "\(id) should show setter target")
+            case (.serving, _):
+                #expect(cast.visibleAthletes.count == 1, "\(id) should be just you + Coach")
+            case (.setting, .basic):
+                #expect(cast.visibleAthletes.count == 2, "\(id) should be you + 1 hitter + Coach")
+                #expect(cast.activeHitters?.count == 1)
+            case (.setting, .club), (.setting, .pro):
+                #expect(cast.visibleAthletes.count == 3, "\(id) should be you + 2 hitters + Coach")
+                #expect(cast.activeHitters?.count == 2)
+            case (.hitting, .basic):
+                #expect(cast.visibleAthletes.count == 1, "\(id) should be just you + Coach (open net)")
+            case (.hitting, .club):
+                #expect(cast.visibleAthletes.count == 2, "\(id) should be you + 1 blocker + Coach")
+            case (.hitting, .pro):
+                #expect(cast.visibleAthletes.count == 3, "\(id) should be you + 1 blocker + 1 digger + Coach")
+            case (.blocking, .basic):
+                #expect(cast.visibleAthletes.count == 2, "\(id) should be you + 1 hitter + Coach")
+                #expect(cast.activeReads?.count == 1)
+            case (.blocking, .club), (.blocking, .pro):
+                #expect(cast.visibleAthletes.count == 3, "\(id) should be you + 2 hitters + Coach")
+                #expect(cast.activeReads?.count == 2)
+            }
+        }
+    }
+
+    @Test("SlowTime clock stays synced across multiple reps so timing windows never drift")
+    func multiRepSlowTimeSync() {
+        for id in [DrillID(.passing, .basic), DrillID(.setting, .basic), DrillID(.hitting, .basic),
+                   DrillID(.hitting, .pro), DrillID(.blocking, .basic), DrillID(.blocking, .club)] {
+            var session = DrillSession(id: id)
+            var windowsSeen = 0
+            runDrill(&session, maxSteps: 4000) { s, w in
+                let actStep = w.kind == .block ? w.contactStep - Tuning.blockJumpTicks / 2 : w.contactStep
+                if s.state.step == actStep {
+                    windowsSeen += 1
+                }
+                // The contact step must never open in the past (would happen if SlowTime.past were wiped).
+                #expect(w.contactStep >= s.state.step - 20, "\(id) rep \(s.status.repNumber): window opened in past")
+                guard s.state.step >= actStep else { return [] }
+                switch w.kind {
+                case .receive:
+                    return [PlayerInput(human: s.human, tick: s.state.step, action: .tap(contact: w.id))]
+                case .set:
+                    return [PlayerInput(human: s.human, tick: s.state.step, action: .tap(contact: w.id))]
+                case .attack:
+                    let spot = AimPad.aim(.attack, shot: .power, .upRight, side: .home, s.state)?.spot
+                    return [PlayerInput(human: s.human, tick: s.state.step,
+                                        action: .release(contact: w.id, aim: spot, shot: .power))]
+                case .block:
+                    var out: [PlayerInput] = []
+                    if let hitter = s.status.cast.activeReads?.first {
+                        out.append(PlayerInput(human: s.human, tick: s.state.step, action: .read(hitter: hitter)))
+                    }
+                    out.append(PlayerInput(human: s.human, tick: s.state.step, action: .block(contact: w.id)))
+                    return out
+                default:
+                    return []
+                }
+            }
+            #expect(windowsSeen >= 4, "\(id) should present timely windows on every rep")
+            #expect(session.status.perfects >= 3, "\(id) should grade PERFECT across reps, got \(session.status.perfects)")
+        }
+    }
 }

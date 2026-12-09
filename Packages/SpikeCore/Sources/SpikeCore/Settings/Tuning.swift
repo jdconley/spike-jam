@@ -345,7 +345,9 @@ extension Tuning {
     public static let earlyLateWindow: Double = 0.250
     /// An input up to this long after the contact moment still plays the
     /// touch; an owned contact waits this long for one before it's a miss.
-    public static let graceWindow: Double = 0.100
+    /// Matches `ServerLoop.rewindCap` (150 ms) and covers the full `goodWindow`
+    /// (145 ms) plus natural quick taps on attack without exceeding network rewind.
+    public static let graceWindow: Double = 0.150
     /// A float serve's power, and the least toughness one that goes over has.
     public static let floatServePower: Float = 0.4
     public static let floatMinQuality: Float = 0.45

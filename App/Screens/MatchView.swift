@@ -434,6 +434,7 @@ final class MatchHost {
         guard scene == nil else { return }
         self.arView = arView
         let scene = CourtScene(arView: arView)
+        officials.root.isEnabled = !mode.isDrill
         scene.root.addChild(officials.root)
         scene.root.addChild(glowView.root)
         bigPlays.attach(to: scene.root)
@@ -607,6 +608,16 @@ final class MatchHost {
         }
         let live = client.current
         let clock = CACurrentMediaTime()
+        if let drill {
+            let cast = drill.session.status.cast
+            scene.drillCast = cast
+            director.visibleAthletes = cast.visibleAthletes
+            pad?.allowedHitters = cast.activeHitters
+            pad?.allowedReads = cast.activeReads
+            hud.allowedHitters = cast.activeHitters
+            glow.allowedHitters = cast.activeHitters
+            glow.allowedReads = cast.activeReads
+        }
         ownership.observe(events, in: live)
         pad?.update(live, time: client.realTime, now: clock)
 
@@ -704,10 +715,12 @@ final class MatchHost {
         let pulses = bigPlays.feel(felt, ownership: ownership, in: live)
         haptics?.play(pulses)
         var cues = Sounds.cues(for: f.events, ownership: ownership) + bigPlays.takeCues()
-        let arguer = scenePlay.flatMap { p in live.motion[p.dispute.arguer].map { SIMD3<Float>($0.pos.x, 1.6, $0.pos.z) } }
-        if officials.update(live, events: f.events, time: f.time, ball: scene.ballPosition,
-                            overrides: scenePlay?.officials ?? [:], focus: arguer) {
-            cues.append(.whistle(.serve))
+        if !mode.isDrill {
+            let arguer = scenePlay.flatMap { p in live.motion[p.dispute.arguer].map { SIMD3<Float>($0.pos.x, 1.6, $0.pos.z) } }
+            if officials.update(live, events: f.events, time: f.time, ball: scene.ballPosition,
+                                overrides: scenePlay?.officials ?? [:], focus: arguer) {
+                cues.append(.whistle(.serve))
+            }
         }
         cues += argumentCues
         for s in squeaks.detect(prev: client.previous, cur: live, events: f.events, local: ownership.controlled(in: live)) {
@@ -766,6 +779,34 @@ final class CourtARView: ARView {
         var key: Int
     }
 
+    /// Always claim hit-testing directly on `CourtARView` so RealityKit's internal subviews
+    /// (which default to `isMultipleTouchEnabled == false`) never swallow a second simultaneous
+    /// thumb when both thumbs are on the screen.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else {
+            return nil
+        }
+        return self
+    }
+
+    override func didAddSubview(_ subview: UIView) {
+        super.didAddSubview(subview)
+        subview.isUserInteractionEnabled = false
+        subview.isMultipleTouchEnabled = true
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        isMultipleTouchEnabled = true
+        isExclusiveTouch = false
+        // Disable any built-in ARView gestures so simultaneous thumb holds never get cancelled.
+        for g in gestureRecognizers ?? [] { g.isEnabled = false }
+        for sub in subviews {
+            sub.isUserInteractionEnabled = false
+            sub.isMultipleTouchEnabled = true
+        }
+    }
+
     /// The order two thumbs' touches count in: as they happened, and at the very same time left
     /// before right. (They come as a set, in no order.)
     static func ordered(_ fingers: [Finger]) -> [Finger] {
@@ -773,7 +814,10 @@ final class CourtARView: ARView {
     }
 
     private func forward(_ touches: Set<UITouch>, _ phase: TouchPhase) {
-        let fingers = touches.map { Finger(at: $0.location(in: self), t: $0.timestamp, key: ObjectIdentifier($0).hashValue) }
+        let fingers = touches.map {
+            Finger(at: $0.location(in: self), t: $0.timestamp,
+                   key: Int(bitPattern: Unmanaged.passUnretained($0).toOpaque()))
+        }
         for f in Self.ordered(fingers) { onTouch?(phase, f.at, f.t, f.key) }
     }
 
@@ -789,6 +833,7 @@ struct MatchARView: UIViewRepresentable {
     func makeUIView(context: Context) -> CourtARView {
         let view = CourtARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
         view.isMultipleTouchEnabled = true
+        view.isExclusiveTouch = false
         host.attach(to: view)
         return view
     }
