@@ -16,10 +16,14 @@ final class AimGlowView {
 
     /// A warm light on the orange court.
     static let warm = UIColor(red: 1, green: 0.95, blue: 0.78, alpha: 1)
+    /// Vivid gold highlight for Skills Camp target zones.
+    static let targetGold = UIColor(red: 1, green: 0.85, blue: 0.22, alpha: 1)
 
     /// One for each direction, so a zone keeps its own.
     private var zones: [ModelEntity] = []
     private let zoneEdge = Edge(order: 4)
+    private let targetFill: ModelEntity
+    private let targetEdge = Edge(order: 5, tint: targetGold)
     private var hands: [(fill: ModelEntity, edge: Edge)] = []
     private var lanes: [ModelEntity] = []
     private var discs: [ModelEntity] = []
@@ -54,9 +58,9 @@ final class AimGlowView {
         let root = Entity()
         private let sides: [ModelEntity]
 
-        init(order: Int32) {
+        init(order: Int32, tint: UIColor = .white) {
             sides = (0..<4).map { _ in
-                let e = AimGlowView.piece("edge", mesh: .generatePlane(width: 1, height: 1), texture: nil, order: order, tint: .white)
+                let e = AimGlowView.piece("edge", mesh: .generatePlane(width: 1, height: 1), texture: nil, order: order, tint: tint)
                 e.components.remove(OpacityComponent.self)
                 e.isEnabled = true
                 return e
@@ -80,6 +84,7 @@ final class AimGlowView {
     init() {
         root.name = "AimGlow"
         let patch = Self.texture(.zone), spot = Self.texture(.spot), hoop = Self.texture(.hoop), lane = Self.texture(.lane)
+        targetFill = Self.plane("campTarget", texture: patch, order: 2, tint: Self.targetGold)
         for _ in PadDirection.allCases { zones.append(Self.plane("aimZone", texture: patch, order: 1)) }
         for _ in 0..<3 {
             let fill = Self.piece("hands", mesh: .generatePlane(width: 1, height: 1), texture: patch, order: 5)
@@ -90,8 +95,8 @@ final class AimGlowView {
             discs.append(Self.plane("hitterDisc", texture: spot, order: 3))
             hoops.append(Self.plane("hitterHoop", texture: hoop, order: 4, tint: .white))
         }
-        for e in zones + hands.map(\.fill) + lanes + discs + hoops { root.addChild(e) }
-        for e in [zoneEdge] + hands.map(\.edge) { root.addChild(e.root) }
+        for e in zones + [targetFill] + hands.map(\.fill) + lanes + discs + hoops { root.addChild(e) }
+        for e in [zoneEdge, targetEdge] + hands.map(\.edge) { root.addChild(e.root) }
     }
 
     /// Draws `g` as seen by `view`.
@@ -122,6 +127,24 @@ final class AimGlowView {
             show(zoneEdge.root, z.light.edge)
         } else {
             hide(zoneEdge.root)
+        }
+        if let target = g.target {
+            let pulse = g.targetPulse
+            let p = SIMD3<Float>(target.center.x, Self.litY + 0.002, target.center.z)
+            targetFill.position = p
+            targetFill.scale = [target.depth, 1, target.across]
+            show(targetFill, (0.24 + 0.12 * pulse) / Self.zoneFill)
+            let edgeP = SIMD3<Float>(target.center.x, Self.edgeY + 0.002, target.center.z)
+            let edgeLight = Light(lit: .pushed, alpha: 0.4, edge: 0.9, pop: 0.25 * pulse)
+            let t = thickness(edgeLight, at: edgeP, view)
+            let slope = max(-simd_normalize(edgeP - camera).y, 0.2)
+            targetEdge.root.position = edgeP
+            targetEdge.root.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+            targetEdge.lay(target.depth, target.across, x: t / slope, y: t)
+            show(targetEdge.root, 0.72 + 0.28 * pulse)
+        } else {
+            hide(targetFill)
+            hide(targetEdge.root)
         }
         for i in hands.indices {
             let (light, edge) = hands[i]

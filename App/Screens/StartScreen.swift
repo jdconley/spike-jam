@@ -83,8 +83,11 @@ struct StartScreen: View {
     let watch: () -> Void
     /// Opens "Play together (same Wi-Fi)".
     var together: () -> Void = {}
+    /// Opens Skills Camp tutorial & practice hub.
+    var camp: () -> Void = {}
     /// Opens with the settings sheet up (`-settings`, for screenshots).
     var startInSettings = false
+    var campProgress: CampProgress = .shared
 
     @AppStorage("start.gameType") private var gameType: GameType = .mens
     @AppStorage("start.tempo") private var tempo: Tempo = .faster
@@ -147,6 +150,25 @@ struct StartScreen: View {
             }
             .accessibilityIdentifier("playSolo")
             .padding(.top, 6)
+            Button(action: camp) {
+                HStack(spacing: 8) {
+                    Image(systemName: campProgress.masteredCount == campProgress.totalCount ? "checkmark.seal.fill" : "figure.volleyball")
+                        .font(.system(size: 16, weight: .black))
+                        .foregroundStyle(Color(red: 0.35, green: 0.96, blue: 0.65))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("SKILLS CAMP")
+                            .font(.system(size: 17, weight: .black).italic())
+                        Text(campSubtitle)
+                            .font(.system(size: 10, weight: .heavy)).tracking(1.3)
+                            .foregroundStyle(Color(red: 0.35, green: 0.96, blue: 0.65))
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 22).padding(.vertical, 9)
+                .background(Color(red: 0.14, green: 0.34, blue: 0.28).opacity(0.68), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color(red: 0.35, green: 0.96, blue: 0.65).opacity(0.6), lineWidth: 1.5))
+            }
+            .accessibilityIdentifier("skillsCamp")
             Button(action: together) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("PLAY TOGETHER")
@@ -184,6 +206,12 @@ struct StartScreen: View {
             .accessibilityIdentifier("settings")
             .padding(.top, 14)
         }
+    }
+
+    private var campSubtitle: String {
+        if campProgress.masteredCount == 0 { return "TUTORIAL · LEARN THE CONTROLS" }
+        if campProgress.masteredCount >= campProgress.totalCount { return "CAMP PRO · QUICK PRACTICE" }
+        return "\(campProgress.masteredCount)/\(campProgress.totalCount) MASTERED · PRACTICE"
     }
 
     private var options: some View {

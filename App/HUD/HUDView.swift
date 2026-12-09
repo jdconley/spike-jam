@@ -25,6 +25,7 @@ struct HUDView: View {
     let model: HUDModel
     let layout: HUDLayout
     let autoplay: Bool
+    var isDrill: Bool = false
     let menu: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -58,17 +59,19 @@ struct HUDView: View {
                 .position(x: layout.promptRect.midX, y: layout.promptRect.midY)
                 .allowsHitTesting(false)
             }
-            if let tip = model.tip {
+            if !isDrill, let tip = model.tip {
                 ControlTipBar(tip: tip)
                     .frame(width: layout.tipRect.width, height: layout.tipRect.height)
                     .position(x: layout.tipRect.midX, y: layout.tipRect.midY)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            ScoreChip(score: model.score, autoplay: autoplay, you: model.ownership.localSide ?? .home, ball: model.followsBall)
-                .frame(width: layout.scoreRect.width, height: layout.scoreRect.height)
-                .position(x: layout.scoreRect.midX, y: layout.scoreRect.midY)
-                .allowsHitTesting(false)
+            if !isDrill {
+                ScoreChip(score: model.score, autoplay: autoplay, you: model.ownership.localSide ?? .home, ball: model.followsBall)
+                    .frame(width: layout.scoreRect.width, height: layout.scoreRect.height)
+                    .position(x: layout.scoreRect.midX, y: layout.scoreRect.midY)
+                    .allowsHitTesting(false)
+            }
             if let b = model.banner {
                 BannerText(banner: b)
                     .position(x: layout.size.width / 2, y: layout.size.height * 0.42)

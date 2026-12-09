@@ -161,9 +161,9 @@ final class ActionPad {
                 // Early hold on either side for pass/dig releases on the ring.
                 act(w, choice(w, aim: nil, action: nil, actionDown: true), at: time)
             } else if cleanTap, holds[.action] == nil, held <= Self.quickTap + Self.hair,
-                      (w.kind == .set || w.kind == .attack || (w.kind == .serve && isTossed(w))),
+                      (w.kind == .set || w.kind == .attack || w.kind == .block || (w.kind == .serve && isTossed(w))),
                       isClose(w, hold.downTime) {
-                // Tap anywhere on set, attack, or a tossed serve: stamp at touch-down with AutoAim.
+                // Tap anywhere on set, attack, block, or a tossed serve: stamp at touch-down with AutoAim.
                 act(w, choice(w, aim: nil, action: nil, actionDown: true), at: hold.downTime)
             }
             return
