@@ -102,6 +102,7 @@ struct RootView: View {
 
     @State private var match: Match?
     @State private var together: Bool
+    @State private var camp = false
     private let launch: LaunchOptions
 
     init(launch: LaunchOptions) {
@@ -126,12 +127,25 @@ struct RootView: View {
 
     @ViewBuilder private var screen: some View {
         if let match {
-            MatchView(mode: match.mode) {
-                // Back to the menu: a match on the same Wi-Fi ends for this phone.
-                match.mode.network?.end()
-                self.match = nil
-            }
+            MatchView(
+                mode: match.mode,
+                exit: {
+                    // Back to the menu (or Skills Camp if we came from a drill).
+                    match.mode.network?.end()
+                    self.match = nil
+                },
+                onNextDrill: { nextID, gameType in
+                    self.match = Match(mode: .drill(nextID, gameType))
+                }
+            )
             .id(match.id)
+        } else if camp {
+            SkillsCampScreen(
+                back: { camp = false },
+                startDrill: { id, gameType in
+                    match = Match(mode: .drill(id, gameType))
+                }
+            )
         } else if together {
             PlayTogetherScreen(back: { together = false },
                                hosted: { match = Match(mode: .network(NetMatch(host: $0, robot: launch.robot))) },
@@ -139,7 +153,7 @@ struct RootView: View {
                                startTab: launch.together, auto: launch.auto, loopbackPort: launch.port)
         } else {
             StartScreen(play: { match = Match(mode: .solo($0)) }, watch: { match = Match(mode: .autoplay) },
-                        together: { together = true }, startInSettings: launch.settings)
+                        together: { together = true }, camp: { camp = true }, startInSettings: launch.settings)
         }
     }
 }

@@ -15,11 +15,13 @@ enum MatchMode: Equatable {
     case assist(MatchSettings)
     /// A match on the same Wi-Fi, hosted here or joined (plan 6).
     case network(NetMatch)
+    /// A focused Skills Camp practice drill (Basic / Club / Pro).
+    case drill(DrillID, GameType)
 
     /// The local human's team, if anyone is playing.
     var localSide: TeamSide? {
         switch self {
-        case .solo, .assist: .home
+        case .solo, .assist, .drill: .home
         case .autoplay: nil
         case .network(let n): n.side
         }
@@ -30,6 +32,8 @@ enum MatchMode: Equatable {
         case .solo(let s), .assist(let s): s
         case .autoplay: Self.autoplaySettings
         case .network(let n): n.settings
+        case .drill(let id, let gameType):
+            DrillSession(id: id, gameType: gameType).state.settings
         }
     }
 
@@ -45,12 +49,17 @@ enum MatchMode: Equatable {
         return nil
     }
 
+    var isDrill: Bool {
+        if case .drill = self { return true }
+        return false
+    }
+
     /// The robot thumbs play the local human's touches.
     var robotPlays: Bool {
         switch self {
         case .assist: true
         case .network(let n): n.robot
-        case .solo, .autoplay: false
+        case .solo, .autoplay, .drill: false
         }
     }
 }
@@ -59,15 +68,17 @@ enum MatchMode: Equatable {
 /// when a solo match ends.
 struct MatchView: View {
     let exit: () -> Void
+    var onNextDrill: ((DrillID, GameType) -> Void)?
     @State private var host: MatchHost
     @Environment(\.scenePhase) private var scenePhase
 
-    init(mode: MatchMode, exit: @escaping () -> Void) {
-        self.init(host: MatchHost(mode: mode), exit: exit)
+    init(mode: MatchMode, exit: @escaping () -> Void, onNextDrill: ((DrillID, GameType) -> Void)? = nil) {
+        self.init(host: MatchHost(mode: mode), exit: exit, onNextDrill: onNextDrill)
     }
 
-    init(host: MatchHost, exit: @escaping () -> Void) {
+    init(host: MatchHost, exit: @escaping () -> Void, onNextDrill: ((DrillID, GameType) -> Void)? = nil) {
         self.exit = exit
+        self.onNextDrill = onNextDrill
         _host = State(initialValue: host)
     }
 
@@ -104,8 +115,31 @@ struct MatchView: View {
                 HuddleOverlay(model: hud, huddle: huddle, layout: layout)
                     .transition(.opacity)
             }
-            HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, menu: leave)
+            if let camp = host.camp {
+                CampOverlay(camp: camp, layout: layout)
+            }
+            HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, isDrill: host.mode.isDrill, menu: leave)
             ArgumentOverlay(model: host.argument, size: layout.size)
+            if let camp = host.camp, camp.status.isComplete {
+                CampMasteryCard(
+                    status: camp.status,
+                    unlockedTier: camp.unlockedTier,
+                    nextDrill: {
+                        let next = CampProgress.shared.nextDrill(after: camp.status.spec.id)
+                        let gameType = host.mode.settings.gameType
+                        host.stop()
+                        if let onNextDrill {
+                            onNextDrill(next, gameType)
+                        } else {
+                            exit()
+                        }
+                    },
+                    practiceMore: { host.continueDrill() },
+                    campMenu: leave
+                )
+                .frame(width: layout.size.width, height: layout.size.height)
+                .transition(.scale(scale: 0.9).combined(with: .opacity))
+            }
             if let banner = host.net.state.banner {
                 NetBanner(text: banner)
                     .position(x: layout.size.width / 2, y: HUDLayout.topBand + 34)
@@ -278,6 +312,18 @@ final class MatchHost {
     let result = MatchResult()
     /// The network banner, for a match on the same Wi-Fi.
     let net = NetStatus()
+    /// Live Skills Camp drill state, when in `.drill` mode.
+    let camp: CampHUD?
+
+    /// Mutable box for `DrillSession` captured by the `LocalClientLoop` stepper.
+    @MainActor
+    private final class DrillBox {
+        var session: DrillSession
+        init(_ session: DrillSession) { self.session = session }
+    }
+    private let drill: DrillBox?
+    private var lastDrillReps = 0
+    private var reportedDrillMastery = false
 
     /// The view's size, from SwiftUI.
     var viewSize: CGSize = .zero { didSet { relayout() } }
@@ -299,11 +345,28 @@ final class MatchHost {
 
     init(mode: MatchMode, makeClient: @escaping ClientFactory = MatchHost.localClient) {
         self.mode = mode
-        if let n = mode.network {
+        if case .drill(let drillID, let gameType) = mode {
+            let box = DrillBox(DrillSession(id: drillID, gameType: gameType, human: Self.soloHuman,
+                                            seed: UInt64.random(in: 1...UInt64.max)))
+            self.drill = box
+            self.camp = CampHUD(status: box.session.status)
+            self.makeClient = { _, _ in
+                LocalClientLoop(state: box.session.state) { state, inputs in
+                    let events = box.session.step(inputs: inputs)
+                    state = box.session.state
+                    return events
+                }
+            }
+            human = Self.soloHuman
+        } else if let n = mode.network {
+            self.drill = nil
+            self.camp = nil
             // The session made the loop (and makes the next one, on Play again).
             self.makeClient = { _, _ in n.client }
             human = n.human
         } else {
+            self.drill = nil
+            self.camp = nil
             self.makeClient = makeClient
             human = mode.localSide == nil ? nil : Self.soloHuman
         }
@@ -442,6 +505,15 @@ final class MatchHost {
 
     /// Whether this phone can start the next match: not a guest's (the host does).
     var canPlayAgain: Bool { mode.network.map(\.isHost) ?? true }
+
+    /// Dismisses the Skills Camp mastery modal and resumes endless practice.
+    func continueDrill() {
+        guard let drill, let camp else { return }
+        drill.session.continuePracticing()
+        camp.status = drill.session.status
+        loop?.resume()
+        freeze()
+    }
 
     /// A fresh match with the same settings and a new seed. On the same Wi-Fi, the host's
     /// session starts it for every phone.
@@ -589,12 +661,40 @@ final class MatchHost {
         frame.sticks = sticks?.sticks ?? [:]
         hud.update(frame)
         // Nothing to aim at until a big play is over.
-        let lit = live.bigPlay != nil ? nil : pad.map { pad in
+        var litGlow = (live.bigPlay != nil ? nil : pad.map { pad in
             let drawn = SceneMapping.interpolated(prev: client.previous, cur: live, alpha: client.alpha)
             return glow.frame(live: live, drawn: drawn, drawnTick: f.time / Tuning.dt, ownership: ownership, choice: pad.choice,
                               time: realTime)
+        }) ?? GlowState()
+        if let drill, let camp {
+            let latest = drill.session.status
+            if latest != camp.status {
+                let addedReps = max(0, latest.repsCompleted - lastDrillReps)
+                if addedReps > 0 {
+                    lastDrillReps = latest.repsCompleted
+                    if let unlocked = CampProgress.shared.record(status: latest, addedReps: addedReps) {
+                        camp.unlockedTier = unlocked
+                    }
+                    haptics?.play([Haptics.Pulse(style: .rigid, intensity: 0.75)])
+                }
+                camp.status = latest
+                if latest.isComplete && !reportedDrillMastery {
+                    reportedDrillMastery = true
+                    if camp.unlockedTier == nil {
+                        camp.unlockedTier = CampProgress.shared.record(status: latest)
+                    }
+                    haptics?.play([Haptics.Pulse(style: .heavy, intensity: 1.0)])
+                    sounds.play([.perfect, .crowd(level: 0.9), .whistle(.matchEnd)], rate: 1)
+                    loop?.pause()
+                    freeze()
+                }
+            }
+            if let tz = latest.targetZone, let ts = latest.targetSpot {
+                litGlow.target = AimGlow.area(.serve, shot: .power, tz, PadAim(spot: ts, shot: .power), side: .home)
+                litGlow.targetPulse = Float(0.5 + 0.5 * sin(realTime * 5.2))
+            }
         }
-        glowView.update(lit ?? GlowState(), view: view)
+        glowView.update(litGlow, view: view)
         let canSkip = human != nil && scenePlay.map { skipped != $0.dispute.startTick } == true
         argument.update(scenePlay, drawn: live, view: view, canSkip: canSkip)
         excludeRects()
@@ -626,6 +726,8 @@ final class MatchHost {
                 reportedOver = true
                 result.winner = w
             }
+        case .drill:
+            break
         case .autoplay, .assist:
             // Three seconds after match point, the next match.
             let since = overSince ?? s.time

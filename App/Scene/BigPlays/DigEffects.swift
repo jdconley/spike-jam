@@ -202,7 +202,9 @@ final class BallCamEffect: PooledEffect {
         for (i, e) in streaks.enumerated() {
             let a = Float(i) / Float(streaks.count) * 2 * .pi
             let length = (0.4 + 0.3 * Float(i % 3)) * Curve.smooth(u, 0.04, 0.16) * gone
-            e.put(stage.ball + (x * cosf(a) + y * sinf(a)) * (0.22 + 0.1 * Float(i % 2)) - d * (0.2 + length / 2), scale: [length, 1, 1], turn: .along(d))
+            let p = stage.ball + (x * cosf(a) + y * sinf(a)) * (0.22 + 0.1 * Float(i % 2)) - d * (0.2 + length / 2)
+            let hide = stage.covers(p, 0.25) || stage.covers(p + d * (length * 0.45), 0.15)
+            e.put(p, scale: hide ? .zero : [length, 1, 1], turn: .along(d))
         }
         for (i, e) in rings.enumerated() {
             let k = Curve.out(u, 0.04 + 0.1 * Double(i), 0.5 + 0.1 * Double(i))
@@ -212,27 +214,48 @@ final class BallCamEffect: PooledEffect {
         for (i, e) in stars.enumerated() {
             let a = Float(i) / 6 * 2 * .pi
             let k = Curve.out(u, 0, 0.7)
-            e.put(stage.touch + (x * cosf(a) + y * sinf(a)) * (0.25 + 0.8 * k), scale: Curve.pop(u, 0, 0.1) * gone * (1 - 0.4 * k),
-                  turn: stage.facing * .turn(t * 5 + a, [0, 0, 1]))
+            let p = stage.touch + (x * cosf(a) + y * sinf(a)) * (0.25 + 0.8 * k)
+            let s = stage.covers(p, 0.18) ? 0 : Curve.pop(u, 0, 0.1) * gone * (1 - 0.4 * k)
+            e.put(p, scale: s, turn: stage.facing * .turn(t * 5 + a, [0, 0, 1]))
         }
     }
 
     private var place: SIMD3<Float> = [-2, 0.85, 0.9]
 
-    /// Where nobody comes between.
+    /// Where nobody comes between, including near the ball right off the digger's platform.
     override func begin() {
         let people = stage.people()
+        let goals: [SIMD3<Float>] = stage.state.motion.values.map { SIMD3($0.goal.x, 0, $0.goal.z) }
+        // In slow time a dig big play covers the early part of the flight as well as mid-flight.
+        let samples: [(u: Double, ball: SIMD3<Float>)] = [0.0, 0.06, 0.12, 0.22, 0.38, 0.6].map { ($0, stage.along($0)) }
+        func sightline(_ from: SIMD3<Float>, _ to: SIMD3<Float>, _ pts: [SIMD3<Float>]) -> Float {
+            let way = to - from
+            let flat = way * [1, 0, 1]
+            let flatLenSq = max(simd_length_squared(flat), 0.01)
+            var worst: Float = 0
+            for feet in pts {
+                let t = simd_dot((feet - from) * [1, 0, 1], flat) / flatLenSq
+                guard t > 0, t < 0.985 else { continue }
+                let p = from + way * t
+                let wide = hypot(p.x - feet.x, p.z - feet.z)
+                if wide < 0.42 && p.y > feet.y + 0.05 && p.y < feet.y + 2.3 {
+                    worst = max(worst, 1 - wide / 0.42)
+                }
+            }
+            return worst
+        }
         var best = Float.infinity
-        for back in [Float(2.0), 1.4, 0.8, 2.6] {
-            for side in [Float(-0.9), 0.9, -1.7, 1.7, -2.4, 2.4] {
-                for high in [Float(0.85), 1.5, 2.2] {
+        for back in [Float(2.0), 1.4, 0.8, 2.6, 3.2] {
+            for side in [Float(-0.9), 0.9, -1.7, 1.7, -2.5, 2.5, -3.3, 3.3] {
+                for high in [Float(0.85), 1.5, 2.2, 2.9] {
                     let to = SIMD3<Float>(-stage.up * back, high, side), p = stage.ball + to
-                    var cost = abs(back - 2) * 0.1 + (high - 0.85) * 0.1 + (abs(side) - 0.9) * 0.1 + (side * stage.ball.z > 0 ? 0.05 : 0)
-                    for k in [Float(1), 0.6] {
-                        let q = stage.ball + to * [1, 1, k]
-                        cost += BigPlayCamera.blocked(q, stage.ball, people) * 3
+                    var cost = abs(back - 2) * 0.08 + (high - 0.85) * 0.12 + (abs(side) - 0.9) * 0.08 + (side * stage.ball.z > 0 ? 0.05 : 0)
+                    for s in samples {
+                        let q = s.ball + to * [1, 1, 1 - 0.5 * Float(s.u)]
+                        cost += (BigPlayCamera.blocked(q, s.ball, people) + sightline(q, s.ball, people)) * 4
+                        cost += (BigPlayCamera.blocked(q, s.ball, goals) + sightline(q, s.ball, goals)) * 2.5
                     }
-                    cost += BigPlayCamera.crowded(p, simd_normalize(stage.ball - p), people)
+                    cost += BigPlayCamera.crowded(p, simd_normalize(stage.ball - p), people) * 1.5
                     if cost < best { (best, place) = (cost, to) }
                 }
             }

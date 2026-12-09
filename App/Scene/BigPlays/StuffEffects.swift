@@ -235,19 +235,31 @@ final class UnderNetCamEffect: PooledEffect {
 
     private var place: SIMD3<Float> = .zero
 
-    /// On the hitter's floor, out from under the net, past the ball, where nobody's feet are in the way.
+    /// On the hitter's floor, out from under the net, past the ball, where nobody's in the way.
     override func begin() {
         let players = stage.people(but: [stage.play.athlete])
+        let allNow = stage.people()
+        let allGoals: [SIMD3<Float>] = stage.state.motion.values.map { SIMD3($0.goal.x, 0, $0.goal.z) }
         let roof = stage.roof
+        let look = roof + [0, 0.3, 0]
+        let ballSamples = [stage.along(0.25), stage.along(0.55), stage.along(0.85), stage.spot + [0, 0.25, 0]]
         var best = Float.infinity
-        for x in [max(Float(2.8), abs(stage.spot.x) + 1.4), max(3.6, abs(stage.spot.x) + 2.2)] {
-            for across in [Float(-2.6), -1.8, -0.9, 0, 0.9, 1.8, 2.6] {
-                let off = SIMD3<Float>(stage.hitters * x, 0.3, across), at = roof * [1, 0, 1] + off
-                let look = roof + [0, 0.3, 0]
-                var cost = BigPlayCamera.crowded(at, simd_normalize(look - at), players) * 4
-                cost += BigPlayCamera.blocked(at, stage.spot + [0, 0.3, 0], players) * 2 + BigPlayCamera.blocked(at, look, players)
-                cost += abs(across) * 0.05 + (abs(at.z) > 5 ? 2 : 0)
-                if cost < best { (best, place) = (cost, off) }
+        for x in [max(Float(2.0), abs(stage.spot.x) + 1.0),
+                  max(2.8, abs(stage.spot.x) + 1.4),
+                  max(3.6, abs(stage.spot.x) + 2.2),
+                  max(4.6, abs(stage.spot.x) + 3.0)] {
+            for y in [Float(0.3), 0.85, 1.5] {
+                for across in [Float(-3.8), -3.0, -2.2, -1.4, -0.7, 0, 0.7, 1.4, 2.2, 3.0, 3.8] {
+                    let off = SIMD3<Float>(stage.hitters * x, y, across), at = roof * [1, 0, 1] + off
+                    var cost = BigPlayCamera.crowded(at, simd_normalize(look - at), players) * 4
+                    for b in ballSamples {
+                        cost += BigPlayCamera.blocked(at, b, allNow) * 3.5
+                        cost += BigPlayCamera.blocked(at, b, allGoals) * 2
+                    }
+                    cost += BigPlayCamera.blocked(at, look, players) * 1.5
+                    cost += (y - 0.3) * 0.25 + abs(across) * 0.04 + (abs(at.z) > 5.4 ? 1.5 : 0)
+                    if cost < best { (best, place) = (cost, off) }
+                }
             }
         }
     }

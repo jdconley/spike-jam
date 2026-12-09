@@ -50,8 +50,11 @@ struct GlowState: Equatable {
     var zones: [Zone] = []
     var blockers: [Blocker] = []
     var lanes: [Lane] = []
+    /// Optional Skills Camp target box on the opponent's floor (Pro Serving Target Sniper).
+    var target: AimGlow.Area?
+    var targetPulse: Float = 0
 
-    var isEmpty: Bool { zones.isEmpty && blockers.isEmpty && lanes.isEmpty }
+    var isEmpty: Bool { zones.isEmpty && blockers.isEmpty && lanes.isEmpty && target == nil }
 }
 
 /// The floor shows what you're about to do (thumb controls spec §1, "What you see"; JD: "faint
