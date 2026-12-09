@@ -47,13 +47,13 @@ final class ActionPad {
     /// Direction changes this soon before a thumb lifts are ignored.
     nonisolated static let liftLock = 0.050
     /// If the aim thumb lifts just before the action thumb strikes, keep its aim for this long.
-    nonisolated static let aimReleaseGrace = 0.150
+    nonisolated static let aimReleaseGrace = 0.180
     /// A quick tap (with no drag) up to this duration on the aim half triggers a tap-anywhere touch
     /// on set, attack, or an already-tossed serve, stamped at touch-down.
-    nonisolated static let quickTap = 0.140
+    nonisolated static let quickTap = 0.150
     /// A crisp no-drag tap on the action half during an attack stamps at touch-down; longer holds
     /// use release timing for hold-and-release shot control.
-    nonisolated static let attackQuickTap = 0.100
+    nonisolated static let attackQuickTap = 0.135
     /// Times this close are the same.
     nonisolated private static let hair = 1e-6
 
@@ -83,6 +83,10 @@ final class ActionPad {
     var isFrozen = false {
         didSet { if isFrozen { cancelAll() } }
     }
+    /// Optional drill filter: only these hitters can be targeted when setting in isolated drills.
+    var allowedHitters: Set<AthleteID>?
+    /// Optional drill filter: only these opponent hitters can be read when blocking in isolated drills.
+    var allowedReads: Set<AthleteID>?
 
     private var holds: [PadThumb: Hold] = [:]
     /// Last aimed direction briefly retained after lifting `.aim` so lifting slightly before
@@ -151,9 +155,9 @@ final class ActionPad {
         let wasSameTossHold = tossHoldContact == window(at: matchTime(time))?.id
         cancel(t)
         if t == .aim {
-            if let d {
-                recentAim = (d, time)
-                read(d, at: time)
+            if let aimLift = d ?? hold.direction {
+                recentAim = (aimLift, time)
+                read(aimLift, at: time)
                 return
             }
             guard let w = window(at: matchTime(time)) else { return }
@@ -297,8 +301,11 @@ final class ActionPad {
             c.dump = true
             c.pushed = aim != nil
         case .set:
-            let pushed = aimD.flatMap { AimPad.pick($0, AimPad.hitters(s, team: side)) }
-            c.hitter = pushed ?? AutoAim.hitter(w.id, s)
+            let map = filteredHitters(s, team: side)
+            let pushed = aimD.flatMap { AimPad.pick($0, map) }
+            let auto = AutoAim.hitter(w.id, s).flatMap { allowedHitters?.contains($0) ?? true ? $0 : nil }
+                ?? PadDirection.allCases.compactMap { map[$0] }.first
+            c.hitter = pushed ?? auto
             c.pushed = pushed != nil
         case .block:
             let pushed = reading(aimD)
@@ -349,7 +356,19 @@ final class ActionPad {
     /// Their hitter a push of `d` means, while the read can change.
     private func reading(_ d: PadDirection?) -> AthleteID? {
         guard let d, canRead, let s = state, let c = s.pending else { return nil }
-        return AimPad.pick(d, AimPad.reads(s, against: c.team))
+        return AimPad.pick(d, filteredReads(s, against: c.team))
+    }
+
+    private func filteredHitters(_ s: GameState, team: TeamSide) -> [PadDirection: AthleteID] {
+        let map = AimPad.hitters(s, team: team)
+        guard let allowedHitters else { return map }
+        return map.filter { allowedHitters.contains($0.value) }
+    }
+
+    private func filteredReads(_ s: GameState, against team: TeamSide) -> [PadDirection: AthleteID] {
+        let map = AimPad.reads(s, against: team)
+        guard let allowedReads else { return map }
+        return map.filter { allowedReads.contains($0.value) }
     }
 
     /// Sends the read a settled push of `d` means, if it's new.

@@ -317,6 +317,8 @@ final class HUDModel {
     @ObservationIgnored var nickname: @MainActor (HumanID) -> String? = { _ in nil }
     /// Which side of the screen the thumbs are on.
     @ObservationIgnored var swapped: () -> Bool = { FeelSettings.swapThumbs() }
+    /// Optional Skills Camp filter: only draw set labels over active drill hitters.
+    @ObservationIgnored var allowedHitters: Set<AthleteID>?
     /// Where the good uses of each touch are kept, so its hints stay gone; nil keeps them for this
     /// match only.
     @ObservationIgnored var defaults: UserDefaults? {
@@ -495,6 +497,7 @@ final class HUDModel {
         var labels: [SetLabel] = []
         if let side, !playing, s.phase == .rally, let c = s.pending, c.kind == .set, c.team == side {
             for l in Self.setLabels(s, team: side) {
+                if let allowedHitters, !allowedHitters.contains(l.id) { continue }
                 guard let at = head(l.id, lift: 0.9) else { continue }
                 var label = SetLabel(id: l.id, call: l.call, text: l.call.display, at: at, live: l.live)
                 if let choice = f.choice, choice.contact == c.id, choice.hitter == l.id { label.lit = choice.pushed ? .pushed : .auto }

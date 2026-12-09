@@ -85,6 +85,14 @@ public struct SlowTime: Codable, Equatable, Sendable {
         spans = spans.compactMap { $0.from >= t ? nil : $0.end > t ? Self.cut($0, at: t) : $0 }
     }
 
+    /// Resets active slow-time spans while keeping the `step ↔ tick` mapping exact so
+    /// `realStep(ofTick: tick) == step` and `playTime(atStep: step) == tick * dt` hold cleanly
+    /// across practice drill rep resets.
+    public mutating func sync(tick: Int, step: Int) {
+        spans = []
+        past = max(step - tick, 0)
+    }
+
     private static func cut(_ s: Span, at t: Int) -> Span {
         var s = s
         s.end = t

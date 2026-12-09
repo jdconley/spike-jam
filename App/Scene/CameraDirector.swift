@@ -93,6 +93,9 @@ final class CameraDirector {
     }
     /// Reduce Motion: no punch-in and no shake.
     var reduceMotion: () -> Bool = { false }
+    /// Optional isolated Skills Camp filter: only frame visible athletes so hidden parked players
+    /// never pull the camera back.
+    var visibleAthletes: Set<AthleteID>?
     /// The shot drawn last frame, but for a big play's.
     private(set) var current: CameraShot = CameraDirector.wideSideline
     private(set) var kind: Kind = .wide
@@ -242,8 +245,9 @@ final class CameraDirector {
         }
         keep([-dir * Self.behindDepth, 0, 0])
         keep([-dir, Self.behindLoft, 0])
-        // Your six, feet to head (and up, when they jump).
+        // Your visible players, feet to head (and up, when they jump).
         for (_, id) in s.lineups[local.rawValue].onCourt(isServing: s.isServing(local)) {
+            if let visibleAthletes, !visibleAthletes.contains(id) { continue }
             guard let m = s.motion[id] else { continue }
             let feet = m.height(atTick: s.tick)
             keep([m.pos.x, feet, m.pos.z])

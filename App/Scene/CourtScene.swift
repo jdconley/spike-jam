@@ -50,6 +50,13 @@ final class CourtScene {
     /// Poses for players with their feet on the floor and nothing to do, once a big play has won the point:
     /// the winners cheer and the losers can't believe it.
     var reactions: PlayReactions?
+    /// Isolated Skills Camp practice cast: when non-nil, only `visibleAthletes` are shown on court
+    /// and the Skills Camp Coach rig + optional floor target are rendered.
+    var drillCast: DrillCast?
+
+    private let coachRig: PlayerRig
+    private var coachYaw: Float?
+    private let passTargetRing: ModelEntity
 
     init(arView: ARView, style: ArtStyle = .placeholder) {
         self.style = style
@@ -76,6 +83,19 @@ final class CourtScene {
         ballShadow.name = "ballShadow"
         ballShadow.isEnabled = false
         root.addChild(ballShadow)
+
+        coachRig = PlayerRig(official: OfficialLook(role: .coach, skinTone: 3, hair: .crop, hairColor: 1, build: .average),
+                             heightM: 1.82, style: style)
+        coachRig.entity.name = "SkillsCampCoach"
+        coachRig.entity.isEnabled = false
+        root.addChild(coachRig.entity)
+
+        var ringMat = UnlitMaterial(color: UIColor(red: 0.32, green: 0.96, blue: 0.65, alpha: 0.32))
+        ringMat.blending = .transparent(opacity: .init(floatLiteral: 1))
+        passTargetRing = ModelEntity(mesh: .generateCylinder(height: 0.004, radius: 0.85), materials: [ringMat])
+        passTargetRing.name = "campPassTarget"
+        passTargetRing.isEnabled = false
+        root.addChild(passTargetRing)
 
         root.addChild(camera)
         setShot(.wideSideline)
@@ -121,6 +141,10 @@ final class CourtScene {
         let inRally = cur.phase == .rally
 
         for (id, rig) in rigs {
+            if let visible = drillCast?.visibleAthletes, !visible.contains(id) {
+                rig.entity.isEnabled = false
+                continue
+            }
             guard let m = cur.motion[id] else {
                 rig.entity.isEnabled = false
                 continue
@@ -171,6 +195,58 @@ final class CourtScene {
         }
         // A step behind the clock, like everything drawn.
         drawBall(cur, at: t, realTime: (realTime ?? cur.realTime) - Tuning.dt)
+        updateCoach(cur, at: t, frameDt: frameDt)
+    }
+
+    /// Renders and poses the Skills Camp Coach + optional passing target ring during isolated drills.
+    private func updateCoach(_ cur: GameState, at t: Double, frameDt: Float) {
+        if let spot = drillCast?.homeTargetSpot {
+            passTargetRing.position = [spot.x, 0.006, spot.z]
+            if !passTargetRing.isEnabled { passTargetRing.isEnabled = true }
+        } else if passTargetRing.isEnabled {
+            passTargetRing.isEnabled = false
+        }
+
+        guard let coach = drillCast?.coach else {
+            if coachRig.entity.isEnabled { coachRig.entity.isEnabled = false }
+            coachYaw = nil
+            return
+        }
+        if !coachRig.entity.isEnabled { coachRig.entity.isEnabled = true }
+        coachRig.entity.position = [coach.pos.x, 0, coach.pos.z]
+
+        let lookVec: Vec2
+        if coach.action == .watch, let b = ballPosition {
+            let delta = Vec2(x: b.x - coach.pos.x, z: b.z - coach.pos.z)
+            lookVec = delta.length > 0.2 ? delta : coach.facing
+        } else {
+            lookVec = coach.facing
+        }
+        let targetYaw = SceneMapping.yaw(facing: lookVec)
+        let yaw = SceneMapping.lerpAngle(coachYaw ?? targetYaw, targetYaw, min(1, frameDt * 10))
+        coachYaw = yaw
+        coachRig.entity.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0])
+
+        let elapsed = coach.actionTime.map { t - $0 }
+        let choice: SceneMapping.PoseChoice
+        if let elapsed, elapsed >= 0, elapsed < 0.55 {
+            let u = Float(min(max(elapsed / 0.55, 0), 1))
+            switch coach.action {
+            case .toss:
+                choice = SceneMapping.PoseChoice(pose: .setHands, phase: min(1, 0.45 + 0.55 * u))
+            case .set:
+                choice = SceneMapping.PoseChoice(pose: .setHands, phase: min(1, 0.55 + 0.45 * u))
+            case .serve, .spike:
+                choice = SceneMapping.PoseChoice(pose: .spikeSwing, phase: min(1, 0.5 + 0.5 * u))
+            case .watch:
+                choice = SceneMapping.PoseChoice(pose: .stand, phase: 0)
+            }
+        } else {
+            choice = SceneMapping.PoseChoice(pose: .stand, phase: 0)
+        }
+        if coachRig.currentPose != choice.pose || coachRig.currentPhase != choice.phase {
+            coachRig.pose(choice.pose, phase: choice.phase)
+        }
     }
 
     private func drawBall(_ cur: GameState, at t: Double, realTime: Double) {

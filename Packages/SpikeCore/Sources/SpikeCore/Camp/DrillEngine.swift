@@ -30,11 +30,11 @@ public enum DrillStation: String, CaseIterable, Codable, Sendable, Identifiable 
 
     public var summary: String {
         switch self {
-        case .passing: "Read incoming serves and nail the green timing ring."
-        case .serving: "Toss, aim corners, and master topspin, curve, and float."
-        case .setting: "Feed every hitter on the court and mix in setter dumps."
-        case .hitting: "Crush open-net spikes, tips, power tips, and down balls."
-        case .blocking: "Read their setter and shut down attacks at the net."
+        case .passing: "Coach feeds free balls and serves — nail the green timing ring."
+        case .serving: "Toss, aim open-court zones, and master topspin, curve, and float."
+        case .setting: "Coach tosses to your hands — feed your hitters and mix in dumps."
+        case .hitting: "Coach sets you at the net — crush spikes, tips, and down balls."
+        case .blocking: "Read Coach's sets across the net and roof the hitter."
         }
     }
 }
@@ -110,6 +110,58 @@ public struct DrillSubGoal: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// The Skills Camp Coach on the isolated practice court: tosses, serves, hits, sets, or watches.
+public struct DrillCoach: Equatable, Sendable {
+    public enum Action: String, Equatable, Sendable {
+        case watch
+        case toss
+        case serve
+        case spike
+        case set
+    }
+
+    public var pos: Vec2
+    /// Direction vector the coach faces on the floor.
+    public var facing: Vec2
+    public var action: Action
+    /// Play time when the coach launched the ball, for pose animation.
+    public var actionTime: Double?
+
+    public init(pos: Vec2, facing: Vec2, action: Action, actionTime: Double? = nil) {
+        self.pos = pos
+        self.facing = facing
+        self.action = action
+        self.actionTime = actionTime
+    }
+}
+
+/// Who is on the isolated practice court for the current rep.
+/// Every other player on the 12-player roster is hidden and kept completely out of play.
+public struct DrillCast: Equatable, Sendable {
+    /// Only these athletes are rendered and participate in the drill.
+    public var visibleAthletes: Set<AthleteID>
+    /// For setting drills: only these teammates are live set targets.
+    public var activeHitters: Set<AthleteID>?
+    /// For blocking drills: only these opponent hitters are on court and readable.
+    public var activeReads: Set<AthleteID>?
+    /// The Skills Camp Coach running the drill on court.
+    public var coach: DrillCoach?
+    /// Optional target spot on home's floor (e.g. setter target ring during Passing drills).
+    public var homeTargetSpot: Vec2?
+
+    public init(visibleAthletes: Set<AthleteID> = [],
+                activeHitters: Set<AthleteID>? = nil,
+                activeReads: Set<AthleteID>? = nil,
+                coach: DrillCoach? = nil,
+                homeTargetSpot: Vec2? = nil) {
+        self.visibleAthletes = visibleAthletes
+        self.activeHitters = activeHitters
+        self.activeReads = activeReads
+        self.coach = coach
+        self.homeTargetSpot = homeTargetSpot
+    }
+}
+
 /// Static specification for a single Skills Camp drill.
 public struct DrillSpec: Equatable, Sendable {
     public var id: DrillID
@@ -124,27 +176,27 @@ public struct DrillSpec: Equatable, Sendable {
 
     public static func spec(for id: DrillID) -> DrillSpec {
         switch (id.station, id.tier) {
-        // MARK: Passing
+        // MARK: Passing (You + Coach)
         case (.passing, .basic):
-            DrillSpec(id: id, name: "First Touch",
+            DrillSpec(id: id, name: "Coach Toss",
                       goalLine: "5 GOOD-or-better passes",
-                      coachCue: "Tap anywhere right as the ring hits GREEN!",
+                      coachCue: "Coach tosses free balls — tap anywhere right on GREEN!",
                       goalCount: 5, minPerfects: 0, subGoals: [],
                       tempo: .fast, difficulty: .easy)
         case (.passing, .club):
             DrillSpec(id: id, name: "Serve Receive",
                       goalLine: "6 passes (at least 3 PERFECT)",
-                      coachCue: "Faster serves incoming — lock onto the green ring!",
+                      coachCue: "Coach serves faster — lock onto the green ring!",
                       goalCount: 6, minPerfects: 3, subGoals: [],
                       tempo: .faster, difficulty: .medium)
         case (.passing, .pro):
             DrillSpec(id: id, name: "Libero Lock-In",
                       goalLine: "5 PERFECT passes",
-                      coachCue: "Full speed! Drop 5 PERFECT dimes to your setter.",
+                      coachCue: "Coach hits & serves full speed! Drop 5 PERFECT dimes!",
                       goalCount: 5, minPerfects: 5, subGoals: [],
                       tempo: .stupidFast, difficulty: .hard)
 
-        // MARK: Serving
+        // MARK: Serving (You + Coach)
         case (.serving, .basic):
             DrillSpec(id: id, name: "Toss & Strike",
                       goalLine: "5 clean serves in",
@@ -165,21 +217,21 @@ public struct DrillSpec: Equatable, Sendable {
         case (.serving, .pro):
             DrillSpec(id: id, name: "Target Sniper",
                       goalLine: "5 target-zone hits (at least 2 PERFECT)",
-                      coachCue: "Aim LEFT thumb into the GOLD target zone and fire!",
+                      coachCue: "Aim LEFT thumb into the GOLD box & serve with RIGHT!",
                       goalCount: 5, minPerfects: 2, subGoals: [],
                       tempo: .faster, difficulty: .hard)
 
-        // MARK: Setting
+        // MARK: Setting (You + Coach + 1 or 2 Hitters)
         case (.setting, .basic):
             DrillSpec(id: id, name: "Quick Hands",
                       goalLine: "5 GOOD-or-better sets",
-                      coachCue: "Tap anywhere on GREEN to feed your hitters!",
+                      coachCue: "Coach tosses to you — tap RIGHT on GREEN to set your hitter!",
                       goalCount: 5, minPerfects: 0, subGoals: [],
                       tempo: .fast, difficulty: .easy)
         case (.setting, .club):
             DrillSpec(id: id, name: "Run the Offense",
-                      goalLine: "5 aimed sets to at least 2 hitters",
-                      coachCue: "Push LEFT thumb toward a hitter, tap RIGHT on GREEN!",
+                      goalLine: "5 aimed sets to both hitters",
+                      coachCue: "Hold LEFT thumb toward a hitter, tap RIGHT on GREEN!",
                       goalCount: 5, minPerfects: 0,
                       subGoals: [
                           DrillSubGoal(id: "hitter1", label: "1ST HITTER"),
@@ -189,7 +241,7 @@ public struct DrillSpec: Equatable, Sendable {
         case (.setting, .pro):
             DrillSpec(id: id, name: "Setter IQ & Dump",
                       goalLine: "4 aimed sets + 2 sneaky Setter Dumps",
-                      coachCue: "Aim LEFT for sets — or hold RIGHT ↓ on GREEN to DUMP!",
+                      coachCue: "Hold LEFT to set — or hold RIGHT ↓ on GREEN to DUMP!",
                       goalCount: 6, minPerfects: 0,
                       subGoals: [
                           DrillSubGoal(id: "sets", label: "4 AIMED SETS"),
@@ -197,17 +249,17 @@ public struct DrillSpec: Equatable, Sendable {
                       ],
                       tempo: .faster, difficulty: .hard)
 
-        // MARK: Hitting
+        // MARK: Hitting (You + Coach [+ 1 Blocker / + 1 Digger])
         case (.hitting, .basic):
             DrillSpec(id: id, name: "Rip the Spike",
                       goalLine: "5 clean open-net spikes",
-                      coachCue: "Open net! Tap anywhere (or hold R & release) on GREEN!",
+                      coachCue: "Coach sets you open-net! Tap (or hold R & release) on GREEN!",
                       goalCount: 5, minPerfects: 0, subGoals: [],
                       tempo: .fast, difficulty: .easy)
         case (.hitting, .club):
             DrillSpec(id: id, name: "Place & Craft",
                       goalLine: "6 hits using at least 3 shot types",
-                      coachCue: "Hold RIGHT: neutral Spike, ↑ Power Tip, ↓ Tip, ←/→ Down Ball!",
+                      coachCue: "Hold RIGHT: Spike, ↑ Pwr Tip, ↓ Tip, ←/→ Down Ball!",
                       goalCount: 6, minPerfects: 0,
                       subGoals: [
                           DrillSubGoal(id: "spike", label: "SPIKE"),
@@ -219,21 +271,21 @@ public struct DrillSpec: Equatable, Sendable {
         case (.hitting, .pro):
             DrillSpec(id: id, name: "Burn the Block",
                       goalLine: "5 kills vs. live block (at least 2 PERFECT)",
-                      coachCue: "Aim LEFT thumb for the open court and crush 5 kills!",
+                      coachCue: "Aim LEFT thumb around the defender & crush 5 kills!",
                       goalCount: 5, minPerfects: 2, subGoals: [],
                       tempo: .faster, difficulty: .hard)
 
-        // MARK: Blocking
+        // MARK: Blocking (You + Coach + 1 or 2 Hitters)
         case (.blocking, .basic):
             DrillSpec(id: id, name: "Time the Roof",
                       goalLine: "5 GOOD-or-better block jumps",
-                      coachCue: "Watch their set — tap RIGHT on GREEN to jump at peak!",
+                      coachCue: "Coach sets in front of you — tap RIGHT on GREEN to jump!",
                       goalCount: 5, minPerfects: 0, subGoals: [],
                       tempo: .fast, difficulty: .easy)
         case (.blocking, .club):
             DrillSpec(id: id, name: "Read the Hitter",
                       goalLine: "5 reads + timed block jumps",
-                      coachCue: "Push LEFT thumb toward their hitter while they set, then jump!",
+                      coachCue: "Hold LEFT thumb to read their hitter, then tap RIGHT to jump!",
                       goalCount: 5, minPerfects: 0, subGoals: [],
                       tempo: .faster, difficulty: .medium)
         case (.blocking, .pro):
@@ -280,6 +332,8 @@ public struct DrillStatus: Equatable, Sendable {
     public var targetZone: PadDirection?
     /// World spot of `targetZone` on the opponent court, for highlighting.
     public var targetSpot: Vec2?
+    /// Isolated cast currently on the practice court (just you + coach + optional drill partner).
+    public var cast: DrillCast = DrillCast()
     public var feedback: CoachFeedback?
     public var isComplete: Bool = false
     /// Stays true even after `continuePracticing()` dismisses the mastery overlay.
@@ -313,7 +367,8 @@ public struct DrillStatus: Equatable, Sendable {
 }
 
 /// Runs a single Skills Camp practice drill directly on top of SpikeCore's real `GameState` and
-/// physics engine — giving players clean, repeatable reps without full-match chaos.
+/// physics engine on an isolated practice court (just you and a Coach, plus 1–2 drill partners
+/// where the skill calls for it) — zero 6v6 chaos, exact timing parity with real matches.
 public struct DrillSession: Sendable {
     public let id: DrillID
     public let spec: DrillSpec
@@ -339,6 +394,8 @@ public struct DrillSession: Sendable {
     private var aimedSetsCount = 0
     private var dumpsCount = 0
     private var drillRng: SeededRNG
+    /// For Club/Pro Blocking: the tick when Coach's self-toss peaks and Coach sets one of the 2 visible hitters.
+    private var pendingCoachBlockSet: (tick: Int, hitter: AthleteID, call: PlayCall)?
 
     /// Target zones cycled in Pro Serving (Target Sniper).
     private static let serveTargets: [PadDirection] = [.upLeft, .upRight, .left, .right, .up, .down]
@@ -377,22 +434,30 @@ public struct DrillSession: Sendable {
     }
 
     /// Advances the drill by one fixed 60 Hz real step, forwarding real player inputs through
-    /// SpikeCore and handling clean rep resets & coaching feedback.
+    /// SpikeCore and handling clean rep resets, court isolation, and coaching feedback.
     public mutating func step(inputs: [PlayerInput]) -> [GameEvent] {
         // Track what the human sent for the current rep so coaching can praise/guide accurately.
-        for input in inputs where input.human == human {
-            switch input.action {
+        var forwarded = inputs
+        for idx in forwarded.indices where forwarded[idx].human == human {
+            let action = forwarded[idx].action
+            switch action {
             case .read:
                 repReadMade = true
             case .release(let c, let aim, let shot) where c == repContact:
                 repShot = shot
                 repAim = aim
-                repAction = input.action
+                repAction = action
             case .setTo(let c, _) where c == repContact,
                  .dump(let c, _) where c == repContact,
-                 .tap(let c) where c == repContact,
                  .block(let c) where c == repContact:
-                repAction = input.action
+                repAction = action
+            case .tap(let c) where c == repContact:
+                repAction = action
+                // In isolated Setting drills, route plain taps to an active visible hitter
+                // (never an invisible back-row player) while preserving `repAction = .tap` for coaching.
+                if id.station == .setting, let firstVisible = defaultActiveHitter() {
+                    forwarded[idx].action = .setTo(contact: c, hitter: firstVisible)
+                }
             default:
                 break
             }
@@ -404,8 +469,9 @@ public struct DrillSession: Sendable {
             startNextRep(initial: true)
             let events = SpikeCore.step(&state, inputs: [])
             if id.station != .blocking { repContact = state.pending?.id }
+            isolateHiddenPlayers()
             observe(events)
-            return events
+            return filterDrillEvents(events)
         }
 
         // Wait out the brief inter-rep pause before launching the next ball.
@@ -415,19 +481,23 @@ public struct DrillSession: Sendable {
                 startNextRep(initial: false)
                 let events = SpikeCore.step(&state, inputs: [])
                 if id.station != .blocking { repContact = state.pending?.id }
+                isolateHiddenPlayers()
                 observe(events)
-                return events
+                return filterDrillEvents(events)
             }
         }
 
-        let rawEvents = SpikeCore.step(&state, inputs: inputs)
+        // In Club/Pro Blocking, when Coach's brief self-toss reaches the set tick, launch Coach's
+        // high set directly to one of the 2 visible away hitters so a real BlockWindow opens.
+        if let coachSet = pendingCoachBlockSet, state.tick + 1 >= coachSet.tick {
+            pendingCoachBlockSet = nil
+            launchCoachBlockSet(hitter: coachSet.hitter, call: coachSet.call)
+        }
+
+        let rawEvents = SpikeCore.step(&state, inputs: forwarded)
+        enforceDrillIsolation(events: rawEvents)
         observe(rawEvents)
         let events = filterDrillEvents(rawEvents)
-
-        // Keep away blockers off the net in Basic Hitting so it's a true open-net hitting line.
-        if id == DrillID(.hitting, .basic) {
-            keepAwayBackOffNet()
-        }
 
         // Never enter huddle, dispute, or matchOver during a practice drill.
         switch state.phase {
@@ -462,12 +532,15 @@ public struct DrillSession: Sendable {
         repReadMade = false
         repEvaluated = false
         resetAtStep = nil
+        pendingCoachBlockSet = nil
 
         state.phase = .rally
         state.ball = nil
         state.pending = nil
         state.inputBuffer = []
-        state.slow = SlowTime()
+        // CRITICAL: keep `step ↔ tick` mapping exact (`realStep(ofTick: tick) == step`)!
+        // Never wipe `state.slow = SlowTime()`, which zeroes `past` and desyncs every rep after Rep 1.
+        state.slow.sync(tick: state.tick, step: state.step)
         state.bigPlays.newest = nil
         state.disputes.current = nil
         state.notes.afterBlock = nil
@@ -481,6 +554,7 @@ public struct DrillSession: Sendable {
         state.touchesThisSide = 0
         status.targetZone = nil
         status.targetSpot = nil
+        status.cast = DrillCast()
 
         switch id.station {
         case .passing:
@@ -494,6 +568,8 @@ public struct DrillSession: Sendable {
         case .blocking:
             setupBlockingRep()
         }
+
+        isolateHiddenPlayers()
     }
 
     private mutating func assignHuman(_ athlete: AthleteID) {
@@ -511,47 +587,201 @@ public struct DrillSession: Sendable {
         Choreographer.snapToFormation(&state)
     }
 
+    private mutating func place(_ id: AthleteID, at pos: Vec2) {
+        if var m = state.motion[id] {
+            m.pos = pos
+            m.goal = pos
+            m.vel = .zero
+            m.gait = .stand
+            m.jump = nil
+            m.arriveByTick = nil
+            state.motion[id] = m
+        }
+    }
+
+    /// Keeps every non-cast athlete parked far off the court with zero velocity and no jump
+    /// so they never block, dig, set, or interfere with the isolated drill.
+    private mutating func isolateHiddenPlayers() {
+        let visible = status.cast.visibleAthletes
+        for id in state.motion.keys where !visible.contains(id) {
+            let sideSign: Float = id.index % 2 == 0 ? -1 : 1
+            let parked = LocalFrame.toWorld(LocalSpot(d: 11.5, l: sideSign * 7.2), team: id.team)
+            if var m = state.motion[id] {
+                m.pos = parked
+                m.goal = parked
+                m.vel = .zero
+                m.gait = .stand
+                m.jump = nil
+                m.arriveByTick = nil
+                state.motion[id] = m
+            }
+        }
+    }
+
+    /// After each `SpikeCore.step`, ensures hidden players never steal follow-through contacts
+    /// and keeps post-rep ball flights crisp and isolated.
+    private mutating func enforceDrillIsolation(events: [GameEvent]) {
+        isolateHiddenPlayers()
+
+        let visible = status.cast.visibleAthletes
+        switch id.station {
+        case .passing:
+            // After your pass leaves your platform, let it arc cleanly to the target spot
+            // without any invisible setter/hitters playing a full rally.
+            if let p = state.pending, p.kind == .set, p.team == .home {
+                state.pending = nil
+            }
+        case .serving:
+            // If an invisible away player somehow got assigned a receive, convert to floor drop.
+            if let p = state.pending, let a = p.athlete, !visible.contains(a) {
+                convertPendingToFloorDrop(winner: .home, reason: .ace)
+            }
+        case .setting:
+            // After your visible hitter swings (or you dump), let the ball land cleanly on the
+            // open far court with zero invisible away blockers/diggers.
+            if let p = state.pending, let a = p.athlete, !visible.contains(a) {
+                convertPendingToFloorDrop(winner: .home, reason: .kill)
+            }
+        case .hitting:
+            // In Basic/Club (no digger) or if a hidden away player was scheduled, drop cleanly.
+            if let p = state.pending, p.kind == .block,
+               !visible.contains(where: { $0.team == .away }) {
+                if let after = state.notes.afterBlock {
+                    state.notes.afterBlock = nil
+                    state.pending = after
+                }
+            }
+            if let p = state.pending, let a = p.athlete, !visible.contains(a) {
+                convertPendingToFloorDrop(winner: .home, reason: .kill)
+            }
+            if let after = state.notes.afterBlock, let a = after.athlete, !visible.contains(a) {
+                state.notes.afterBlock = PendingContact(kind: nil, team: .home, athlete: nil,
+                                                        tick: after.tick, reason: .kill)
+            }
+        case .blocking:
+            // After the away hitter attacks past or off your block, never let hidden home diggers
+            // start a full counter-rally.
+            if let p = state.pending, p.kind == .dig, let a = p.athlete, !visible.contains(a) {
+                convertPendingToFloorDrop(winner: .away, reason: .kill)
+            }
+            if let after = state.notes.afterBlock, let a = after.athlete, !visible.contains(a) {
+                state.notes.afterBlock = PendingContact(kind: nil, team: .away, athlete: nil,
+                                                        tick: after.tick, reason: .kill)
+            }
+        }
+    }
+
+    private mutating func convertPendingToFloorDrop(winner: TeamSide, reason: PointReason) {
+        if let f = state.ball {
+            let end = f.position(at: f.endTime)
+            if end.y > 0.2 {
+                let clearance = state.settings.gameType.netHeight + Tuning.netClearanceMargin
+                let from = f.p0
+                let to = end.xz.atHeight(0)
+                let crosses = from.x * to.x < 0
+                let drop = crosses
+                    ? Flight.makeClearing(from: from, to: to, duration: f.duration, startTime: f.startTime,
+                                          netClearance: clearance, curve: f.curve, wobble: f.wobble)
+                    : Flight.make(from: from, to: to, duration: f.duration, startTime: f.startTime)
+                state.ball = drop
+            }
+        }
+        let tick = state.pending?.tick ?? (state.tick + 30)
+        state.pending = PendingContact(kind: nil, team: winner, athlete: nil, tick: tick, reason: reason)
+    }
+
+    private func defaultActiveHitter() -> AthleteID? {
+        guard let active = status.cast.activeHitters, !active.isEmpty else { return nil }
+        return active.sorted { $0.index < $1.index }.first
+    }
+
+    // MARK: - Station Setups
+
+    /// Station 1: Passing — JUST YOU + COACH across the net.
+    /// Basic: Coach tosses clean free balls from mid-court.
+    /// Club: Coach serves from the baseline across receive lanes.
+    /// Pro: Coach alternates hard jump serves and driven down-balls/spikes!
     private mutating func setupPassingRep() {
         snapFormation(serving: .away)
 
-        // Pick one of home's primary passers (libero or back-row outside) so the player gets
-        // authentic serve-receive reps across lanes.
         let lineup = state.lineups[TeamSide.home.rawValue]
-        let passers = [Zone.z5, .z6, .z1].map { lineup.occupant($0, isServing: false) }
-        let passer = passers[(status.repNumber - 1) % passers.count]
+        // Same player (your libero/passer) every rep, shifting cleanly across lanes on Club/Pro.
+        let passer = lineup.occupant(.z5, isServing: false)
         assignHuman(passer)
 
-        let server = state.lineups[TeamSide.away.rawValue].server()
-        let from = (state.motion[server]?.pos ?? LocalFrame.toWorld(Formations.serverSpot, team: .away))
-            .atHeight(Tuning.serveContactHeight(state.settings.gameType))
-        let target = state.motion[passer]?.pos ?? LocalFrame.toWorld(LocalSpot(d: 6.2, l: 0), team: .home)
+        let laneOffsets: [Float] = [0, -1.8, 1.8]
+        let passerL: Float = id.tier == .basic ? 0 : laneOffsets[(status.repNumber - 1) % laneOffsets.count]
+        let passerD: Float = id.tier == .basic ? 5.6 : 6.2
+        let passerPos = LocalFrame.toWorld(LocalSpot(d: passerD, l: passerL), team: .home)
+        place(passer, at: passerPos)
+
+        let coachDepth: Float
+        let coachLateral: Float
+        let launchHeight: Float
+        let coachAction: DrillCoach.Action
+        switch id.tier {
+        case .basic:
+            coachDepth = 3.8
+            coachLateral = 0
+            launchHeight = 2.0
+            coachAction = .toss
+        case .club:
+            coachDepth = 9.1
+            coachLateral = status.repNumber % 2 == 0 ? 1.4 : -1.4
+            launchHeight = Tuning.serveContactHeight(state.settings.gameType)
+            coachAction = .serve
+        case .pro:
+            if status.repNumber % 2 == 1 {
+                // Coach hits a driven down-ball/spike from the attack line!
+                coachDepth = 3.2
+                coachLateral = status.repNumber % 4 == 1 ? -1.4 : 1.4
+                launchHeight = state.settings.gameType.netHeight + 0.45
+                coachAction = .spike
+            } else {
+                coachDepth = 9.2
+                coachLateral = 0
+                launchHeight = Tuning.serveContactHeight(state.settings.gameType)
+                coachAction = .serve
+            }
+        }
+        let coachPos = LocalFrame.toWorld(LocalSpot(d: coachDepth, l: coachLateral), team: .away)
+        let from = coachPos.atHeight(launchHeight)
 
         let baseDur: Double = switch id.tier {
         case .basic: 1.18
         case .club: 0.96
-        case .pro: 0.78
+        case .pro: 0.80
         }
         let duration = baseDur * state.settings.gameType.paceScale
         let clearance = state.settings.gameType.netHeight + Tuning.netClearanceMargin
         var curve = Vec3(x: 0, y: 0, z: 0)
         var wobble: Float = 0
-        if id.tier == .pro {
-            if status.repNumber % 2 == 0 {
+        if id.tier == .pro && coachAction == .serve {
+            if status.repNumber % 4 == 0 {
                 wobble = Tuning.floatServeWobble * (drillRng.chance(0.5) ? 1 : -1)
             } else {
                 curve = Vec3(x: 0, y: Tuning.topspinServeCurve, z: 0)
             }
         }
-        let flight = Flight.makeClearing(from: from, to: target.atHeight(Tuning.passContactHeight),
+        let flight = Flight.makeClearing(from: from, to: passerPos.atHeight(Tuning.passContactHeight),
                                          duration: duration, startTime: state.time,
                                          netClearance: clearance, curve: curve, wobble: wobble)
         state.ball = flight
         let contactTick = state.tick + max(1, Int((flight.duration / Tuning.dt).rounded(.up)))
-        let power: Float = id.tier == .basic ? 0.35 : id.tier == .club ? 0.62 : 0.85
+        let power: Float = id.tier == .basic ? 0.30 : id.tier == .club ? 0.60 : 0.84
         state.pending = PendingContact(kind: .receive, team: .home, athlete: passer, tick: contactTick,
-                                       quality: 0.85, power: power, slack: 1.0)
+                                       quality: 0.88, power: power, slack: 1.0)
+
+        let setterTarget = Court.setterTarget(team: .home).xz
+        status.cast = DrillCast(
+            visibleAthletes: [passer],
+            coach: DrillCoach(pos: coachPos, facing: passerPos - coachPos, action: coachAction, actionTime: state.time),
+            homeTargetSpot: setterTarget
+        )
     }
 
+    /// Station 2: Serving — JUST YOU at the baseline + COACH watching from off the far sideline.
+    /// Open far court so you see every serve land cleanly with topspin, curve, float, or Target Sniper.
     private mutating func setupServingRep() {
         snapFormation(serving: .home)
         let server = state.lineups[TeamSide.home.rawValue].server()
@@ -565,8 +795,17 @@ public struct DrillSession: Sendable {
 
         state.pending = PendingContact(kind: .serve, team: .home, athlete: server,
                                        tick: state.tick + ticks(Tuning.serveClock))
+
+        let coachPos = LocalFrame.toWorld(LocalSpot(d: 5.5, l: -5.4), team: .away)
+        let courtCenter = LocalFrame.toWorld(LocalSpot(d: 4.5, l: 0), team: .away)
+        status.cast = DrillCast(
+            visibleAthletes: [server],
+            coach: DrillCoach(pos: coachPos, facing: courtCenter - coachPos, action: .watch)
+        )
     }
 
+    /// Station 3: Setting — YOU (Setter) + COACH (tossing passes from back court) + 1 Hitter (Basic)
+    /// or 2 Hitters (Club & Pro). Open far court so sets and dumps finish cleanly without 6v6 chaos.
     private mutating func setupSettingRep() {
         snapFormation(serving: .away)
         let lineup = state.lineups[TeamSide.home.rawValue]
@@ -574,132 +813,197 @@ public struct DrillSession: Sendable {
         assignHuman(setter)
 
         let setterSpot = Court.setterTarget(team: .home).xz
-        if var m = state.motion[setter] {
-            m.pos = setterSpot
-            m.goal = setterSpot
-            state.motion[setter] = m
-        }
+        place(setter, at: setterSpot)
 
-        // Launch a clean pass from back court straight to the setter's hands.
-        let passer = lineup.occupant(.z5, isServing: false)
-        let from = (state.motion[passer]?.pos ?? LocalFrame.toWorld(LocalSpot(d: 6.4, l: -2.5), team: .home))
-            .atHeight(Tuning.passContactHeight)
+        // In Rotation 4 (5-1), `attackers(isServing: false)` are the 2 front-row hitters (z3 middle + z2 outside).
+        let frontHitters = lineup.attackers(isServing: false)
+        let activeHittersList: [AthleteID] = id.tier == .basic
+            ? Array(frontHitters.prefix(1))
+            : Array(frontHitters.prefix(2))
+        let activeHitters = Set(activeHittersList)
+
+        // Position Coach in home back-court tossing crisp passes straight to the setter's hands.
+        let coachPos = LocalFrame.toWorld(LocalSpot(d: 6.2, l: id.tier == .basic ? -1.4 : 0), team: .home)
+        let from = coachPos.atHeight(1.35)
         let setHeight = state.rosters[TeamSide.home.rawValue][setter].heightM + 0.5
-        let duration: Double = id.tier == .basic ? 1.05 : 0.88
+        let duration: Double = id.tier == .basic ? 1.08 : 0.92
         let flight = Flight.make(from: from, to: setterSpot.atHeight(setHeight),
                                  duration: duration, startTime: state.time)
         state.ball = flight
         state.touchesThisSide = 1
-        state.notes.passQuality = 0.92
+        state.notes.passQuality = 0.94
         let contactTick = state.tick + max(1, Int((flight.duration / Tuning.dt).rounded(.up)))
         state.pending = PendingContact(kind: .set, team: .home, athlete: setter, tick: contactTick,
-                                       quality: 0.92, power: 0, slack: 1.0)
+                                       quality: 0.94, power: 0, slack: 1.0)
+
+        var visible: Set<AthleteID> = [setter]
+        visible.formUnion(activeHitters)
+        status.cast = DrillCast(
+            visibleAthletes: visible,
+            activeHitters: activeHitters,
+            coach: DrillCoach(pos: coachPos, facing: setterSpot - coachPos, action: .toss, actionTime: state.time)
+        )
     }
 
+    /// Station 4: Hitting Lines — YOU (Hitter) + COACH (tossing high sets at the net)
+    /// Basic: Open net (Just YOU + COACH!).
+    /// Club: + 1 Away Blocker across from your hitting lane.
+    /// Pro: + 1 Away Blocker + 1 Away Digger so you aim around the defense for kills!
     private mutating func setupHittingRep() {
         snapFormation(serving: .away)
 
         let homeLineup = state.lineups[TeamSide.home.rawValue]
-        let setter = homeLineup.settingSetter(isServing: false)
-        // Alternate outside (z4) and right-side (z2) in Club/Pro for authentic hitting lines.
+        let awayLineup = state.lineups[TeamSide.away.rawValue]
+        // Keep the same Outside Hitter (z4) on Basic, alternate z4 & z2 on Club/Pro.
         let hitterZone: Zone = (id.tier == .basic || status.repNumber % 2 == 1) ? .z4 : .z2
         let hitter = homeLineup.occupant(hitterZone, isServing: false)
         let call: PlayCall = hitterZone == .z4 ? .four : .five
         assignHuman(hitter)
 
-        let setterPos = Court.setterTarget(team: .home).xz
-        if var sm = state.motion[setter] {
-            sm.pos = setterPos
-            sm.goal = setterPos
-            state.motion[setter] = sm
-        }
-
+        let coachPos = Court.setterTarget(team: .home).xz
         let lane = PlayBook.spec(call).lane
         let attackPoint = BaseSpots.defaultSetPoint(lane, team: .home)
         let approach = LocalFrame.toWorld(BaseSpots.approachStart(lane), team: .home)
         if var hm = state.motion[hitter] {
             hm.pos = approach
             hm.goal = LocalFrame.toWorld(BaseSpots.takeoff(lane, setPoint: attackPoint, team: .home), team: .home)
+            hm.vel = .zero
             hm.jump = nil
             state.motion[hitter] = hm
         }
 
-        if id.tier == .basic {
-            keepAwayBackOffNet()
-        } else if id.tier == .club {
-            // Pull one away blocker back so Club has a single blocker.
-            let awayLineup = state.lineups[TeamSide.away.rawValue]
-            let middle = awayLineup.occupant(.z3, isServing: true)
-            if var mm = state.motion[middle] {
-                let back = LocalFrame.toWorld(LocalSpot(d: 5.5, l: 0), team: .away)
-                mm.pos = back
-                mm.goal = back
-                state.motion[middle] = mm
-            }
+        var visible: Set<AthleteID> = [hitter]
+        if id.tier == .club || id.tier == .pro {
+            // 1 live away blocker directly across from the hitter's lane!
+            let blockZone: Zone = hitterZone == .z4 ? .z2 : .z4
+            let blocker = awayLineup.occupant(blockZone, isServing: true)
+            let blockSpot = BaseSpots.blockSpot(against: attackPoint, defending: .away)
+            place(blocker, at: LocalFrame.toWorld(blockSpot, team: .away))
+            visible.insert(blocker)
+        }
+        if id.tier == .pro {
+            // 1 back-row digger on the away side so you aim into the open court for kills!
+            let digger = awayLineup.occupant(.z5, isServing: true)
+            let digL: Float = hitterZone == .z4 ? -2.2 : 2.2
+            place(digger, at: LocalFrame.toWorld(LocalSpot(d: 6.2, l: digL), team: .away))
+            visible.insert(digger)
         }
 
-        let setHeight = state.rosters[TeamSide.home.rawValue][setter].heightM + 0.5
-        let baseDur: Double = id.tier == .basic ? 1.15 : 0.96
-        let flight = Flight.make(from: setterPos.atHeight(setHeight), to: attackPoint,
+        let setHeight: Float = 2.35
+        let baseDur: Double = id.tier == .basic ? 1.15 : 0.98
+        let flight = Flight.make(from: coachPos.atHeight(setHeight), to: attackPoint,
                                  duration: baseDur * state.settings.gameType.paceScale, startTime: state.time)
         state.ball = flight
         state.touchesThisSide = 2
         state.notes.play = call
-        state.notes.passQuality = 0.92
+        state.notes.passQuality = 0.94
         let contactTick = state.tick + max(1, Int((flight.duration / Tuning.dt).rounded(.up)))
         state.pending = PendingContact(kind: .attack, team: .home, athlete: hitter, tick: contactTick,
-                                       quality: 0.92, power: 0, slack: 1.0)
+                                       quality: 0.94, power: 0, slack: 1.0)
+
+        status.cast = DrillCast(
+            visibleAthletes: visible,
+            coach: DrillCoach(pos: coachPos, facing: attackPoint.xz - coachPos, action: .set, actionTime: state.time)
+        )
     }
 
+    /// Station 5: Blocking — YOU (Blocker at the net) + COACH (setting across the net)
+    /// Basic: + 1 Away Hitter directly across from you (Coach tosses a crisp high set right away!).
+    /// Club & Pro: + 2 Away Pin Hitters (Coach self-tosses briefly while you read with LEFT thumb,
+    /// then sets a clean high ball to one of the 2 visible hitters!).
     private mutating func setupBlockingRep() {
         snapFormation(serving: .home)
 
-        // Put the human on home's middle blocker (z3) so they read the setter and close the block.
         let homeLineup = state.lineups[TeamSide.home.rawValue]
         let blocker = homeLineup.occupant(.z3, isServing: true)
         assignHuman(blocker)
 
         let awayLineup = state.lineups[TeamSide.away.rawValue]
-        let awaySetter = awayLineup.settingSetter(isServing: false)
-        let setterSpot = Court.setterTarget(team: .away).xz
-        if var sm = state.motion[awaySetter] {
-            sm.pos = setterSpot
-            sm.goal = setterSpot
-            state.motion[awaySetter] = sm
-        }
+        let awayLeft = awayLineup.occupant(.z4, isServing: false)
+        let awayRight = awayLineup.occupant(.z2, isServing: false)
+        let coachPos = Court.setterTarget(team: .away).xz
 
-        // Launch a crisp pass on away's side straight to away's setter. During this flight the
-        // human can read away's hitters with the left thumb; then away sets and opens a real
-        // BlockWindow owned by `human`!
-        let awayPasser = awayLineup.occupant(.z5, isServing: false)
-        let from = (state.motion[awayPasser]?.pos ?? LocalFrame.toWorld(LocalSpot(d: 6.2, l: -2.5), team: .away))
-            .atHeight(Tuning.passContactHeight)
-        let setHeight = state.rosters[TeamSide.away.rawValue][awaySetter].heightM + 0.5
-        let passDur: Double = id.tier == .basic ? 0.95 : 0.78
-        let flight = Flight.make(from: from, to: setterSpot.atHeight(setHeight),
-                                 duration: passDur, startTime: state.time)
-        state.ball = flight
-        state.touchesThisSide = 1
-        state.notes.passQuality = 0.9
-        let contactTick = state.tick + max(1, Int((flight.duration / Tuning.dt).rounded(.up)))
-        state.pending = PendingContact(kind: .set, team: .away, athlete: awaySetter, tick: contactTick,
-                                       quality: 0.9, power: 0, slack: 1.0)
+        if id.tier == .basic {
+            // Basic: Just YOU + COACH + 1 Away Hitter directly across from you!
+            let call: PlayCall = .four
+            let lane = PlayBook.spec(call).lane
+            let attackPoint = BaseSpots.defaultSetPoint(lane, team: .away)
+            let blockSpot = BaseSpots.blockSpot(against: attackPoint, defending: .home)
+            place(blocker, at: LocalFrame.toWorld(blockSpot, team: .home))
+            place(awayLeft, at: LocalFrame.toWorld(BaseSpots.approachStart(lane), team: .away))
+
+            let dur = 1.12 * state.settings.gameType.paceScale
+            let flight = Flight.make(from: coachPos.atHeight(2.35), to: attackPoint,
+                                     duration: dur, startTime: state.time)
+            state.ball = flight
+            state.touchesThisSide = 2
+            state.notes.play = call
+            state.notes.passQuality = 0.92
+            let attackTick = state.tick + max(1, Int((flight.duration / Tuning.dt).rounded(.up)))
+            state.pending = PendingContact(kind: .attack, team: .away, athlete: awayLeft, tick: attackTick,
+                                           quality: 0.92, power: 0, slack: 1.0)
+
+            status.cast = DrillCast(
+                visibleAthletes: [blocker, awayLeft],
+                activeReads: [awayLeft],
+                coach: DrillCoach(pos: coachPos, facing: attackPoint.xz - coachPos, action: .set, actionTime: state.time)
+            )
+        } else {
+            // Club & Pro: YOU in middle + COACH across net + 2 Away Pin Hitters (Left & Right).
+            // Brief self-toss beat to Coach's hands so you can read with LEFT thumb, then Coach
+            // sets a clean high ball to one of the 2 visible hitters!
+            place(blocker, at: LocalFrame.toWorld(LocalSpot(d: 0.65, l: 0), team: .home))
+            place(awayLeft, at: LocalFrame.toWorld(BaseSpots.approachStart(.left), team: .away))
+            place(awayRight, at: LocalFrame.toWorld(BaseSpots.approachStart(.right), team: .away))
+
+            let awaySetter = awayLineup.settingSetter(isServing: false)
+            let tossDur: Double = id.tier == .club ? 0.92 : 0.76
+            let from = coachPos.atHeight(1.1)
+            let to = coachPos.atHeight(2.45)
+            let flight = Flight.make(from: from, to: to, duration: tossDur, startTime: state.time)
+            state.ball = flight
+            state.touchesThisSide = 1
+            state.notes.passQuality = 0.92
+            let setTick = state.tick + max(1, Int((flight.duration / Tuning.dt).rounded(.up)))
+            state.pending = PendingContact(kind: .set, team: .away, athlete: awaySetter, tick: setTick,
+                                           quality: 0.92, power: 0, slack: 1.0)
+
+            // Pick which of the 2 visible pin hitters Coach will set once the toss peaks.
+            let setLeft = (status.repNumber % 2 == 1) ? drillRng.chance(0.65) : drillRng.chance(0.35)
+            let chosenHitter = setLeft ? awayLeft : awayRight
+            let chosenCall: PlayCall = setLeft ? .four : .five
+            pendingCoachBlockSet = (tick: setTick, hitter: chosenHitter, call: chosenCall)
+
+            let homeMid = LocalFrame.toWorld(LocalSpot(d: 1.0, l: 0), team: .home)
+            status.cast = DrillCast(
+                visibleAthletes: [blocker, awayLeft, awayRight],
+                activeReads: [awayLeft, awayRight],
+                coach: DrillCoach(pos: coachPos, facing: homeMid - coachPos, action: .toss, actionTime: state.time)
+            )
+        }
     }
 
-    private mutating func keepAwayBackOffNet() {
-        let awayLineup = state.lineups[TeamSide.away.rawValue]
-        for z in [Zone.z4, .z3, .z2] {
-            let player = awayLineup.occupant(z, isServing: true)
-            if var m = state.motion[player] {
-                let local = LocalFrame.toLocal(m.pos, team: .away)
-                if local.d < 4.5 {
-                    let pushed = LocalFrame.toWorld(LocalSpot(d: 5.2, l: local.l), team: .away)
-                    m.pos = pushed
-                    m.goal = pushed
-                    m.jump = nil
-                    state.motion[player] = m
-                }
-            }
+    /// Launches Coach's high set directly to the chosen visible away hitter in Club/Pro Blocking.
+    private mutating func launchCoachBlockSet(hitter: AthleteID, call: PlayCall) {
+        let coachPos = Court.setterTarget(team: .away).xz
+        let lane = PlayBook.spec(call).lane
+        let attackPoint = BaseSpots.defaultSetPoint(lane, team: .away)
+        let baseDur: Double = id.tier == .club ? 1.06 : 0.92
+        let dur = baseDur * state.settings.gameType.paceScale
+        let flight = Flight.make(from: coachPos.atHeight(2.4), to: attackPoint,
+                                 duration: dur, startTime: state.time)
+        state.ball = flight
+        state.touchesThisSide = 2
+        state.notes.play = call
+        state.notes.passQuality = 0.92
+        let attackTick = state.tick + max(1, Int((flight.duration / Tuning.dt).rounded(.up)))
+        state.pending = PendingContact(kind: .attack, team: .away, athlete: hitter, tick: attackTick,
+                                       quality: 0.92, power: 0, slack: 1.0)
+        if var coach = status.cast.coach {
+            coach.facing = attackPoint.xz - coach.pos
+            coach.action = .set
+            coach.actionTime = state.time
+            status.cast.coach = coach
         }
     }
 
@@ -714,7 +1018,7 @@ public struct DrillSession: Sendable {
                 repJudged = true
                 repGrade = grade
                 // Release human ownership for the remainder of this rep's follow-through so
-                // no stray dig/set/attack windows or slow-mo interrupt the post-rep rhythm.
+                // no stray dig/set/attack windows interrupt the post-rep rhythm.
                 state.humans = []
                 if state.pending?.owner == human {
                     state.pending?.owner = nil
@@ -722,22 +1026,15 @@ public struct DrillSession: Sendable {
                 if state.notes.afterBlock?.owner == human {
                     state.notes.afterBlock?.owner = nil
                 }
+                // Smoothly resume full speed without wiping `slow.past`!
                 if state.bigPlays.newest == nil {
-                    state.slow = SlowTime()
+                    state.slow.stop(atTick: state.tick)
                 }
-                // Passing, serving (if error), setting, and Basic/Club hitting can evaluate quickly.
                 switch id.station {
                 case .passing:
                     evaluateRep()
                     resetAtStep = state.step + 55
-                case .setting:
-                    // Give a tick for erred(.set) to appear in this same step's events; evaluate after loop.
-                    break
-                case .serving:
-                    break
-                case .hitting:
-                    break
-                case .blocking:
+                case .setting, .serving, .hitting, .blocking:
                     break
                 }
             case .erred(.serve, _, _) where id.station == .serving:
@@ -816,7 +1113,7 @@ public struct DrillSession: Sendable {
         case (.passing, .basic):
             success = goodOrBetter
             praiseHeadline = isPerfect ? "DIME!" : "CLEAN PASS!"
-            detail = success ? "Right to your setter's hands." : timingHint(grade)
+            detail = success ? "Right into the setter target!" : timingHint(grade)
         case (.passing, .club):
             success = goodOrBetter
             praiseHeadline = isPerfect ? "BUTTER DIME!" : "SOLID RECEIVE!"
@@ -850,7 +1147,7 @@ public struct DrillSession: Sendable {
                     praiseHeadline = isPerfect ? "BULLSEYE!" : "TARGET HIT!"
                     detail = "Painted the exact zone!"
                 } else {
-                    detail = "Good strike, wrong zone — push LEFT thumb toward the GOLD box!"
+                    detail = "Good strike, wrong zone — hold LEFT thumb toward the GOLD box!"
                 }
             } else {
                 detail = repError ? "Keep it in bounds — release on GREEN!" : timingHint(grade)
@@ -868,9 +1165,9 @@ public struct DrillSession: Sendable {
                 if seenSetHitters.count >= 2 { status.checkedSubs.insert("hitter2") }
                 success = true
                 praiseHeadline = isPerfect ? "BUTTER SET!" : "AIMED SET!"
-                detail = seenSetHitters.count >= 2 ? "Spreading the offense like a pro!" : "Great! Now push LEFT thumb to a DIFFERENT hitter!"
+                detail = seenSetHitters.count >= 2 ? "Spreading the offense like a pro!" : "Great! Now hold LEFT thumb toward your OTHER hitter!"
             } else if !repError && goodOrBetter {
-                detail = "Good timing — push LEFT thumb toward a hitter before tapping!"
+                detail = "Good timing — hold LEFT thumb toward a hitter while tapping RIGHT!"
             } else {
                 detail = timingHint(grade)
             }
@@ -889,7 +1186,7 @@ public struct DrillSession: Sendable {
                     praiseHeadline = isPerfect ? "DIME SET!" : "SHARP SET!"
                     detail = aimedSetsCount >= 4 ? "Sets done — hold RIGHT ↓ on green to DUMP!" : "Nice aimed set (\(aimedSetsCount)/4)!"
                 } else {
-                    detail = "Push LEFT to aim a set, or hold RIGHT ↓ to dump!"
+                    detail = "Hold LEFT to aim a set, or hold RIGHT ↓ to dump!"
                 }
             } else {
                 detail = timingHint(grade)
@@ -917,7 +1214,7 @@ public struct DrillSession: Sendable {
                 praiseHeadline = isPerfect ? "MONSTER KILL!" : "POINT SCORED!"
                 detail = "Buried it past the block!"
             } else if !repError && goodOrBetter {
-                detail = "Dug up! Aim LEFT thumb away from defenders or mix a tip!"
+                detail = "Dug up! Hold LEFT thumb away from the defender or mix a tip!"
             } else {
                 detail = repError ? "Blocked or out — aim around hands on GREEN!" : timingHint(grade)
             }
@@ -933,7 +1230,7 @@ public struct DrillSession: Sendable {
                 praiseHeadline = isPerfect ? "LOCKED ON!" : "GREAT READ!"
                 detail = "Shifted right in front of the hitter!"
             } else if goodOrBetter {
-                detail = "Good jump — push LEFT thumb toward their hitter while they set!"
+                detail = "Good jump — hold LEFT thumb toward their hitter as Coach sets!"
             } else {
                 detail = timingHint(grade)
             }
@@ -943,7 +1240,7 @@ public struct DrillSession: Sendable {
                 praiseHeadline = isPerfect ? "ROOFED!" : "BIG TOUCH!"
                 detail = "Shut down their offense at the tape!"
             } else if goodOrBetter {
-                detail = "Close! Push LEFT thumb to read their hitter and close the seam!"
+                detail = "Close! Hold LEFT thumb to read their hitter and close the seam!"
             } else {
                 detail = timingHint(grade)
             }
@@ -978,12 +1275,20 @@ public struct DrillSession: Sendable {
         }
     }
 
-    /// Suppresses any stray off-station `.window` or `.judged` events emitted during follow-through.
+    /// Suppresses stray off-station windows and empty-court ACE/KILL banners during isolated drills.
     private func filterDrillEvents(_ events: [GameEvent]) -> [GameEvent] {
         let target = expectedWindowKind
         return events.filter { e in
             switch e {
             case .window(_, let kind, let owner, _) where owner == human && kind != target:
+                return false
+            case .point(.home, .ace) where id.station == .serving:
+                return false
+            case .point(.home, .kill) where id.station == .setting || (id.station == .hitting && id.tier != .pro):
+                return false
+            case .point(.away, .kill) where id.station == .blocking:
+                return false
+            case .outOfReach:
                 return false
             default:
                 return true
