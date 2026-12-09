@@ -13,16 +13,22 @@ import Testing
         return (hud, sink)
     }
 
-    /// The ring is green (`perfect`) only within ±60 ms of the owned contact time.
+    /// The ring is green (`perfect`) only within ±`Tuning.perfectWindow` of the owned contact time,
+    /// and its rendered diameter decelerates as it approaches the target.
     @Test func ringTurnsGreen() {
         let rig = WindowRig()
         let w = rig.open(.receive, 3, athlete: rig.home(.z1), inTicks: 60)
         let (hud, _) = model(rig)
         let t = w.contactTime
-        for (off, perfect) in [(-0.2, false), (-0.0605, false), (-0.0595, true), (0, true), (0.059, true), (0.0605, false), (0.09, false)] {
+        let p = Tuning.perfectWindow
+        for (off, perfect) in [(-0.2, false), (-(p + 0.0005), false), (-(p - 0.0005), true), (0, true), (p - 0.001, true), (p + 0.0005, false), (0.12, false)] {
             hud.update(.init(live: rig.s, time: t + off, view: rig.view))
             #expect(hud.ring?.perfect == perfect, "at \(off)")
         }
+        // Decelerating approach: closes slower over the last 10% than over the first 10%.
+        let nearDelta = HUDModel.RingState.easedDiameter(progress: 0.1) - HUDModel.RingState.easedDiameter(progress: 0)
+        let farDelta = HUDModel.RingState.easedDiameter(progress: 1.0) - HUDModel.RingState.easedDiameter(progress: 0.9)
+        #expect(nearDelta < farDelta * 0.65)
         // It closes toward the moment: wide early, shut on time.
         hud.update(.init(live: rig.s, time: t - 0.5, view: rig.view))
         let early = hud.ring!.progress
@@ -63,8 +69,9 @@ import Testing
         #expect(hypot(ring.center.x - ball.x, ring.center.y - ball.y) < 0.5)
         // Wide as the toss goes up, closing to the contact.
         hud.update(.init(live: rig.s, time: press + 0.01, view: rig.view))
-        #expect(hud.ring!.progress > 0.95)
-        for (off, perfect) in [(-0.2, false), (-0.0605, false), (-0.0595, true), (0, true), (0.059, true), (0.0605, false), (0.2, false)] {
+        #expect(hud.ring!.progress > 0.95 && hud.serveReady == nil)
+        let p = Tuning.perfectWindow
+        for (off, perfect) in [(-0.2, false), (-(p + 0.0005), false), (-(p - 0.0005), true), (0, true), (p - 0.001, true), (p + 0.0005, false), (0.2, false)] {
             hud.update(.init(live: rig.s, time: contact + off, view: rig.view))
             #expect(hud.ring?.perfect == perfect, "at \(off)")
         }
@@ -176,9 +183,10 @@ import Testing
         #expect(prompt() == nil)
         rig.open(.serve, 2, athlete: rig.s.lineups[0].server(), inTicks: 300)
         #expect(prompt() == "SERVE!")
-        #expect(hud.ring == nil) // no ring until the toss is up
+        #expect(hud.ring == nil && hud.serveReady != nil) // ready cue until the toss is up
         rig.s.inputBuffer = [PlayerInput(human: soloHuman, tick: rig.s.tick, action: .press(contact: ContactID(raw: 2)))]
         #expect(prompt() == "AIM!")
+        #expect(hud.serveReady == nil)
         rig.s.inputBuffer = []
         rig.closeAll()
         let w = rig.open(.attack, 3, athlete: rig.home(.z4))

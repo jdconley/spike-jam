@@ -43,10 +43,10 @@ func homeHuman(seed: UInt64 = 1, pick: Pick = .ball) -> GameState {
     #expect(at(0) == .perfect)
     for sign in [-1.0, 1.0] {
         let early = sign < 0
-        #expect(at(sign * 60) == .perfect)
-        #expect(at(sign * 61) == .good)
-        #expect(at(sign * 130) == .good)
-        #expect(at(sign * 131) == (early ? .early : .late))
+        #expect(at(sign * 80) == .perfect)
+        #expect(at(sign * 81) == .good)
+        #expect(at(sign * 145) == .good)
+        #expect(at(sign * 146) == (early ? .early : .late))
         #expect(at(sign * 250) == (early ? .early : .late))
         #expect(at(sign * 251) == (early ? .wayEarly : .wayLate))
     }
