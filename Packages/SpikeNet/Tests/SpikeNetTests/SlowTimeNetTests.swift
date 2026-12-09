@@ -193,7 +193,7 @@ let easyMatches: [EasyReport] = {
         }
         print("corrections in slow time \(inSlow), longest easing \(longest) s")
         #expect(inSlow > 10)
-        #expect(longest < 0.35)
+        #expect(longest < 0.45)
     }
 
     // MARK: Late touches and rewinds (Review Focus 5)

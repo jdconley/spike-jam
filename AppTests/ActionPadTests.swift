@@ -112,24 +112,76 @@ import Testing
 
     // MARK: Pass and dig
 
-    /// Right thumb tap within 250 ms of contact fires on down; left thumb does not trigger pass.
+    /// Tapping anywhere (left or right half) within 250 ms of contact fires pass/dig on down.
     @Test func passTapIsTimedOnTheDown() {
         for kind in [TouchKind.receive, .dig] {
-            for off in [-0.25, -0.1, 0, 0.09] {
-                let rig = PlayRig(.opening(kind))
-                let w = rig.w
-                let t = rig.clock(w.contactTime, off)
-                guard t > rig.now else { continue }
-                rig.down(.aim, at: t - 0.01)
-                #expect(rig.sink.sent.isEmpty)
-                rig.down(.action, at: t)
-                #expect(rig.sink.actions == [.tap(contact: w.id)], "\(kind) \(off)")
-                #expect(rig.sink.sent.first?.time == t)
-                rig.up(.action, at: t + 0.05)
-                #expect(rig.acts == [.tap(contact: w.id)])
-                rig.go(for: 0.2)
-                #expect(rig.judged[w.id] == TimingJudge.grade(inputTime: w.contactTime + off, contactTime: w.contactTime))
+            for thumb in [PadThumb.action, .aim] {
+                for off in [-0.25, -0.1, 0, 0.09] {
+                    let rig = PlayRig(.opening(kind))
+                    let w = rig.w
+                    let t = rig.clock(w.contactTime, off)
+                    guard t > rig.now else { continue }
+                    rig.down(thumb, at: t)
+                    #expect(rig.sink.actions == [.tap(contact: w.id)], "\(kind) \(thumb) \(off)")
+                    #expect(rig.sink.sent.first?.time == t)
+                    rig.up(thumb, at: t + 0.05)
+                    #expect(rig.acts == [.tap(contact: w.id)])
+                    rig.go(for: 0.2)
+                    #expect(rig.judged[w.id] == TimingJudge.grade(inputTime: w.contactTime + off, contactTime: w.contactTime))
+                }
             }
+        }
+    }
+
+    /// Tapping anywhere (left or right half) cleanly plays set, attack, and an already-tossed serve,
+    /// while dragging the left half still purely aims without firing on lift.
+    @Test func tapAnywhereOnSetAttackAndTossedServe() {
+        // Set: quick tap on left half fires AutoAim set at touch-down.
+        do {
+            let rig = PlayRig(.opening(.set))
+            let w = rig.w, t = rig.clock(w.contactTime)
+            rig.down(.aim, at: t)
+            rig.up(.aim, at: t + 0.06)
+            #expect(rig.sink.actions == [.tap(contact: w.id)])
+            #expect(rig.sink.sent[0].time == t)
+            rig.go(for: 0.2)
+            #expect(rig.judged[w.id] == .perfect)
+        }
+        // Attack: quick tap on either half fires a full spike stamped at touch-down.
+        for thumb in [PadThumb.aim, .action] {
+            let rig = PlayRig(.opening(.attack))
+            let w = rig.w, t = rig.clock(w.contactTime)
+            let want = AutoAim.aim(w.id, .attack, shot: .power, rig.s)!
+            rig.down(thumb, at: t)
+            rig.up(thumb, at: t + 0.05)
+            #expect(rig.sink.actions == [.release(contact: w.id, aim: want.spot, shot: .power)], "\(thumb)")
+            #expect(rig.sink.sent[0].time == t)
+            rig.go(for: 0.2)
+            #expect(rig.judged[w.id] == .perfect)
+        }
+        // Dragging the left half on attack still purely aims and never fires on lift.
+        do {
+            let rig = PlayRig(.opening(.attack))
+            let w = rig.w, t = rig.clock(w.contactTime)
+            rig.down(.aim, at: t - 0.08)
+            rig.push(.aim, .upLeft, at: t - 0.06)
+            rig.up(.aim, at: t - 0.01)
+            #expect(rig.sink.sent.isEmpty)
+        }
+        // Serve: tap-to-toss, then tap either half on green to strike.
+        for strikeThumb in [PadThumb.action, .aim] {
+            let rig = PlayRig(.opening(.serve))
+            let c = rig.w.id
+            let toss = rig.now + 0.1
+            rig.down(.action, at: toss)
+            rig.up(.action, at: toss + 0.06)
+            #expect(rig.sink.actions == [.press(contact: c)])
+            let apex = toss + Tuning.tossSeconds
+            rig.down(strikeThumb, at: apex)
+            rig.up(strikeThumb, at: apex + 0.05)
+            #expect(rig.sink.actions.count == 2, "\(strikeThumb)")
+            rig.go(for: 0.2)
+            #expect(rig.judged[c] == .perfect, "\(strikeThumb)")
         }
     }
 

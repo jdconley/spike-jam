@@ -88,10 +88,28 @@ final class HUDModel {
         /// 1 as the window opens, 0 at the moment to act; below 0 once it's passed, as the ring
         /// shrinks through the target.
         var progress: Double
-        /// Within the perfect window (±60 ms): the ring is green.
+        /// Within the perfect window: the ring is green.
         var perfect: Bool
         /// 1 until the moment to act, then fading out over the LATE window.
         var opacity: Double = 1
+
+        /// Decelerating ("hang-time") ring diameter: closes briskly from wide out, then slows as
+        /// it approaches the target circle so timing the green sweet spot feels readable.
+        static func easedDiameter(progress: Double, inner: CGFloat = 26, span: CGFloat = 88) -> CGFloat {
+            if progress >= 0 {
+                let eased = 0.55 * progress + 0.45 * progress * progress
+                return inner + span * CGFloat(eased)
+            }
+            return max(inner + span * 0.55 * CGFloat(progress), 2)
+        }
+    }
+
+    /// Gentle pulsing ready target shown over the server before you toss, so the serve timing
+    /// location and how to start the toss are unmistakable.
+    struct ServeReady: Equatable {
+        var at: CGPoint
+        var pulse: Double
+        var label: String
     }
 
     /// A faint ring where a thumb came down.
@@ -266,6 +284,7 @@ final class HUDModel {
     var shotBadge: ShotBadge?
     var tip: ControlTip?
     var shotArc: ShotArc?
+    var serveReady: ServeReady?
     var ring: RingState?
     /// A faint marker where the ball you receive or dig comes down.
     var landing: CGPoint?
@@ -414,6 +433,7 @@ final class HUDModel {
         // The window you act on next: its prompt and ring.
         var prompt: String?
         var ring: RingState?
+        var serveReady: ServeReady?
         var landing: CGPoint?
         if playing {
             // The next touch's comes up after it.
@@ -433,9 +453,15 @@ final class HUDModel {
             }
             if w.kind == .serve {
                 // The serve's ring closes on the ball, at the contact point the toss rises to,
-                // from the toss to the contact.
-                if let toss, let center = ringCenter(w, s, f.view) {
-                    ring = Self.ring(for: w, at: center, time: f.time, start: toss.start.time, contact: toss.contactTime)
+                // from the toss to the contact. Before you toss, show a pulsing ready target there.
+                if let center = ringCenter(w, s, f.view) {
+                    if let toss {
+                        ring = Self.ring(for: w, at: center, time: f.time, start: toss.start.time, contact: toss.contactTime)
+                    } else {
+                        let pulse = 0.5 + 0.5 * sin(f.time * 5.0)
+                        serveReady = ServeReady(at: center, pulse: pulse,
+                                                label: swapped() ? "HOLD L TO TOSS" : "HOLD R TO TOSS")
+                    }
                 }
             } else {
                 if let center = ringCenter(w, s, f.view) {
@@ -451,6 +477,7 @@ final class HUDModel {
             prompt = Prompt.block
         }
         set(\.prompt, prompt)
+        set(\.serveReady, serveReady)
         set(\.ring, ring)
 
         // In the huddle the ME badge marks them instead. It's never over the ball, or where the ball
@@ -694,10 +721,11 @@ final class HUDModel {
             let down = c?.actionDown == true
             switch w.kind {
             case .serve:
+                let tossed = s.serveToss != nil
                 return ControlTip(
                     aimLabel: "\(aimSide) AIM",
                     items: [
-                        TipItem(id: "topspin", text: "\(actSide) ↑ TOPSPIN", active: down && c?.shot == .power),
+                        TipItem(id: "topspin", text: tossed ? "\(actSide) RELEASE GREEN" : "\(actSide) HOLD TOSS", active: down && c?.shot == .power),
                         TipItem(id: "curveL", text: "← CURVE", active: down && c?.shot == .curveLeft),
                         TipItem(id: "curveR", text: "CURVE →", active: down && c?.shot == .curveRight),
                         TipItem(id: "float", text: "↓ FLOAT", active: down && c?.shot == .float),
@@ -706,19 +734,19 @@ final class HUDModel {
                 return ControlTip(
                     aimLabel: "\(aimSide) AIM",
                     items: [
-                        TipItem(id: "spike", text: "\(actSide) HOLD SPIKE", active: down && c?.shot == .power),
+                        TipItem(id: "spike", text: "TAP / \(actSide) HOLD SPIKE", active: down && c?.shot == .power),
                         TipItem(id: "powerTip", text: "↑ PWR TIP", active: down && c?.shot == .powerTip),
                         TipItem(id: "downBall", text: "↔ DOWN", active: down && c?.shot == .downBall),
                         TipItem(id: "tip", text: "↓ TIP", active: down && c?.shot == .tip),
                     ])
             case .set:
-                var items = [TipItem(id: "set", text: "\(actSide) TAP SET", active: down && c?.dump != true)]
+                var items = [TipItem(id: "set", text: "TAP ANYWHERE TO SET", active: down && c?.dump != true)]
                 if AimPad.canDump(s, contact: w.id) {
-                    items.append(TipItem(id: "dump", text: "↓ DUMP", active: down && c?.dump == true))
+                    items.append(TipItem(id: "dump", text: "\(actSide) ↓ DUMP", active: down && c?.dump == true))
                 }
                 return ControlTip(aimLabel: "\(aimSide) HITTER", items: items)
             case .receive, .dig:
-                return ControlTip(aimLabel: nil, items: [TipItem(id: "pass", text: "\(actSide) TAP ON RING", active: down)])
+                return ControlTip(aimLabel: nil, items: [TipItem(id: "pass", text: "TAP ANYWHERE ON GREEN", active: down)])
             case .block:
                 return ControlTip(aimLabel: "\(aimSide) READ", items: [TipItem(id: "block", text: "\(actSide) TAP JUMP", active: down)])
             }

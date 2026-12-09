@@ -338,9 +338,9 @@ extension Tuning {
 // MARK: - Human input (spec §4.2, from the spike unless noted).
 extension Tuning {
     /// Timing grades: PERFECT within this many seconds of the contact…
-    public static let perfectWindow: Double = 0.060
+    public static let perfectWindow: Double = 0.080
     /// …GOOD within this…
-    public static let goodWindow: Double = 0.130
+    public static let goodWindow: Double = 0.145
     /// …EARLY or LATE within this, and WAY EARLY or WAY LATE beyond.
     public static let earlyLateWindow: Double = 0.250
     /// An input up to this long after the contact moment still plays the

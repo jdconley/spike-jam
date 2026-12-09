@@ -100,12 +100,12 @@ struct MatchView: View {
                 .allowsHitTesting(false)
             ThumbOverlay(model: hud, layout: layout)
                 .allowsHitTesting(false)
-            HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, menu: leave)
-            ArgumentOverlay(model: host.argument, size: layout.size)
             if let huddle = hud.huddle {
                 HuddleOverlay(model: hud, huddle: huddle, layout: layout)
                     .transition(.opacity)
             }
+            HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, menu: leave)
+            ArgumentOverlay(model: host.argument, size: layout.size)
             if let banner = host.net.state.banner {
                 NetBanner(text: banner)
                     .position(x: layout.size.width / 2, y: HUDLayout.topBand + 34)

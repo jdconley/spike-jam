@@ -48,14 +48,22 @@ final class ActionPad {
     nonisolated static let liftLock = 0.050
     /// If the aim thumb lifts just before the action thumb strikes, keep its aim for this long.
     nonisolated static let aimReleaseGrace = 0.150
+    /// A quick tap (with no drag) up to this duration on the aim half triggers a tap-anywhere touch
+    /// on set, attack, or an already-tossed serve, stamped at touch-down.
+    nonisolated static let quickTap = 0.140
+    /// A crisp no-drag tap on the action half during an attack stamps at touch-down; longer holds
+    /// use release timing for hold-and-release shot control.
+    nonisolated static let attackQuickTap = 0.100
     /// Times this close are the same.
     nonisolated private static let hair = 1e-6
 
-    /// A thumb that is down: its pushes, oldest first.
+    /// A thumb that is down: when it touched down and its pushes, oldest first.
     private struct Hold {
+        var downTime: Double
         var pushes: [(time: Double, direction: PadDirection?)] = []
 
         var direction: PadDirection? { pushes.last?.direction }
+        var everPushed: Bool { pushes.contains { $0.direction != nil } }
 
         /// The push that counts for a lift at `time`.
         func direction(liftedAt time: Double) -> PadDirection? {
@@ -88,6 +96,8 @@ final class ActionPad {
     private var played: [ContactID: Choice] = [:]
     /// Serves this human tossed, by the real match time of the press.
     private var tossed: [ContactID: Double] = [:]
+    /// Serve tossed by the currently-held action thumb (nil once lifted, enabling tap-to-toss + tap-to-hit).
+    private var tossHoldContact: ContactID?
     /// The read sent this possession.
     private var lastRead: AthleteID?
 
@@ -100,15 +110,20 @@ final class ActionPad {
     func down(_ t: PadThumb, at time: Double) {
         cancel(t)
         guard !isFrozen else { return }
-        holds[t] = Hold()
+        holds[t] = Hold(downTime: time)
         if t == .aim {
             recentAim = nil
+            // Tap anywhere on pass or dig: fire immediately on touch-down within the window.
+            if let w = window(at: matchTime(time)), (w.kind == .receive || w.kind == .dig), isClose(w, time) {
+                act(w, choice(w, aim: nil, action: nil, actionDown: true), at: time)
+            }
             return
         }
         guard let w = window(at: matchTime(time)) else { return }
         switch w.kind {
         case .serve where !isTossed(w):
             tossed[w.id] = matchTime(time)
+            tossHoldContact = w.id
             send(.press(contact: w.id), time)
         case .receive, .dig, .set, .block:
             if isClose(w, time) {
@@ -131,22 +146,41 @@ final class ActionPad {
     func up(_ t: PadThumb, at time: Double) {
         guard let hold = holds[t] else { return }
         let d = hold.direction(liftedAt: time)
+        let held = time - hold.downTime
+        let cleanTap = !hold.everPushed && d == nil
+        let wasSameTossHold = tossHoldContact == window(at: matchTime(time))?.id
         cancel(t)
         if t == .aim {
             if let d {
                 recentAim = (d, time)
                 read(d, at: time)
+                return
+            }
+            guard let w = window(at: matchTime(time)) else { return }
+            if (w.kind == .receive || w.kind == .dig), isClose(w, time) {
+                // Early hold on either side for pass/dig releases on the ring.
+                act(w, choice(w, aim: nil, action: nil, actionDown: true), at: time)
+            } else if cleanTap, holds[.action] == nil, held <= Self.quickTap + Self.hair,
+                      (w.kind == .set || w.kind == .attack || (w.kind == .serve && isTossed(w))),
+                      isClose(w, hold.downTime) {
+                // Tap anywhere on set, attack, or a tossed serve: stamp at touch-down with AutoAim.
+                act(w, choice(w, aim: nil, action: nil, actionDown: true), at: hold.downTime)
             }
             return
         }
-        guard let w = window(at: matchTime(time)), w.kind != .serve || isTossed(w), isClose(w, time) else { return }
-        act(w, choice(w, aim: aimDirection(at: time), action: d, actionDown: true), at: time)
+        guard let w = window(at: matchTime(time)), w.kind != .serve || isTossed(w) else { return }
+        let isQuickStrike = cleanTap && held <= Self.attackQuickTap + Self.hair
+            && (w.kind == .attack || (w.kind == .serve && !wasSameTossHold))
+        let strikeAt = isQuickStrike ? hold.downTime : time
+        guard isClose(w, strikeAt) else { return }
+        act(w, choice(w, aim: aimDirection(at: strikeAt), action: d, actionDown: true), at: strikeAt)
     }
 
     /// The system took the thumb away: nothing is sent.
     func cancel(_ t: PadThumb) {
         holds[t] = nil
         if t == .aim { recentAim = nil }
+        if t == .action { tossHoldContact = nil }
     }
 
     func cancelAll() {
@@ -174,6 +208,7 @@ final class ActionPad {
         state = nil
         played = [:]
         tossed = [:]
+        tossHoldContact = nil
         lastRead = nil
         recentAim = nil
     }
