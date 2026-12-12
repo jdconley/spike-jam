@@ -1,7 +1,7 @@
 import RealityKit
 import simd
 
-/// A cartoon flame, red round orange round yellow: two flat ones crossed, so that it's one from any side.
+/// A cartoon flame, pink with a mint and white core: two flat ones crossed, so that it's one from any side.
 /// (Not particles: RealityKit's particle simulation now and then brought the app down.)
 @MainActor
 public enum Flame {
@@ -31,7 +31,7 @@ public enum Flame {
             }
         }
         let mesh = (try? MeshResource.generate(from: [all.descriptor(name: "flame", faceMaterials: faces)])) ?? .generateBox(size: 0.01)
-        return ModelEntity(mesh: mesh, materials: [ToonMaterial.flat([0.96, 0.18, 0.14]), ToonMaterial.flat([1, 0.5, 0.08]),
-                                                   ToonMaterial.flat([1, 0.86, 0.1]), ToonMaterial.outline()])
+        return ModelEntity(mesh: mesh, materials: [ToonMaterial.flat(Palette.pink), ToonMaterial.flat(Palette.mint),
+                                                   ToonMaterial.flat(Palette.paper), ToonMaterial.outline()])
     }
 }

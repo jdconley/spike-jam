@@ -90,9 +90,9 @@ struct PlayTogetherScreen: View {
                 Text("PLAY")
                 Text("TOGETHER")
             }
-            .font(.system(size: 40, weight: .black).italic())
+            .font(.system(size: 40, weight: .black).width(.condensed).italic())
             .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.5), radius: 0, x: 3, y: 3)
+            .shadow(color: HUDStyle.pink, radius: 0, x: 2, y: 3)
             Text("SAME WI-FI")
                 .font(.system(size: 12, weight: .heavy)).tracking(2)
                 .foregroundStyle(.white.opacity(0.5))
@@ -103,7 +103,7 @@ struct PlayTogetherScreen: View {
                 HStack(spacing: 10) {
                     Text(me.nickname.uppercased())
                         .font(.system(size: 17, weight: .black))
-                        .foregroundStyle(HUDStyle.gold)
+                        .foregroundStyle(HUDStyle.mint)
                         .lineLimit(1).minimumScaleFactor(0.7)
                     Button {
                         me = NetIdentity.reroll()
@@ -191,20 +191,20 @@ struct PlayTogetherScreen: View {
                         Spacer()
                         Text("JOIN")
                             .font(.system(size: 14, weight: .black))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(HUDStyle.navy)
                             .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(HUDStyle.gold, in: Capsule())
+                            .background(HUDStyle.mint, in: SlashPanel())
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+                    .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
                 }
                 .accessibilityIdentifier("join \(h.name)")
             }
             if let problem = browser.problem {
                 Text(problem)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color(red: 1, green: 0.6, blue: 0.5))
+                    .foregroundStyle(Color(red: 1, green: 0.53, blue: 0.72))
             }
         }
     }
@@ -347,7 +347,7 @@ private struct RoomHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("\(room.host.uppercased())'S ROOM")
-                .font(.system(size: 22, weight: .black).italic())
+                .font(.system(size: 22, weight: .black).width(.condensed).italic())
                 .foregroundStyle(.white)
             Text("\(StartChoices.name(room.gameType)) · \(StartChoices.name(room.tempo)) · \(StartChoices.name(room.difficulty)) · \(StartChoices.slowMo(room.bigPlays))")
                 .font(.system(size: 12, weight: .heavy)).tracking(1.2)
@@ -355,7 +355,7 @@ private struct RoomHeader: View {
             if let waiting {
                 Text(waiting)
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(HUDStyle.gold)
+                    .foregroundStyle(HUDStyle.mint)
                     .padding(.top, 2)
             }
         }
@@ -385,7 +385,7 @@ private struct Teams: View {
         return VStack(alignment: .leading, spacing: 6) {
             Text(side == .home ? "HOME" : "AWAY")
                 .font(.system(size: 12, weight: .heavy)).tracking(1.5)
-                .foregroundStyle(side == .home ? Color(red: 1, green: 0.55, blue: 0.3) : Color(red: 0.45, green: 0.75, blue: 1))
+                .foregroundStyle(side == .home ? HUDStyle.pink : HUDStyle.mint)
             ForEach(players) { p in
                 // The tags under the name, so neither is cut off in a narrow column.
                 VStack(alignment: .leading, spacing: 2) {
@@ -405,7 +405,7 @@ private struct Teams: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
     }
 }
 
@@ -423,9 +423,9 @@ private struct Tag: View {
     var body: some View {
         Text(text)
             .font(.system(size: 9, weight: .black)).tracking(0.8)
-            .foregroundStyle(.black)
+            .foregroundStyle(HUDStyle.navy)
             .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(.white.opacity(0.85), in: Capsule())
+            .background(.white.opacity(0.85), in: SlashPanel())
     }
 }
 
@@ -435,7 +435,7 @@ private struct Problem: View {
     var body: some View {
         Text(text)
             .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(Color(red: 1, green: 0.6, blue: 0.5))
+            .foregroundStyle(Color(red: 1, green: 0.53, blue: 0.72))
     }
 }
 
@@ -448,9 +448,9 @@ private struct TabPill: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 14, weight: .black))
-                .foregroundStyle(picked ? .black : .white)
+                .foregroundStyle(picked ? HUDStyle.navy : .white)
                 .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(picked ? Color.white : Color.white.opacity(0.12), in: Capsule())
+                .background(picked ? Color.white : Color.white.opacity(0.12), in: SlashPanel())
         }
         .accessibilityAddTraits(picked ? .isSelected : [])
     }
@@ -464,12 +464,12 @@ private struct BigButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 20, weight: .black).italic())
-                .foregroundStyle(.black)
+                .font(.system(size: 20, weight: .black).width(.condensed).italic())
+                .foregroundStyle(HUDStyle.navy)
                 .padding(.horizontal, 26).padding(.vertical, 12)
                 .background {
-                    Capsule().fill(HUDStyle.gold)
-                        .shadow(color: .black.opacity(0.45), radius: 0, x: 3, y: 3)
+                    SlashPanel().fill(HUDStyle.mint)
+                        .shadow(color: HUDStyle.pink, radius: 0, x: 2, y: 3)
                 }
         }
         .disabled(!enabled)
@@ -487,7 +487,7 @@ private struct SmallButton: View {
                 .font(.system(size: 13, weight: .heavy))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(.white.opacity(0.14), in: Capsule())
+                .background(.white.opacity(0.14), in: SlashPanel())
         }
     }
 }

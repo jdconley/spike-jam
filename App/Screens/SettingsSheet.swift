@@ -18,9 +18,9 @@ struct SettingsSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack {
                         Text("SETTINGS")
-                            .font(.system(size: 30, weight: .black).italic())
+                            .font(.system(size: 30, weight: .black).width(.condensed).italic())
                             .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.5), radius: 0, x: 3, y: 3)
+                            .shadow(color: HUDStyle.pink, radius: 0, x: 2, y: 3)
                         Spacer()
                         Button {
                             dismiss()
@@ -45,7 +45,7 @@ struct SettingsSheet: View {
                                 HStack(spacing: 10) {
                                     Image(systemName: "speaker.fill")
                                     Slider(value: $volume, in: 0...1)
-                                        .tint(Color(red: 1, green: 0.85, blue: 0.3))
+                                        .tint(HUDStyle.mint)
                                         .accessibilityIdentifier("volume")
                                     Image(systemName: "speaker.wave.3.fill")
                                 }
@@ -76,7 +76,7 @@ struct SettingsSheet: View {
                                 } label: {
                                     Text("Show control tips again")
                                         .font(.system(size: 13, weight: .bold))
-                                        .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.3))
+                                        .foregroundStyle(HUDStyle.mint)
                                         .padding(.top, 4)
                                 }
                                 .accessibilityIdentifier("controls.resetTips")
@@ -104,9 +104,9 @@ struct SettingsSheet: View {
             Text(title)
                 .font(.system(size: 13, weight: .black))
                 .lineLimit(1).fixedSize()
-                .foregroundStyle(picked ? .black : .white)
+                .foregroundStyle(picked ? HUDStyle.navy : .white)
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(picked ? Color(red: 1, green: 0.85, blue: 0.3) : .white.opacity(0.12), in: Capsule())
+                .background(picked ? HUDStyle.mint : .white.opacity(0.12), in: SlashPanel())
         }
         .accessibilityAddTraits(picked ? .isSelected : [])
     }
@@ -119,7 +119,7 @@ struct SettingsSheet: View {
             VStack(alignment: .leading, spacing: 4) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -130,7 +130,7 @@ struct SettingsSheet: View {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.white)
         }
-        .tint(Color(red: 1, green: 0.85, blue: 0.3))
+        .tint(HUDStyle.mint)
         .accessibilityIdentifier(id)
     }
 }
@@ -151,7 +151,7 @@ private struct SoundToggle: View {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.white)
         }
-        .tint(Color(red: 1, green: 0.85, blue: 0.3))
+        .tint(HUDStyle.mint)
         .accessibilityIdentifier(group.key)
     }
 }

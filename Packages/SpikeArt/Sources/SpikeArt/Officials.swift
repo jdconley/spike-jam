@@ -12,7 +12,7 @@ public struct OfficialLook: Sendable, Hashable {
         case secondReferee
         /// At a corner, with a flag.
         case lineJudge
-        /// Skills Camp coach on the practice court: navy polo, gold collar trim, whistle.
+        /// Skills Camp coach on the practice court: cobalt polo, mint collar trim, whistle.
         case coach
     }
 
@@ -97,7 +97,7 @@ extension LowPolyMesh {
     }
 }
 
-/// A line judge's flag: a 40 cm square of red and yellow checks on a short stick, held at the
+/// A line judge's flag: a 40 cm square of pink and white checks on a short stick, held at the
 /// stick's foot. Built pointing along −y from the hand, the cloth flying toward −x (out to the
 /// right of a right hand).
 @MainActor

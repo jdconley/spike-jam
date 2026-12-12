@@ -28,8 +28,8 @@ final class BrickWallEffect: PooledEffect {
         let each = (Self.rows * Self.columns + 2) / 3
         for s in shades { pool += EffectKit.many(each, EffectKit.toon(.box([0.26, 0.25, 0.54]), s, outline: 0.022)) }
         bricks = Array(pool.prefix(Self.rows * Self.columns))
-        mortar = EffectKit.flat(.box([0.12, Float(Self.rows) * 0.27, Float(Self.columns) * 0.56]), FX.cream, outline: 0.02)
-        pow = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 12, inner: 0.4, outer: 0.8, seed: 31), depth: 0.02), FX.yellow, outline: 0.03)
+        mortar = EffectKit.flat(.box([0.12, Float(Self.rows) * 0.27, Float(Self.columns) * 0.56]), FX.ice, outline: 0.02)
+        pow = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 12, inner: 0.4, outer: 0.8, seed: 31), depth: 0.02), FX.mint, outline: 0.03)
         super.init(.brickWall)
         for e in [mortar, pow] + bricks { _ = add(e) }
     }
@@ -71,7 +71,7 @@ final class GiantHandsEffect: PooledEffect {
     private let lines: [ModelEntity]
 
     init() {
-        lines = EffectKit.many(8, EffectKit.flat(.box([0.07, 0.34, 0.03]), FX.yellow, outline: 0.018))
+        lines = EffectKit.many(8, EffectKit.flat(.box([0.07, 0.34, 0.03]), FX.mint, outline: 0.018))
         super.init(.giantHands)
         _ = add(lines)
     }
@@ -141,9 +141,9 @@ final class GateEffect: PooledEffect {
 
     init() {
         bars = EffectKit.many(Self.slats, EffectKit.toon(.box([0.12, 0.25, Self.width]), FX.steel, outline: 0.022))
-        foot = EffectKit.toon(.box([0.2, 0.22, Self.width + 0.1]), FX.yellow, outline: 0.028)
+        foot = EffectKit.toon(.box([0.2, 0.22, Self.width + 0.1]), FX.mint, outline: 0.028)
         stripes = EffectKit.many(6, EffectKit.flat(.extruded([[-0.16, -0.112], [0.04, -0.112], [0.18, 0.112], [-0.02, 0.112]], depth: 0.215), FX.ink))
-        posts = EffectKit.many(2, EffectKit.toon(.box([0.26, 3.2, 0.22], center: [0, 1.6, 0]), FX.red, outline: 0.03))
+        posts = EffectKit.many(2, EffectKit.toon(.box([0.26, 3.2, 0.22], center: [0, 1.6, 0]), FX.magenta, outline: 0.03))
         dust = EffectKit.many(8, EffectKit.flat(.sphere(radii: [0.25, 0.19, 0.25], segments: 12, rings: 8), FX.dust, outline: 0.02))
         super.init(.gate)
         for e in bars + [foot] + stripes + posts + dust { _ = add(e) }
@@ -190,11 +190,11 @@ final class UnderNetCamEffect: PooledEffect {
     init() {
         // A gable roof, its ridge along x.
         let slope: [SIMD2<Float>] = [[-1.35, 0], [0, 0.95], [1.35, 0], [1.1, -0.04], [0, 0.72], [-1.1, -0.04]]
-        tiles = [EffectKit.toon(.extruded(slope, depth: 0.95), FX.red, outline: 0.035)]
+        tiles = [EffectKit.toon(.extruded(slope, depth: 0.95), FX.magenta, outline: 0.035)]
         let gable: [SIMD2<Float>] = [[-1.0, 0], [0, 0.7], [1.0, 0]]
-        tiles[0].addChild(EffectKit.toon(.extruded(gable, depth: 0.7), FX.cream, outline: 0.02))
+        tiles[0].addChild(EffectKit.toon(.extruded(gable, depth: 0.7), FX.ice, outline: 0.02))
         chimney = EffectKit.toon(.box([0.24, 0.5, 0.24]), FX.brick, outline: 0.025)
-        beams = EffectKit.many(7, EffectKit.flat(.box([0.07, 0.42, 0.04]), FX.yellow, outline: 0.018))
+        beams = EffectKit.many(7, EffectKit.flat(.box([0.07, 0.42, 0.04]), FX.mint, outline: 0.018))
         puffs = EffectKit.many(7, EffectKit.flat(.sphere(radii: [0.2, 0.15, 0.2], segments: 12, rings: 8), FX.dust, outline: 0.02))
         streaks = EffectKit.many(5, EffectKit.flat(.box([0.6, 0.04, 0.04]), FX.white))
         super.init(.underNetCam)

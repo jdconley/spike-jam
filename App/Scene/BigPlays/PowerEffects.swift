@@ -16,9 +16,11 @@ final class CraterEffect: PooledEffect {
         hole = EffectKit.flat(.slab(LowPolyMesh.burst(points: 11, inner: 0.74, outer: 0.98, seed: 3), depth: 0.02), FX.hole)
         lip = EffectKit.flat(.slab(LowPolyMesh.burst(points: 11, inner: 0.92, outer: 1.2, seed: 3), depth: 0.012), FX.ink)
         cracks = EffectKit.many(9, EffectKit.flat(.slab(LowPolyMesh.crack, depth: 0.014), FX.hole))
-        chunks = EffectKit.many(11, EffectKit.toon(.box([0.42, 0.34, 0.16], center: [0, 0.08, 0]), [0.93, 0.6, 0.3], outline: 0.02))
+        chunks = EffectKit.many(11, EffectKit.toon(.box([0.42, 0.34, 0.16], center: [0, 0.08, 0]), FX.blue, outline: 0.02))
         rings = EffectKit.many(2, EffectKit.clear(.hoop(inner: 0.84, outer: 1), FX.white))
-        shards = EffectKit.many(14, EffectKit.toon(.box([0.2, 0.14, 0.16]), [0.8, 0.48, 0.22], outline: 0.016))
+        let chip = LowPolyMesh.extruded([[-0.12, -0.05], [0.02, -0.08], [0.13, 0.10], [-0.08, 0.04]], depth: 0.09)
+        shards = EffectKit.many(7, EffectKit.flat(chip, FX.pink, outline: 0.012))
+            + EffectKit.many(7, EffectKit.flat(chip, FX.mint, outline: 0.012))
         super.init(.crater)
         for e in [lip, hole] + cracks + chunks + rings + shards { _ = add(e) }
         var s = Scatter(11)
@@ -66,11 +68,11 @@ final class CometEffect: PooledEffect {
     private let flames: [ModelEntity], cores: [ModelEntity], embers: [ModelEntity], ring: ModelEntity, tongues: [ModelEntity]
 
     init() {
-        flames = EffectKit.many(6, EffectKit.flat(.sphere(radii: [0.3, 0.3, 0.3], segments: 12, rings: 8), FX.red, outline: 0.02))
-            + EffectKit.many(6, EffectKit.flat(.sphere(radii: [0.3, 0.3, 0.3], segments: 12, rings: 8), FX.orange, outline: 0.02))
-        cores = EffectKit.many(8, EffectKit.flat(.sphere(radii: [0.2, 0.2, 0.2], segments: 10, rings: 7), FX.yellow))
-        embers = EffectKit.many(12, EffectKit.flat(.extruded(LowPolyMesh.star(points: 4, inner: 0.03, outer: 0.11), depth: 0.02), FX.yellow))
-        ring = EffectKit.clear(.hoop(inner: 0.8, outer: 1), FX.orange)
+        flames = EffectKit.many(6, EffectKit.flat(.sphere(radii: [0.3, 0.3, 0.3], segments: 12, rings: 8), FX.magenta, outline: 0.02))
+            + EffectKit.many(6, EffectKit.flat(.sphere(radii: [0.3, 0.3, 0.3], segments: 12, rings: 8), FX.pink, outline: 0.02))
+        cores = EffectKit.many(8, EffectKit.flat(.sphere(radii: [0.2, 0.2, 0.2], segments: 10, rings: 7), FX.mint))
+        embers = EffectKit.many(12, EffectKit.flat(.extruded(LowPolyMesh.star(points: 4, inner: 0.03, outer: 0.11), depth: 0.02), FX.mint))
+        ring = EffectKit.clear(.hoop(inner: 0.8, outer: 1), FX.pink)
         tongues = EffectKit.many(9, EffectKit.flame(0.75, 0.95))
         super.init(.comet)
         for e in flames + cores + embers + [ring] + tongues { _ = add(e) }
@@ -99,7 +101,7 @@ final class CometEffect: PooledEffect {
         for (i, e) in cores.enumerated() {
             let k = Float(i) + 1
             let size = (1.05 - k * 0.1) * start * gone * (1 - 0.6 * after)
-            // Along the top edge toward the camera, so the yellow shows on the orange.
+            // Along the top edge toward the camera, so the mint shows on the pink.
             let near = simd_normalize(stage.shot.position - stage.ball)
             let p = stage.ball + tail * (0.26 + k * 0.19) + near * 0.17
             e.put(p, scale: stage.covers(p, 0.2 * size) ? 0 : size)
@@ -169,11 +171,11 @@ final class ComicEffect: PooledEffect {
 
     init() {
         bursts = [
-            EffectKit.flat(.extruded(LowPolyMesh.burst(points: 15, inner: 0.72, outer: 1.12, seed: 8), depth: 0.02), FX.red, outline: 0.05),
-            EffectKit.flat(.extruded(LowPolyMesh.burst(points: 15, inner: 0.6, outer: 0.92, seed: 8), depth: 0.02), FX.orange),
-            EffectKit.flat(.extruded(LowPolyMesh.burst(points: 13, inner: 0.42, outer: 0.7, seed: 21), depth: 0.02), FX.yellow),
+            EffectKit.flat(.extruded(LowPolyMesh.burst(points: 15, inner: 0.72, outer: 1.12, seed: 8), depth: 0.02), FX.magenta, outline: 0.05),
+            EffectKit.flat(.extruded(LowPolyMesh.burst(points: 15, inner: 0.6, outer: 0.92, seed: 8), depth: 0.02), FX.pink),
+            EffectKit.flat(.extruded(LowPolyMesh.burst(points: 13, inner: 0.42, outer: 0.7, seed: 21), depth: 0.02), FX.mint),
         ]
-        dots = EffectKit.many(40, EffectKit.flat(.extruded(LowPolyMesh.star(points: 8, inner: 0.05, outer: 0.052), depth: 0.01), FX.red))
+        dots = EffectKit.many(40, EffectKit.flat(.extruded(LowPolyMesh.star(points: 8, inner: 0.05, outer: 0.052), depth: 0.01), FX.magenta))
         puffs = EffectKit.many(5, EffectKit.flat(.sphere(radii: [0.3, 0.24, 0.3], segments: 12, rings: 8), FX.white, outline: 0.025))
         super.init(.comic)
         for e in bursts + dots + puffs { _ = add(e) }
@@ -227,7 +229,7 @@ final class FloorCamEffect: PooledEffect {
     init() {
         puffs = EffectKit.many(9, EffectKit.flat(.sphere(radii: [0.26, 0.2, 0.26], segments: 12, rings: 8), FX.dust, outline: 0.02))
         ring = EffectKit.clear(.hoop(inner: 0.8, outer: 1), FX.white)
-        streaks = EffectKit.many(7, EffectKit.flat(.box([1, 0.035, 0.035]), FX.yellow))
+        streaks = EffectKit.many(7, EffectKit.flat(.box([1, 0.035, 0.035]), FX.mint))
         super.init(.floorCam)
         for e in puffs + [ring] + streaks { _ = add(e) }
     }
@@ -281,9 +283,9 @@ final class ConfettiEffect: PooledEffect {
 
     init() {
         let cannon = EffectKit.toon(.frustum(y0: -0.35, y1: 0.65, r0: 0.22, r1: 0.34, sides: 12), FX.purple, outline: 0.03)
-        cannon.addChild(EffectKit.toon(.annulus(inner: 0.26, outer: 0.4, height: 0.12, sides: 12).translated([0, 0.58, 0]), FX.yellow, outline: 0.025))
+        cannon.addChild(EffectKit.toon(.annulus(inner: 0.26, outer: 0.4, height: 0.12, sides: 12).translated([0, 0.58, 0]), FX.mint, outline: 0.025))
         cannons = EffectKit.many(2, cannon)
-        flashes = EffectKit.many(2, EffectKit.flat(.extruded(LowPolyMesh.burst(points: 11, inner: 0.35, outer: 0.7, seed: 5), depth: 0.02), FX.yellow, outline: 0.03))
+        flashes = EffectKit.many(2, EffectKit.flat(.extruded(LowPolyMesh.burst(points: 11, inner: 0.35, outer: 0.7, seed: 5), depth: 0.02), FX.mint, outline: 0.03))
         super.init(.confetti)
         for e in cannons + flashes { _ = add(e) }
         var s = Scatter(5)

@@ -1,13 +1,20 @@
+import SpikeArt
 import SpikeCore
 import SwiftUI
 
-/// The HUD's look (spec §4.4): every signal white, one look each. Green only for perfect timing,
-/// orange only for fire; team colors stay on the jerseys.
+/// The poster inks, shared with the court and kits. Reserve green for a playable timing cue.
 enum HUDStyle {
-    static let ink = Color.black.opacity(0.5)
-    static let perfect = Color(red: 0.2, green: 0.95, blue: 0.35)
-    static let fire = Color(red: 1, green: 0.55, blue: 0.1)
-    static let gold = Color(red: 1, green: 0.85, blue: 0.3)
+    private static func swatch(_ value: SIMD3<Float>) -> Color {
+        Color(.sRGB, red: Double(value.x), green: Double(value.y), blue: Double(value.z))
+    }
+
+    static let navy = swatch(Palette.navy)
+    static let cobalt = swatch(Palette.cobalt)
+    static let mint = swatch(Palette.mint)
+    static let pink = swatch(Palette.pink)
+    static let ink = navy.opacity(0.88)
+    static let perfect = Color(red: 0.23, green: 1, blue: 0.38)
+    static let fire = pink
     /// The timing ring: crisp high-contrast stroke over a dark backing halo so it reads against
     /// bright floors and arena lights, popping vivid green in the sweet spot.
     static let ringStroke = 0.90
@@ -44,13 +51,25 @@ struct HUDView: View {
             .position(x: layout.menuRect.midX, y: layout.menuRect.midY)
             if let prompt = model.prompt {
                 HStack(spacing: 6) {
-                    Text(prompt)
-                        .font(HUDStyle.font(14)).italic()
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14).padding(.vertical, 6)
-                        .background(HUDStyle.ink, in: Capsule())
-                        .accessibilityIdentifier("prompt")
+                    if model.arcade {
+                        let tint = model.tapNow ? HUDStyle.perfect : HUDStyle.mint
+                        let active = model.tapNow || model.serveReady != nil
+                        Label(prompt, systemImage: active ? "hand.tap.fill" : "scope")
+                            .font(.system(size: 16, weight: .black).width(.condensed).italic())
+                            .lineLimit(1).minimumScaleFactor(0.65)
+                            .foregroundStyle(active ? .black : .white)
+                            .padding(.horizontal, 14).frame(height: 32)
+                            .background(active ? tint : HUDStyle.navy.opacity(0.92), in: SlashPanel())
+                            .accessibilityIdentifier("prompt")
+                    } else {
+                        Text(prompt)
+                            .font(HUDStyle.font(14)).italic()
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .background(HUDStyle.ink, in: SlashPanel())
+                            .accessibilityIdentifier("prompt")
+                    }
                     if let badge = model.shotBadge {
                         ShotPill(badge: badge)
                     }
@@ -66,7 +85,24 @@ struct HUDView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            if !isDrill {
+            if model.arcade {
+                ArcadeScore(score: model.score)
+                    .frame(width: layout.scoreRect.width, height: layout.scoreRect.height)
+                    .position(x: layout.scoreRect.midX, y: layout.scoreRect.midY)
+                    .allowsHitTesting(false)
+                if model.combo.current >= 2 {
+                    Label("×\(model.combo.current)  COMBO", systemImage: "bolt.fill")
+                        .font(.system(size: 15, weight: .black).width(.condensed).italic())
+                        .foregroundStyle(HUDStyle.navy)
+                        .padding(.horizontal, 12).frame(height: 24)
+                        .background { SlashPanel().fill(HUDStyle.mint).shadow(color: HUDStyle.pink, radius: 0, y: 3) }
+                        .position(x: layout.scoreRect.maxX - 60, y: layout.tipRect.midY)
+                        .id(model.combo.current)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 1.35).combined(with: .opacity))
+                        .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.65), value: model.combo.current)
+                        .allowsHitTesting(false)
+                }
+            } else if !isDrill {
                 ScoreChip(score: model.score, autoplay: autoplay, you: model.ownership.localSide ?? .home, ball: model.followsBall)
                     .frame(width: layout.scoreRect.width, height: layout.scoreRect.height)
                     .position(x: layout.scoreRect.midX, y: layout.scoreRect.midY)
@@ -112,8 +148,8 @@ private struct ShotPill: View {
             .lineLimit(1).fixedSize()
             .foregroundStyle(badge.active ? .black : .white)
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(badge.active ? tint : HUDStyle.ink, in: Capsule())
-            .overlay(Capsule().stroke(tint.opacity(badge.active ? 1 : 0.7), lineWidth: 1.5))
+            .background(badge.active ? tint : HUDStyle.ink, in: SlashPanel())
+            .overlay(SlashPanel().stroke(tint.opacity(badge.active ? 1 : 0.7), lineWidth: 1.5))
             .accessibilityIdentifier("shotBadge")
     }
 
@@ -132,14 +168,14 @@ private struct ControlTipBar: View {
                     .font(.system(size: 10, weight: .heavy))
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Color.black.opacity(0.42), in: Capsule())
+                    .background(HUDStyle.navy.opacity(0.42), in: SlashPanel())
             }
             ForEach(tip.items) { item in
                 Text(item.text)
                     .font(.system(size: 10, weight: .black))
                     .foregroundStyle(item.active ? .black : .white.opacity(0.82))
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(item.active ? HUDStyle.gold : Color.black.opacity(0.42), in: Capsule())
+                    .background(item.active ? HUDStyle.mint : HUDStyle.navy.opacity(0.42), in: SlashPanel())
             }
         }
         .lineLimit(1)
@@ -151,7 +187,7 @@ extension HUDView {
     static func shotColor(_ shot: Shot, dump: Bool = false) -> Color {
         if dump { return Color(red: 0.45, green: 0.88, blue: 1) }
         return switch shot {
-        case .power: HUDStyle.gold
+        case .power: HUDStyle.mint
         case .curveLeft, .curveRight: Color(red: 0.35, green: 0.88, blue: 1)
         case .float: Color(red: 0.82, green: 0.95, blue: 1)
         case .powerTip: Color(red: 0.4, green: 0.9, blue: 1)
@@ -159,6 +195,41 @@ extension HUDView {
         case .downBall: HUDStyle.fire
         case .tool: Color(red: 0.7, green: 0.55, blue: 1)
         }
+    }
+}
+
+/// The race to five stays visible even between points.
+private struct ArcadeScore: View {
+    let score: ScoreLine
+
+    var body: some View {
+        HStack(spacing: 7) {
+            team("YOU", score.home, HUDStyle.pink)
+            Rectangle().fill(.white.opacity(0.35)).frame(width: 1, height: 19)
+            team("CPU", score.away, HUDStyle.mint)
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(HUDStyle.navy.opacity(0.96), in: SlashPanel())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("You \(score.home), opponent \(score.away). First to five.")
+        .accessibilityIdentifier("score")
+    }
+
+    private func team(_ name: String, _ points: Int, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.system(size: 11, weight: .black).width(.condensed).italic())
+                    .foregroundStyle(color)
+                HStack(spacing: 2) {
+                    ForEach(0..<5) { i in
+                        Rectangle().fill(i < points ? color : .white.opacity(0.3)).frame(width: 6, height: 4)
+                    }
+                }
+            }
+            Text("\(points)").font(.system(size: 22, weight: .black).width(.condensed).italic()).monospacedDigit()
+        }
+        .foregroundStyle(.white)
     }
 }
 
@@ -173,16 +244,16 @@ private struct ScoreChip: View {
     var body: some View {
         HStack(spacing: 6) {
             cards(.home)
-            side(name(.home), score.home, serving: score.serving == .home)
+            side(.home, score.home, serving: score.serving == .home)
             Text("–").foregroundStyle(.white.opacity(0.6))
-            side(name(.away), score.away, serving: score.serving == .away)
+            side(.away, score.away, serving: score.serving == .away)
             cards(.away)
         }
         .font(HUDStyle.font(13))
         .foregroundStyle(.white)
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(HUDStyle.ink, in: Capsule())
+        .background(HUDStyle.ink, in: SlashPanel())
         .accessibilityIdentifier("score")
     }
 
@@ -191,7 +262,7 @@ private struct ScoreChip: View {
         ForEach(Array(score.cards(side).enumerated()), id: \.offset) { _, number in
             Text("\(number)")
                 .font(.system(size: 8, weight: .black)).monospacedDigit()
-                .foregroundStyle(.black)
+                .foregroundStyle(HUDStyle.navy)
                 .frame(width: 11, height: 15)
                 .background(Color(red: 1, green: 0.86, blue: 0.05), in: RoundedRectangle(cornerRadius: 2))
                 .fixedSize()
@@ -204,14 +275,15 @@ private struct ScoreChip: View {
         return side == you ? "YOU" : "THEM"
     }
 
-    private func side(_ name: String, _ points: Int, serving: Bool) -> some View {
-        HStack(spacing: 4) {
+    private func side(_ team: TeamSide, _ points: Int, serving: Bool) -> some View {
+        let name = name(team)
+        return HStack(spacing: 4) {
             Circle().fill(.white).frame(width: 6, height: 6).opacity(serving ? 1 : 0)
             if ball && !autoplay && name == "YOU" {
                 Image(systemName: "volleyball.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.85))
                     .accessibilityLabel("Following the ball")
             }
-            Text(name).font(HUDStyle.font(10)).foregroundStyle(.white.opacity(0.75)).fixedSize()
+            Text(name).font(HUDStyle.font(10)).foregroundStyle(team == .home ? HUDStyle.pink : HUDStyle.mint).fixedSize()
             Text("\(points)").font(HUDStyle.font(18)).monospacedDigit().fixedSize()
         }
     }
@@ -222,11 +294,10 @@ private struct BannerText: View {
 
     var body: some View {
         Text(banner.text)
-            .font(.system(size: 64, weight: .black).italic())
-            .foregroundStyle(banner.hot
-                ? AnyShapeStyle(LinearGradient(colors: [.yellow, HUDStyle.fire, .red], startPoint: .top, endPoint: .bottom))
-                : AnyShapeStyle(LinearGradient(colors: [.white, Color(white: 0.82)], startPoint: .top, endPoint: .bottom)))
-            .shadow(color: .black.opacity(0.8), radius: 0, x: 4, y: 4)
+            .font(.system(size: 64, weight: .black).width(.condensed).italic())
+            .foregroundStyle(banner.hot ? HUDStyle.mint : .white)
+            .shadow(color: HUDStyle.navy, radius: 0, x: 3, y: 4)
+            .shadow(color: HUDStyle.pink, radius: 0, x: 2, y: 3)
             .rotationEffect(.degrees(-6))
     }
 }
@@ -244,9 +315,10 @@ private struct BigWordText: View {
 
     var body: some View {
         ZStack {
-            ForEach(Array(Self.ink.enumerated()), id: \.offset) { _, o in letters.foregroundStyle(.black).offset(o) }
-            letters.foregroundStyle(.black).offset(x: 7, y: 8)
-            letters.foregroundStyle(LinearGradient(colors: Self.colors(word.pool), startPoint: .top, endPoint: .bottom))
+            ForEach(Array(Self.ink.enumerated()), id: \.offset) { _, o in letters.foregroundStyle(HUDStyle.navy).offset(o) }
+            letters.foregroundStyle(accent).offset(x: 7, y: 9)
+            letters.foregroundStyle(HUDStyle.navy).offset(x: 3, y: 4)
+            letters.foregroundStyle(accent == HUDStyle.mint ? .white : HUDStyle.mint)
         }
         .frame(width: width)
         .rotationEffect(.degrees(word.tilt))
@@ -257,22 +329,15 @@ private struct BigWordText: View {
 
     private var letters: some View {
         Text(word.text)
-            .font(.system(size: HUDModel.wordSize, weight: .black, design: .rounded).italic())
+            .font(.system(size: HUDModel.wordSize, weight: .black).width(.condensed).italic())
             .lineLimit(1)
             .minimumScaleFactor(0.5)
     }
 
-    static func colors(_ pool: BigPlay.Kind.Pool) -> [Color] {
-        func c(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
-        return switch pool {
-        case .power: [c(1, 0.95, 0.3), c(1, 0.5, 0.08), c(0.95, 0.15, 0.12)]
-        case .soft: [.white, c(0.62, 0.9, 1), c(0.35, 0.65, 1)]
-        case .tool: [c(0.6, 1, 0.95), c(0.35, 0.6, 1), c(0.62, 0.3, 0.96)]
-        case .stuff: [c(1, 0.85, 0.35), c(0.98, 0.35, 0.2), c(0.7, 0.12, 0.14)]
-        case .touch: [.white, c(0.5, 0.95, 1), c(0.1, 0.7, 0.9)]
-        case .ace: [c(1, 1, 0.5), c(0.65, 0.95, 0.2), c(0.15, 0.75, 0.3)]
-        case .dig: [.white, c(0.45, 0.85, 1), c(0.15, 0.4, 0.98)]
-        case .butter: [c(1, 0.98, 0.75), c(1, 0.85, 0.25), c(0.98, 0.65, 0.08)]
+    private var accent: Color {
+        switch word.pool {
+        case .power, .stuff, .ace, .tool: HUDStyle.pink
+        case .soft, .butter, .dig, .touch: HUDStyle.mint
         }
     }
 }
@@ -280,9 +345,29 @@ private struct BigWordText: View {
 /// The signals drawn over the court each frame, in one Canvas so 12 tags at 120 Hz stay cheap.
 private struct HUDCanvas: View {
     let model: HUDModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Canvas { ctx, _ in
+        Canvas { ctx, canvasSize in
+            if !reduceMotion, model.spikeRush > 0 {
+                // Short tapered streaks at the edges keep the ball and timing target clear.
+                let strength = CGFloat(model.spikeRush)
+                for i in 0..<24 {
+                    let left = i.isMultiple(of: 2)
+                    let x = left ? 0 : canvasSize.width
+                    let y = canvasSize.height * (CGFloat(i) + 0.5) / 24
+                    let span = CGFloat(4 + i * 7 % 13) * 0.01 * strength
+                    let tip = CGPoint(x: x + (left ? 1 : -1) * canvasSize.width * span,
+                                      y: y + (canvasSize.height * 0.5 - y) * span * 2)
+                    var line = Path()
+                    line.move(to: CGPoint(x: x, y: y - 3))
+                    line.addLine(to: tip)
+                    line.addLine(to: CGPoint(x: x, y: y + 3))
+                    line.closeSubpath()
+                    let color: Color = i.isMultiple(of: 3) ? HUDStyle.pink : i.isMultiple(of: 2) ? HUDStyle.mint : .white
+                    ctx.fill(line, with: .color(color.opacity(0.7 * strength)))
+                }
+            }
             if let arc = model.shotArc, arc.points.count >= 2 {
                 // On-court visual preview of the ball's curve / float / arc so players never look at
                 // their thumbs. Keep clear of the timing ring's center so it never competes with it.
@@ -335,14 +420,21 @@ private struct HUDCanvas: View {
                 let outerSize = inner + 14 + 12 * CGFloat(sr.pulse)
                 let core = CGRect(x: sr.at.x - inner / 2, y: sr.at.y - inner / 2, width: inner, height: inner)
                 let halo = CGRect(x: sr.at.x - outerSize / 2, y: sr.at.y - outerSize / 2, width: outerSize, height: outerSize)
-                ctx.fill(Path(ellipseIn: core), with: .color(HUDStyle.gold.opacity(0.18)))
-                ctx.stroke(Path(ellipseIn: core), with: .color(.black.opacity(0.45)), lineWidth: 4)
-                ctx.stroke(Path(ellipseIn: core), with: .color(HUDStyle.gold.opacity(0.85)), lineWidth: 2)
-                ctx.stroke(Path(ellipseIn: halo), with: .color(HUDStyle.gold.opacity(0.45 * (1 - 0.35 * sr.pulse))),
-                           style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
-                let labelY = max(sr.at.y - 30, HUDLayout.topBand + 36)
-                pill(ctx, sr.label, at: CGPoint(x: sr.at.x, y: labelY), size: 11, fg: .black, bg: HUDStyle.gold.opacity(0.92),
-                     padX: 8, padY: 3)
+                // The same cue crosses bright sky and dark stands during the camera pullback.
+                ctx.fill(Path(ellipseIn: core), with: .color(HUDStyle.navy.opacity(0.34)))
+                ctx.stroke(Path(ellipseIn: core), with: .color(HUDStyle.ink), lineWidth: 5)
+                ctx.stroke(Path(ellipseIn: core), with: .color(HUDStyle.mint), lineWidth: 2.5)
+                var orbit = ctx
+                orbit.opacity = 1 - 0.35 * sr.pulse
+                orbit.stroke(Path(ellipseIn: halo), with: .color(HUDStyle.navy.opacity(0.65)),
+                             style: StrokeStyle(lineWidth: 4, dash: [6, 5]))
+                orbit.stroke(Path(ellipseIn: halo), with: .color(HUDStyle.mint),
+                             style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                if !model.arcade {
+                    let labelY = max(sr.at.y - 30, HUDLayout.topBand + 36)
+                    pill(ctx, sr.label, at: CGPoint(x: sr.at.x, y: labelY), size: 11, fg: .black, bg: HUDStyle.mint.opacity(0.92),
+                         padX: 8, padY: 3)
+                }
             }
             if let ring = model.ring, ring.opacity > 0 {
                 // High-contrast target ring + decelerating approach ring: closes briskly from wide
@@ -359,6 +451,11 @@ private struct HUDCanvas: View {
                 faded.stroke(Path(ellipseIn: core), with: .color(ring.perfect ? HUDStyle.perfect : .white.opacity(0.82)),
                              lineWidth: ring.perfect ? 3 : 2)
                 if ring.perfect {
+                    if model.arcade {
+                        let cue = CGPoint(x: min(max(ring.center.x, 32), canvasSize.width - 32),
+                                          y: max(ring.center.y - 37, HUDLayout.topBand + 16))
+                        pill(ctx, "TAP!", at: cue, size: 14, fg: .black, bg: HUDStyle.perfect, padX: 8, padY: 3)
+                    }
                     faded.stroke(Path(ellipseIn: outer), with: .color(HUDStyle.perfect.opacity(0.36)), lineWidth: 9)
                 }
                 faded.stroke(Path(ellipseIn: outer), with: .color(.black.opacity(0.48)), lineWidth: ring.perfect ? 6 : 5)
@@ -367,8 +464,8 @@ private struct HUDCanvas: View {
                              lineWidth: ring.perfect ? 3.5 : 3)
             }
             for flash in model.flashes {
-                let text = ctx.resolve(Text(flash.text).font(.system(size: flash.dime ? 26 : 18, weight: .black).italic())
-                    .foregroundStyle(flash.dime ? HUDStyle.gold : flash.perfect ? HUDStyle.perfect : .white))
+                let text = ctx.resolve(Text(flash.text).font(.system(size: flash.dime ? 26 : 18, weight: .black).width(.condensed).italic())
+                    .foregroundStyle(flash.dime ? HUDStyle.mint : flash.perfect ? HUDStyle.perfect : .white))
                 var shadow = ctx
                 shadow.opacity = flash.opacity
                 shadow.addFilter(.shadow(color: .black, radius: 2))
@@ -383,7 +480,7 @@ private struct HUDCanvas: View {
         let m = text.measure(in: CGSize(width: 300, height: 100))
         let r = CGRect(x: p.x - m.width / 2 - padX, y: p.y - m.height / 2 - padY, width: m.width + 2 * padX,
                        height: m.height + 2 * padY)
-        ctx.fill(Path(roundedRect: r, cornerRadius: r.height / 2), with: .color(bg))
+        ctx.fill(SlashPanel().path(in: r), with: .color(bg))
         ctx.draw(text, at: p)
     }
 }

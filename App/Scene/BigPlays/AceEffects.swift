@@ -12,12 +12,12 @@ final class LightningEffect: PooledEffect {
 
     init() {
         let thick = LowPolyMesh.bolt.map { $0 * SIMD2<Float>(2.4, 3.1) }
-        bolt = EffectKit.flat(.extruded(thick, depth: 0.08), FX.yellow, outline: 0.05)
+        bolt = EffectKit.flat(.extruded(thick, depth: 0.08), FX.mint, outline: 0.05)
         core = EffectKit.flat(.extruded(thick.map { $0 * SIMD2<Float>(0.5, 1) + SIMD2<Float>(0.02, 0) }, depth: 0.1), FX.white)
-        forks = EffectKit.many(2, EffectKit.flat(.extruded(LowPolyMesh.bolt.map { $0 * SIMD2<Float>(1.3, 1.5) }, depth: 0.06), FX.yellow, outline: 0.035))
+        forks = EffectKit.many(2, EffectKit.flat(.extruded(LowPolyMesh.bolt.map { $0 * SIMD2<Float>(1.3, 1.5) }, depth: 0.06), FX.mint, outline: 0.035))
         scorch = EffectKit.flat(.slab(LowPolyMesh.burst(points: 13, inner: 0.5, outer: 0.95, seed: 40), depth: 0.014), FX.ink)
-        zaps = EffectKit.many(7, EffectKit.flat(.extruded(LowPolyMesh.bolt.map { $0 * SIMD2<Float>(1.1, 0.75) }, depth: 0.04), FX.yellow, outline: 0.02))
-        ring = EffectKit.clear(.hoop(inner: 0.84, outer: 1), FX.yellow)
+        zaps = EffectKit.many(7, EffectKit.flat(.extruded(LowPolyMesh.bolt.map { $0 * SIMD2<Float>(1.1, 0.75) }, depth: 0.04), FX.mint, outline: 0.02))
+        ring = EffectKit.clear(.hoop(inner: 0.84, outer: 1), FX.mint)
         cloud = EffectKit.many(5, EffectKit.toon(.sphere(radii: [0.62, 0.42, 0.5], segments: 12, rings: 8), [0.35, 0.38, 0.52], outline: 0.035))
         super.init(.lightning)
         for e in [bolt, core] + forks + [scorch] + zaps + [ring] + cloud { _ = add(e) }
@@ -71,15 +71,15 @@ final class BullseyeEffect: PooledEffect {
     init() {
         var pool: [ModelEntity] = []
         for (i, r) in Self.radii.enumerated() {
-            pool.append(EffectKit.flat(.annulus(inner: r.0, outer: r.1, height: 0.014, sides: 40), i % 2 == 0 ? FX.red : FX.white))
+            pool.append(EffectKit.flat(.annulus(inner: r.0, outer: r.1, height: 0.014, sides: 40), i % 2 == 0 ? FX.magenta : FX.white))
         }
-        pool.append(EffectKit.flat(.frustum(y0: 0, y1: 0.014, r0: 0.3, r1: 0.3, sides: 28), FX.red))
+        pool.append(EffectKit.flat(.frustum(y0: 0, y1: 0.014, r0: 0.3, r1: 0.3, sides: 28), FX.magenta))
         rings = pool
-        flashes = EffectKit.many(3, EffectKit.clear(.hoop(inner: 0.9, outer: 1), FX.yellow))
+        flashes = EffectKit.many(3, EffectKit.clear(.hoop(inner: 0.9, outer: 1), FX.mint))
         // Arrowheads pointing in.
         arrows = EffectKit.many(4, EffectKit.flat(.slab([[-0.5, 0.11], [-0.18, 0.11], [-0.18, 0.28], [0.22, 0], [-0.18, -0.28], [-0.18, -0.11], [-0.5, -0.11]],
-                                                         depth: 0.03), FX.yellow, outline: 0.025))
-        pow = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 11, inner: 0.5, outer: 0.9, seed: 3), depth: 0.02), FX.yellow, outline: 0.03)
+                                                         depth: 0.03), FX.mint, outline: 0.025))
+        pow = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 11, inner: 0.5, outer: 0.9, seed: 3), depth: 0.02), FX.mint, outline: 0.03)
         super.init(.bullseye)
         for e in rings + flashes + arrows + [pow] { _ = add(e) }
     }
@@ -117,7 +117,7 @@ final class DizzyEffect: PooledEffect {
     private var who: [AthleteID] = []
 
     init() {
-        stars = EffectKit.many(3 * Self.each, EffectKit.flat(.extruded(LowPolyMesh.star(points: 5, inner: 0.085, outer: 0.19), depth: 0.05), FX.yellow, outline: 0.022))
+        stars = EffectKit.many(3 * Self.each, EffectKit.flat(.extruded(LowPolyMesh.star(points: 5, inner: 0.085, outer: 0.19), depth: 0.05), FX.mint, outline: 0.022))
         hoops = EffectKit.many(3, EffectKit.flat(.torus(radius: 0.48, tube: 0.018), FX.white))
         // A spiral over each head.
         var spiral: [SIMD2<Float>] = []
@@ -167,12 +167,12 @@ final class CampfireEffect: PooledEffect {
     private let sticks: [ModelEntity]
 
     init() {
-        logs = EffectKit.many(5, EffectKit.toon(.frustum(y0: -0.42, y1: 0.42, r0: 0.085, r1: 0.075, sides: 8), FX.brown, outline: 0.022))
+        logs = EffectKit.many(5, EffectKit.toon(.frustum(y0: -0.42, y1: 0.42, r0: 0.085, r1: 0.075, sides: 8), FX.indigo, outline: 0.022))
         stones = EffectKit.many(9, EffectKit.toon(.sphere(radii: [0.14, 0.1, 0.13], segments: 7, rings: 5), FX.steel, outline: 0.018))
         flames = [EffectKit.flame(1.15, 1.4), EffectKit.flame(0.75, 0.9), EffectKit.flame(0.75, 0.85), EffectKit.flame(0.55, 0.6)]
-        sparks = EffectKit.many(8, EffectKit.flat(.box([0.06, 0.06, 0.06]), FX.yellow))
-        glow = EffectKit.clear(.disc(radius: 1.35), FX.orange)
-        let stick = EffectKit.toon(.box([1, 0.04, 0.04], center: [0.5, 0, 0]), FX.brown, outline: 0.014)
+        sparks = EffectKit.many(8, EffectKit.flat(.box([0.06, 0.06, 0.06]), FX.mint))
+        glow = EffectKit.clear(.disc(radius: 1.35), FX.pink)
+        let stick = EffectKit.toon(.box([1, 0.04, 0.04], center: [0.5, 0, 0]), FX.indigo, outline: 0.014)
         stick.addChild(EffectKit.toon(.box([0.15, 0.17, 0.15], center: [0.02, 0, 0]), FX.white, outline: 0.02))
         sticks = EffectKit.many(2, stick)
         super.init(.campfire)

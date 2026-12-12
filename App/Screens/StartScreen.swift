@@ -26,6 +26,15 @@ struct StartChoices: Equatable, Sendable {
         return s
     }
 
+    func arcadeSettings(seed: UInt64) -> MatchSettings {
+        var settings = matchSettings(seed: seed)
+        settings.pointsToWin = 5
+        settings.winBy = 1
+        settings.difficulty = .easy
+        settings.tempo = .fast
+        return settings
+    }
+
     static func name(_ g: GameType) -> String {
         switch g {
         case .mens: "MEN'S"
@@ -78,7 +87,7 @@ struct StartChoices: Equatable, Sendable {
 /// 5-1 or 6-2 and the starting rotation. The picks are remembered between launches.
 struct StartScreen: View {
     /// Starts a solo match with these settings.
-    let play: (MatchSettings) -> Void
+    let play: (MatchMode) -> Void
     /// Opens an all-bot match to watch.
     let watch: () -> Void
     /// Opens "Play together (same Wi-Fi)".
@@ -95,128 +104,206 @@ struct StartScreen: View {
     @AppStorage("start.system") private var system: OffenseSystem = .fiveOne
     @AppStorage("start.rotation") private var rotation = 1
     @AppStorage(FeelSettings.bigPlaysKey) private var bigPlays: BigPlayMode = .all
+    @AppStorage("start.arcade") private var arcade = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showTeam = false
     @State private var showSettings = false
+    @State private var starting: MatchMode?
 
     var choices: StartChoices {
         StartChoices(gameType: gameType, tempo: tempo, difficulty: difficulty, system: system, startingRotation: rotation,
                      bigPlays: bigPlays)
     }
 
+    private let mint = HUDStyle.mint
+    private let pink = HUDStyle.pink
+    private let paper = Color.white
+    private let ink = HUDStyle.navy
+
     var body: some View {
         GeometryReader { geo in
-            HStack(spacing: 0) {
-                titleColumn
-                    .frame(width: geo.size.width * 0.4)
+            let stacked = geo.size.width < 580
+            let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            let compact = geo.size.height < 370
+            layout {
+                cover
+                    .frame(width: stacked ? nil : geo.size.width * 0.49,
+                           height: stacked ? geo.size.height * 0.36 : nil)
                 ScrollView(.vertical, showsIndicators: false) {
-                    options
-                        .padding(.vertical, 20)
-                        .frame(minHeight: geo.size.height)
+                    VStack(alignment: .leading, spacing: compact ? 6 : 12) {
+                        HStack(spacing: 12) {
+                            ForEach([true, false], id: \.self) { quick in
+                                Button { arcade = quick } label: {
+                                    Text(quick ? "ARCADE" : "CLASSIC")
+                                        .font(.system(size: 25, weight: .black).width(.condensed).italic())
+                                        .foregroundStyle(arcade == quick ? mint : paper.opacity(0.65))
+                                        .padding(.vertical, 6)
+                                        .overlay(alignment: .bottom) {
+                                            Rectangle().fill(arcade == quick ? mint : .clear).frame(height: 3)
+                                        }
+                                }
+                                .accessibilityAddTraits(arcade == quick ? .isSelected : [])
+                            }
+                            Spacer()
+                            Button { showSettings = true } label: {
+                                Image(systemName: "slider.horizontal.3").frame(width: 40, height: 40)
+                            }
+                            .accessibilityLabel("Settings")
+                            .accessibilityIdentifier("settings")
+                        }
+                        HStack(spacing: 6) {
+                            ForEach(GameType.allCases, id: \.self) { game in
+                                Button {
+                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { gameType = game }
+                                } label: {
+                                    Text(StartChoices.name(game))
+                                        .font(.system(size: 16, weight: .black).width(.condensed).italic())
+                                        .frame(maxWidth: .infinity, minHeight: 37)
+                                        .foregroundStyle(gameType == game ? ink : paper)
+                                        .background(gameType == game ? paper : paper.opacity(0.10), in: SlashPanel())
+                                }
+                                .accessibilityAddTraits(gameType == game ? .isSelected : [])
+                            }
+                        }
+                        if arcade {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("FIRST TO 5")
+                                    .font(.system(size: 24, weight: .black).width(.condensed).italic())
+                                Text("Tap anywhere when the ring turns green. Your team handles the aim.")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(paper.opacity(0.85))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.vertical, compact ? 2 : 6)
+                        } else {
+                            options
+                        }
+                        Button {
+                            let seed = UInt64.random(in: 1...UInt64.max)
+                            starting = arcade ? .arcade(choices.arcadeSettings(seed: seed)) : .solo(choices.matchSettings(seed: seed))
+                        } label: {
+                            HStack {
+                                if starting != nil {
+                                    ProgressView().tint(ink)
+                                    Text("LOADING COURT")
+                                    Spacer()
+                                } else {
+                                    Image(systemName: "bolt.fill")
+                                    Text(arcade ? "PLAY ARCADE" : "PLAY SOLO")
+                                    Spacer()
+                                    Image(systemName: "arrow.right")
+                                }
+                            }
+                            .font(.system(size: 22, weight: .black).width(.condensed).italic())
+                            .foregroundStyle(ink)
+                            .padding(.horizontal, 18)
+                            .frame(height: compact ? 44 : 52)
+                            .background {
+                                SlashPanel().fill(mint)
+                                    .shadow(color: pink, radius: 0, x: -1, y: 4)
+                            }
+                        }
+                        .accessibilityIdentifier(arcade ? "playArcade" : "playSolo")
+                        HStack(spacing: 8) {
+                            modeButton("SKILLS CAMP", subtitle: campSubtitle, icon: "figure.volleyball", action: camp)
+                                .accessibilityIdentifier("skillsCamp")
+                            modeButton("PLAY TOGETHER", subtitle: "SAME WI-FI", icon: "wifi", action: together)
+                                .accessibilityIdentifier("playTogether")
+                        }
+                        .padding(.top, 4)
+                        Button(action: watch) {
+                            Label("WATCH A BOT MATCH", systemImage: "play.rectangle")
+                                .font(.system(size: 11, weight: .heavy)).tracking(0.7)
+                                .foregroundStyle(paper.opacity(0.80))
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                        }
+                    }
+                    .padding(.horizontal, geo.size.width > 1000 ? 32 : 16)
+                    .padding(.vertical, compact ? 8 : 14)
+                    .frame(maxWidth: 540, minHeight: stacked ? nil : geo.size.height)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, max(geo.safeAreaInsets.leading, 24))
         }
-        .background(StartBackground())
+        .allowsHitTesting(starting == nil)
+        .task(id: starting != nil) {
+            guard let starting else { return }
+            // Present the launch state before RealityKit starts building the arena on the main thread.
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            play(starting)
+        }
+        .foregroundStyle(paper)
+        .ignoresSafeArea(.container, edges: [.leading, .bottom])
+        .background(LinearGradient(colors: [Color(red: 0.06, green: 0.10, blue: 0.31), ink],
+                                   startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .buttonStyle(.plain)
         .sheet(isPresented: $showSettings) { SettingsSheet() }
         .onAppear { if startInSettings { showSettings = true } }
     }
 
-    private var titleColumn: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Spacer(minLength: 0)
-            VStack(alignment: .leading, spacing: -6) {
-                Text("SPIKE")
-                Text("JAM")
-            }
-            .font(.system(size: 64, weight: .black).italic())
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.5), radius: 0, x: 4, y: 4)
-            Text("ARCADE VOLLEYBALL")
-                .font(.system(size: 12, weight: .heavy))
-                .tracking(2)
-                .foregroundStyle(.white.opacity(0.5))
-            Button {
-                play(choices.matchSettings(seed: UInt64.random(in: 1...UInt64.max)))
-            } label: {
-                Text("PLAY SOLO")
-                    .font(.system(size: 22, weight: .black).italic())
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 30).padding(.vertical, 14)
-                    .background {
-                        Capsule().fill(Color(red: 1, green: 0.85, blue: 0.3))
-                            .shadow(color: .black.opacity(0.45), radius: 0, x: 3, y: 3)
+    private var cover: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottomLeading) {
+                Image(gameType == .mens ? "ArcadeMen" : "ArcadeWomen")
+                    .resizable()
+                    .frame(width: geo.size.width, height: geo.size.width)
+                    .overlay(alignment: .bottom) {
+                        if geo.size.height > geo.size.width {
+                            LinearGradient(colors: [.clear, ink], startPoint: .top, endPoint: .bottom)
+                                .frame(height: geo.size.width * 0.25)
+                        }
                     }
-            }
-            .accessibilityIdentifier("playSolo")
-            .padding(.top, 6)
-            Button(action: camp) {
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                    .background(ink)
+                    .clipped()
+                    .accessibilityHidden(true)
+                    .id(gameType)
+                    .transition(.opacity)
+                LinearGradient(stops: [.init(color: .clear, location: 0.65),
+                                       .init(color: ink.opacity(0.96), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
                 HStack(spacing: 8) {
-                    Image(systemName: campProgress.masteredCount == campProgress.totalCount ? "checkmark.seal.fill" : "figure.volleyball")
-                        .font(.system(size: 16, weight: .black))
-                        .foregroundStyle(Color(red: 0.35, green: 0.96, blue: 0.65))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("SKILLS CAMP")
-                            .font(.system(size: 17, weight: .black).italic())
-                        Text(campSubtitle)
-                            .font(.system(size: 10, weight: .heavy)).tracking(1.3)
-                            .foregroundStyle(Color(red: 0.35, green: 0.96, blue: 0.65))
-                    }
+                    Text("SPIKE").foregroundStyle(paper)
+                    Text("JAM").foregroundStyle(mint)
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 22).padding(.vertical, 9)
-                .background(Color(red: 0.14, green: 0.34, blue: 0.28).opacity(0.68), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color(red: 0.35, green: 0.96, blue: 0.65).opacity(0.6), lineWidth: 1.5))
+                .font(.system(size: min(geo.size.width * 0.25, geo.size.height * 0.26), weight: .black).width(.compressed).italic())
+                .tracking(-3).lineLimit(1).minimumScaleFactor(0.6)
+                .shadow(color: ink, radius: 0, x: 3, y: 4)
+                .shadow(color: pink, radius: 0, x: 1, y: 3)
+                .rotationEffect(.degrees(-5))
+                .padding(.horizontal, 20).padding(.bottom, 18)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Spike Jam")
             }
-            .accessibilityIdentifier("skillsCamp")
-            Button(action: together) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("PLAY TOGETHER")
-                        .font(.system(size: 17, weight: .black).italic())
-                    Text("SAME WI-FI")
-                        .font(.system(size: 10, weight: .heavy)).tracking(1.5)
-                        .opacity(0.7)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 24).padding(.vertical, 9)
-                .background(.white.opacity(0.16), in: Capsule())
-            }
-            .accessibilityIdentifier("playTogether")
-            Button(action: watch) {
-                Text("WATCH A BOT MATCH")
-                    .font(.system(size: 12, weight: .heavy))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .padding(.vertical, 6)
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // Settings, tucked in the corner.
-        .overlay(alignment: .topLeading) {
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.75))
-                    .frame(width: 36, height: 36)
-                    .background(.white.opacity(0.12), in: Circle())
-            }
-            .accessibilityLabel("Settings")
-            .accessibilityIdentifier("settings")
-            .padding(.top, 14)
+            .overlay(alignment: .trailing) { Rectangle().fill(mint).frame(width: 3) }
         }
     }
 
+    private func modeButton(_ title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundStyle(mint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 13, weight: .black).width(.condensed))
+                    Text(subtitle).font(.system(size: 9, weight: .bold)).foregroundStyle(paper.opacity(0.7))
+                }
+                .lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(paper.opacity(0.08))
+        }
+        .foregroundStyle(paper)
+    }
+
     private var campSubtitle: String {
-        if campProgress.masteredCount == 0 { return "TUTORIAL · LEARN THE CONTROLS" }
-        if campProgress.masteredCount >= campProgress.totalCount { return "CAMP PRO · QUICK PRACTICE" }
+        if campProgress.masteredCount == 0 { return "LEARN THE CONTROLS" }
+        if campProgress.masteredCount >= campProgress.totalCount { return "QUICK PRACTICE" }
         return "\(campProgress.masteredCount)/\(campProgress.totalCount) MASTERED · PRACTICE"
     }
 
     private var options: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            OptionRow(label: "GAME", options: GameType.allCases, selection: $gameType, name: StartChoices.name)
+        VStack(alignment: .leading, spacing: 6) {
             OptionRow(label: "SPEED", options: Tempo.allCases, selection: $tempo, name: StartChoices.name)
             OptionRow(label: "LEVEL", options: Difficulty.allCases, selection: $difficulty, name: StartChoices.name)
             Button {
@@ -256,8 +343,26 @@ struct StartScreen: View {
     }
 }
 
-/// A label and a row of pills, one of them picked.
-let optionLabelWidth: CGFloat = 70
+struct SlashPanel: InsettableShape {
+    var inset: CGFloat = 0
+
+    func inset(by amount: CGFloat) -> SlashPanel { SlashPanel(inset: inset + amount) }
+
+    func path(in bounds: CGRect) -> Path {
+        let rect = bounds.insetBy(dx: inset, dy: inset)
+        let cut = min(rect.width / 4, rect.height * 0.18)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + cut, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - cut, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// A label and a row of choices.
+let optionLabelWidth: CGFloat = 52
 
 struct OptionRow<Option: Hashable>: View {
 
@@ -267,7 +372,7 @@ struct OptionRow<Option: Hashable>: View {
     let name: (Option) -> String
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Text(label)
                 .font(.system(size: 12, weight: .heavy)).tracking(1.5)
                 .foregroundStyle(.white.opacity(0.6))
@@ -278,12 +383,12 @@ struct OptionRow<Option: Hashable>: View {
                     selection = option
                 } label: {
                     Text(name(option))
-                        .font(.system(size: 14, weight: .black))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundStyle(picked ? .black : .white)
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(picked ? Color.white : Color.white.opacity(0.12), in: Capsule())
+                        .font(.system(size: 13, weight: .black).width(.condensed))
+                        .lineLimit(1).minimumScaleFactor(0.72)
+                        .foregroundStyle(picked ? HUDStyle.navy : .white)
+                        .padding(.horizontal, 3)
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .background(picked ? HUDStyle.mint : Color.white.opacity(0.10), in: SlashPanel())
                 }
                 .accessibilityAddTraits(picked ? .isSelected : [])
             }
@@ -291,27 +396,35 @@ struct OptionRow<Option: Hashable>: View {
     }
 }
 
-/// A dark arena with a faint court drawn at an angle behind the menu.
+/// The sweeping ribbon and angled net from the covers, kept behind the menu copy.
 struct StartBackground: View {
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [Color(red: 0.16, green: 0.07, blue: 0.24), Color(red: 0.03, green: 0.05, blue: 0.13)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            Canvas { ctx, size in
-                let w = size.width * 0.9, h = w / 2
-                var court = Path()
-                court.addRect(CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
-                court.move(to: CGPoint(x: 0, y: -h / 2 - 12))
-                court.addLine(to: CGPoint(x: 0, y: h / 2 + 12))
-                for x in [-w / 6, w / 6] {
-                    court.move(to: CGPoint(x: x, y: -h / 2))
-                    court.addLine(to: CGPoint(x: x, y: h / 2))
-                }
-                let t = CGAffineTransform(translationX: size.width * 0.62, y: size.height * 0.55)
-                    .rotated(by: -0.32).scaledBy(x: 1, y: 0.55)
-                ctx.stroke(court.applying(t), with: .color(.white.opacity(0.07)), lineWidth: 3)
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(HUDStyle.navy))
+            func sweep(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ color: Color) {
+                var curve = Path()
+                curve.move(to: CGPoint(x: -w * 0.1, y: h * y))
+                curve.addQuadCurve(to: CGPoint(x: x * w, y: -h * 0.2),
+                                   control: CGPoint(x: w * 0.84, y: h * (y - 0.14)))
+                ctx.stroke(curve, with: .color(color), lineWidth: width)
             }
+            sweep(1.20, 1.16, h * 0.56, HUDStyle.cobalt.opacity(0.28))
+            sweep(1.13, 1.21, h * 0.055, HUDStyle.mint.opacity(0.13))
+            sweep(1.16, 1.31, h * 0.025, HUDStyle.pink.opacity(0.26))
+            var grid = Path()
+            let pitch = max(30, h * 0.085)
+            for i in 0...12 {
+                let x = w - CGFloat(i) * pitch
+                let y = h * 0.75 + CGFloat(i) * pitch * 0.24
+                grid.move(to: CGPoint(x: x, y: y))
+                grid.addLine(to: CGPoint(x: x - pitch, y: y + h * 0.3))
+                grid.move(to: CGPoint(x: w, y: h * 0.75 + CGFloat(i) * pitch))
+                grid.addLine(to: CGPoint(x: 0, y: h * 0.75 + CGFloat(i) * pitch + w * 0.24))
+            }
+            ctx.stroke(grid, with: .color(.white.opacity(0.09)), lineWidth: 2)
         }
         .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }

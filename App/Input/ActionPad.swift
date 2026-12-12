@@ -71,6 +71,7 @@ final class ActionPad {
         }
     }
 
+    var arcade = false
     let human: HumanID
     let ownership: HumanOwnership
     /// Sends an action that happened at a touch time.
@@ -114,6 +115,18 @@ final class ActionPad {
     func down(_ t: PadThumb, at time: Double) {
         cancel(t)
         guard !isFrozen else { return }
+        if arcade {
+            guard let w = window(at: matchTime(time)) else { return }
+            if w.kind == .serve && !isTossed(w) {
+                tossed[w.id] = matchTime(time)
+                send(.press(contact: w.id), time)
+            } else if isClose(w, time) {
+                // Buffer the leading edge of green into GOOD. PERFECT still takes precise timing.
+                let wait = max(0, actTime(w) - matchTime(time) - Tuning.goodWindow)
+                act(w, choice(w, aim: nil, action: nil, actionDown: true), at: time + wait)
+            }
+            return
+        }
         holds[t] = Hold(downTime: time)
         if t == .aim {
             recentAim = nil
@@ -199,6 +212,11 @@ final class ActionPad {
         touchTime = now
         played = played.filter { ownership.window($0.key) != nil }
         tossed = tossed.filter { ownership.isOpen($0.key) }
+        // Give an idle first-time player the same green cue instead of a serve-clock fault.
+        if arcade, let w = window(at: time), w.kind == .serve, !isTossed(w),
+           time - w.openedTime >= Tuning.serveClock - Tuning.tossSeconds - 0.5 {
+            down(.action, at: now)
+        }
         if !isTheirs(s) { lastRead = nil }
         if let recent = recentAim, now - recent.liftedAt > Self.aimReleaseGrace { recentAim = nil }
         // An aim push settles once it has held as long as a lift would count it.

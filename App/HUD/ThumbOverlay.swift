@@ -9,7 +9,7 @@ struct ThumbOverlay: View {
     let layout: HUDLayout
 
     static let ringOpacity = 0.2
-    static let pushOpacity = 0.45
+    static let pushOpacity = 0.85
     static let ringRadius: CGFloat = 42
 
     var body: some View {
@@ -41,7 +41,7 @@ struct ThumbOverlay: View {
                     var arc = Path()
                     arc.addArc(center: t.center, radius: Self.ringRadius, startAngle: middle - .degrees(span),
                                endAngle: middle + .degrees(span), clockwise: false)
-                    faded.stroke(arc, with: .color(.white.opacity(Self.pushOpacity)),
+                    faded.stroke(arc, with: .color((t.thumb == .action ? HUDStyle.pink : HUDStyle.mint).opacity(Self.pushOpacity)),
                                  style: StrokeStyle(lineWidth: 4, lineCap: .round))
                 }
             }

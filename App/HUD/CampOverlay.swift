@@ -55,10 +55,10 @@ struct CampOverlay: View {
             if status.hasMastered {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.system(size: 13, weight: .black))
-                    .foregroundStyle(HUDStyle.gold)
+                    .foregroundStyle(HUDStyle.mint)
                 Text("MASTERED")
                     .font(.system(size: 11, weight: .black))
-                    .foregroundStyle(HUDStyle.gold)
+                    .foregroundStyle(HUDStyle.mint)
                 Text("· \(status.repsCompleted)")
                     .font(.system(size: 12, weight: .black)).monospacedDigit()
                     .foregroundStyle(.white)
@@ -68,7 +68,7 @@ struct CampOverlay: View {
                         let filled = i < status.repsCompleted
                         Image(systemName: filled ? "star.fill" : "star")
                             .font(.system(size: 11, weight: .black))
-                            .foregroundStyle(filled ? HUDStyle.gold : .white.opacity(0.35))
+                            .foregroundStyle(filled ? HUDStyle.mint : .white.opacity(0.35))
                     }
                 }
                 Text("\(min(status.repsCompleted, spec.goalCount))/\(spec.goalCount)")
@@ -84,13 +84,13 @@ struct CampOverlay: View {
                 }
                 .foregroundStyle(HUDStyle.fire)
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(HUDStyle.fire.opacity(0.22), in: Capsule())
+                .background(HUDStyle.fire.opacity(0.22), in: SlashPanel())
             }
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(HUDStyle.ink, in: Capsule())
-        .overlay(Capsule().strokeBorder(status.hasMastered ? HUDStyle.gold.opacity(0.55) : .white.opacity(0.16), lineWidth: 1))
+        .background(HUDStyle.ink, in: SlashPanel())
+        .overlay(SlashPanel().strokeBorder(status.hasMastered ? HUDStyle.mint.opacity(0.55) : .white.opacity(0.16), lineWidth: 1))
         .accessibilityIdentifier("campProgress")
     }
 
@@ -102,7 +102,7 @@ struct CampOverlay: View {
                         .font(.system(size: 12, weight: .black))
                         .foregroundStyle(feedbackColor(fb.tone))
                     Text(fb.headline)
-                        .font(.system(size: 12, weight: .black).italic())
+                        .font(.system(size: 12, weight: .black).width(.condensed).italic())
                         .foregroundStyle(feedbackColor(fb.tone))
                     Text("·")
                         .foregroundStyle(.white.opacity(0.45))
@@ -113,19 +113,19 @@ struct CampOverlay: View {
                         .minimumScaleFactor(0.75)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 5)
-                .background(Color.black.opacity(0.68), in: Capsule())
-                .overlay(Capsule().strokeBorder(feedbackColor(fb.tone).opacity(0.65), lineWidth: 1.2))
+                .background(HUDStyle.navy.opacity(0.68), in: SlashPanel())
+                .overlay(SlashPanel().strokeBorder(feedbackColor(fb.tone).opacity(0.65), lineWidth: 1.2))
                 .id(fb.id)
                 .transition(.scale(scale: 0.92).combined(with: .opacity))
             } else {
                 HStack(spacing: 7) {
                     Text(spec.id.tier.title)
                         .font(.system(size: 9, weight: .black))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(HUDStyle.navy)
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(HUDStyle.gold, in: Capsule())
+                        .background(HUDStyle.mint, in: SlashPanel())
                     Text(spec.name.uppercased())
-                        .font(.system(size: 11, weight: .black).italic())
+                        .font(.system(size: 11, weight: .black).width(.condensed).italic())
                         .foregroundStyle(.white)
                     Text("·")
                         .foregroundStyle(.white.opacity(0.45))
@@ -136,8 +136,8 @@ struct CampOverlay: View {
                         .minimumScaleFactor(0.75)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 5)
-                .background(Color.black.opacity(0.58), in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                .background(HUDStyle.navy.opacity(0.58), in: SlashPanel())
+                .overlay(SlashPanel().strokeBorder(.white.opacity(0.18), lineWidth: 1))
             }
 
             if !spec.subGoals.isEmpty {
@@ -153,9 +153,9 @@ struct CampOverlay: View {
                                 .foregroundStyle(done ? .white : .white.opacity(0.8))
                         }
                         .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(done ? Color(red: 0.14, green: 0.4, blue: 0.24).opacity(0.82) : Color.black.opacity(0.5),
-                                    in: Capsule())
-                        .overlay(Capsule().strokeBorder(done ? HUDStyle.perfect.opacity(0.7) : .white.opacity(0.16), lineWidth: 1))
+                        .background(done ? HUDStyle.cobalt.opacity(0.82) : HUDStyle.navy.opacity(0.5),
+                                    in: SlashPanel())
+                        .overlay(SlashPanel().strokeBorder(done ? HUDStyle.perfect.opacity(0.7) : .white.opacity(0.16), lineWidth: 1))
                     }
                 }
             } else if spec.minPerfects > 0 && !status.hasMastered {
@@ -164,7 +164,7 @@ struct CampOverlay: View {
                     .tracking(0.8)
                     .foregroundStyle(HUDStyle.perfect.opacity(0.9))
                     .padding(.horizontal, 9).padding(.vertical, 2)
-                    .background(Color.black.opacity(0.45), in: Capsule())
+                    .background(HUDStyle.navy.opacity(0.45), in: SlashPanel())
             }
         }
     }
@@ -180,8 +180,8 @@ struct CampOverlay: View {
     private func feedbackColor(_ tone: CoachFeedback.Tone) -> Color {
         switch tone {
         case .perfect: HUDStyle.perfect
-        case .cheer: HUDStyle.gold
-        case .tip: Color(red: 1, green: 0.72, blue: 0.28)
+        case .cheer: HUDStyle.mint
+        case .tip: HUDStyle.mint
         }
     }
 }
@@ -199,9 +199,9 @@ struct CampMasteryCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.system(size: 28, weight: .black))
-                    .foregroundStyle(HUDStyle.gold)
+                    .foregroundStyle(HUDStyle.mint)
                 Text("SKILL MASTERED!")
-                    .font(.system(size: 32, weight: .black).italic())
+                    .font(.system(size: 32, weight: .black).width(.condensed).italic())
                     .foregroundStyle(.white)
             }
 
@@ -218,9 +218,9 @@ struct CampMasteryCard: View {
                         .font(.system(size: 12, weight: .black))
                         .tracking(1.2)
                 }
-                .foregroundStyle(.black)
+                .foregroundStyle(HUDStyle.navy)
                 .padding(.horizontal, 14).padding(.vertical, 5)
-                .background(HUDStyle.perfect, in: Capsule())
+                .background(HUDStyle.perfect, in: SlashPanel())
             }
 
             HStack(spacing: 18) {
@@ -236,10 +236,10 @@ struct CampMasteryCard: View {
                         Text("NEXT DRILL")
                         Image(systemName: "arrow.right")
                     }
-                    .font(.system(size: 15, weight: .black).italic())
-                    .foregroundStyle(.black)
+                    .font(.system(size: 15, weight: .black).width(.condensed).italic())
+                    .foregroundStyle(HUDStyle.navy)
                     .padding(.horizontal, 20).frame(minHeight: 44)
-                    .background(HUDStyle.gold, in: Capsule())
+                    .background(HUDStyle.mint, in: SlashPanel())
                 }
                 .accessibilityIdentifier("campNextAfterMastery")
 
@@ -248,7 +248,7 @@ struct CampMasteryCard: View {
                         .font(.system(size: 14, weight: .black))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16).frame(minHeight: 44)
-                        .background(.white.opacity(0.18), in: Capsule())
+                        .background(.white.opacity(0.18), in: SlashPanel())
                 }
                 .accessibilityIdentifier("campPracticeMore")
 
@@ -257,15 +257,15 @@ struct CampMasteryCard: View {
                         .font(.system(size: 14, weight: .black))
                         .foregroundStyle(.white.opacity(0.85))
                         .padding(.horizontal, 16).frame(minHeight: 44)
-                        .background(.white.opacity(0.1), in: Capsule())
+                        .background(.white.opacity(0.1), in: SlashPanel())
                 }
                 .accessibilityIdentifier("campMenuAfterMastery")
             }
         }
         .padding(.horizontal, 26).padding(.vertical, 22)
-        .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .strokeBorder(HUDStyle.gold.opacity(0.55), lineWidth: 1.5))
+        .background(HUDStyle.navy.opacity(0.82), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .strokeBorder(HUDStyle.mint.opacity(0.55), lineWidth: 1.5))
     }
 
     private func statPill(_ label: String, _ value: String) -> some View {
@@ -280,6 +280,6 @@ struct CampMasteryCard: View {
         }
         .frame(minWidth: 74)
         .padding(.vertical, 6).padding(.horizontal, 8)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }

@@ -71,7 +71,7 @@ public enum JerseyTexture {
         let shorts = Palette.shorts(key.team, libero: key.libero)
         let ink = Palette.numberInk(key.team, libero: key.libero)
         let trim: SIMD3<Float> = key.libero ? (key.team == .home ? Palette.homeJersey : Palette.awayJersey)
-                                            : (key.team == .home ? [1, 0.9, 0.85] : [0.9, 1, 1])
+                                            : ink
 
         ctx.setFillColor(Palette.cgColor(jersey))
         ctx.fill(rect(0, 0, 512, 384))
@@ -79,17 +79,33 @@ public enum JerseyTexture {
         ctx.setFillColor(Palette.cgColor(trim))
         ctx.fill(rect(0, 0, 256, 14)); ctx.fill(rect(256, 0, 256, 14))
         ctx.fill(rect(0, 352, 512, 10))
+        // Contrasting flank panels and shoulder flashes keep the numbers clear.
+        for origin: CGFloat in [0, 256] {
+            for edge: CGFloat in [0, 256] {
+                let sign: CGFloat = edge == 0 ? 1 : -1
+                func panel(_ points: [(CGFloat, CGFloat)], _ color: SIMD3<Float>) {
+                    ctx.setFillColor(Palette.cgColor(color))
+                    ctx.addLines(between: points.map { CGPoint(x: origin + edge + sign * $0.0, y: CGFloat(s) - $0.1) })
+                    ctx.closePath()
+                    ctx.fillPath()
+                }
+                panel([(0, 75), (37, 109), (14, 229), (33, 310), (0, 354)], shorts)
+                panel([(0, 43), (40, 68), (37, 82), (0, 60)], trim)
+                panel([(0, 250), (32, 181), (17, 232), (29, 218), (0, 284)], trim)
+            }
+        }
         ctx.setFillColor(Palette.cgColor(shorts))
         ctx.fill(rect(0, 384, 512, 128))
-        ctx.setFillColor(Palette.cgColor(trim))
-        ctx.fill(rect(0, 500, 512, 12))
+        // A band on the shorts also identifies each libero's team in profile.
+        ctx.setFillColor(Palette.cgColor(Palette.jersey(key.team, libero: false)))
+        ctx.fill(rect(0, 478, 512, 24))
 
         let text = String(key.number)
-        let outline: SIMD3<Float> = (key.team == .home && key.libero) ? [1, 1, 1] : [0.05, 0.04, 0.08]
+        let outline: SIMD3<Float> = ink == Palette.paper ? Palette.navy : Palette.paper
         drawNumber(text, in: rect(16, 40, 224, 260), height: 200, ink: ink, outline: outline, ctx: ctx)
-        drawNumber(text, in: rect(268, 30, 232, 280), height: 240, ink: ink, outline: outline, ctx: ctx)
+        drawNumber(text, in: rect(268, 30, 232, 280), height: 222, ink: ink, outline: outline, ctx: ctx)
         // Shorts: the number on the left leg (the right half of the front panel, as seen).
-        drawNumber(text, in: rect(150, 400, 96, 90), height: 72, ink: ink, outline: outline, ctx: ctx)
+        drawNumber(text, in: rect(150, 400, 96, 90), height: 72, ink: Palette.paper, outline: Palette.navy, ctx: ctx)
         return ctx.makeImage()!
     }
 
@@ -119,8 +135,8 @@ public enum JerseyTexture {
         ctx.translateBy(x: box.midX - bounds.width / 2 - bounds.minX * sx, y: box.midY - bounds.height / 2 - bounds.minY)
         ctx.scaleBy(x: sx, y: 1)
         ctx.textPosition = .zero
-        // Stroke width is a percentage of the font size: ~9% gives a bold ink edge.
-        CTLineDraw(line(stroke: 18), ctx)
+        // Stroke width is a percentage of the font size: keep enough of the kit visible at a distance.
+        CTLineDraw(line(stroke: 10), ctx)
         ctx.textPosition = .zero
         CTLineDraw(fill, ctx)
         ctx.restoreGState()

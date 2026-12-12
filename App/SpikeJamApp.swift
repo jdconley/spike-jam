@@ -152,7 +152,7 @@ struct RootView: View {
                                joined: { match = Match(mode: .network(NetMatch(guest: $0, robot: launch.robot))) },
                                startTab: launch.together, auto: launch.auto, loopbackPort: launch.port)
         } else {
-            StartScreen(play: { match = Match(mode: .solo($0)) }, watch: { match = Match(mode: .autoplay) },
+            StartScreen(play: { match = Match(mode: $0) }, watch: { match = Match(mode: .autoplay) },
                         together: { together = true }, camp: { camp = true }, startInSettings: launch.settings)
         }
     }

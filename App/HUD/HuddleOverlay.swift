@@ -59,7 +59,7 @@ struct HuddleOverlay: View {
             .lineLimit(1).minimumScaleFactor(0.6)
             .foregroundStyle(.white.opacity(huddle.meaning == nil ? 0.85 : 1))
             .padding(.horizontal, 14).padding(.vertical, 6)
-            .background(HUDStyle.ink, in: Capsule())
+            .background(HUDStyle.ink, in: SlashPanel())
             .frame(maxWidth: max(x1 - x0, 0))
             .position(x: (x0 + x1) / 2, y: HUDLayout.topBand / 2)
             .allowsHitTesting(false)
@@ -83,8 +83,8 @@ private struct HuddleCanvas: View {
                     // The glowing ring you stand on.
                     var glow = ctx
                     glow.addFilter(.blur(radius: 5))
-                    glow.stroke(Path(ellipseIn: r), with: .color(HUDStyle.gold), lineWidth: 6)
-                    ctx.stroke(Path(ellipseIn: r), with: .color(HUDStyle.gold), lineWidth: 2.5)
+                    glow.stroke(Path(ellipseIn: r), with: .color(HUDStyle.mint), lineWidth: 6)
+                    ctx.stroke(Path(ellipseIn: r), with: .color(HUDStyle.mint), lineWidth: 2.5)
                 } else if p.id == huddle.highlight || p.id == huddle.ring?.athlete {
                     ctx.stroke(Path(ellipseIn: r), with: .color(.white.opacity(0.8)), lineWidth: 2)
                 }
@@ -94,20 +94,20 @@ private struct HuddleCanvas: View {
                 var run = Path()
                 run.move(to: pv.from)
                 run.addLine(to: pv.to)
-                ctx.stroke(run, with: .color(HUDStyle.gold), style: StrokeStyle(lineWidth: 3.5, lineCap: .round, dash: [10, 7]))
+                ctx.stroke(run, with: .color(HUDStyle.mint), style: StrokeStyle(lineWidth: 3.5, lineCap: .round, dash: [10, 7]))
                 let a = atan2(pv.to.y - pv.from.y, pv.to.x - pv.from.x)
                 var head = Path()
                 head.move(to: pv.to)
                 head.addLine(to: CGPoint(x: pv.to.x - 14 * cos(a - 0.45), y: pv.to.y - 14 * sin(a - 0.45)))
                 head.addLine(to: CGPoint(x: pv.to.x - 14 * cos(a + 0.45), y: pv.to.y - 14 * sin(a + 0.45)))
                 head.closeSubpath()
-                ctx.fill(head, with: .color(HUDStyle.gold))
+                ctx.fill(head, with: .color(HUDStyle.mint))
                 var up = Path()
                 up.move(to: pv.to)
                 up.addLine(to: pv.set)
                 ctx.stroke(up, with: .color(.white.opacity(0.6)), style: StrokeStyle(lineWidth: 1.5, dash: [3, 4]))
                 let ball = CGRect(x: pv.set.x - 9, y: pv.set.y - 9, width: 18, height: 18)
-                ctx.fill(Path(ellipseIn: ball), with: .color(HUDStyle.gold.opacity(0.9)))
+                ctx.fill(Path(ellipseIn: ball), with: .color(HUDStyle.mint.opacity(0.9)))
                 ctx.stroke(Path(ellipseIn: ball), with: .color(.white), lineWidth: 2)
             }
         }
@@ -124,21 +124,21 @@ private struct PlayerTag: View {
             if player.me {
                 Text("ME")
                     .font(HUDStyle.font(11))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(HUDStyle.navy)
                     .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(HUDStyle.gold, in: Capsule())
+                    .background(HUDStyle.mint, in: SlashPanel())
             } else if let name = player.takenBy {
                 Label(name.uppercased(), systemImage: "lock.fill")
                     .font(HUDStyle.font(10))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(Color(red: 0.2, green: 0.45, blue: 0.95), in: Capsule())
+                    .background(HUDStyle.cobalt, in: SlashPanel())
             }
             Text(player.tag)
                 .font(.system(size: 12, weight: .heavy))
                 .foregroundStyle(open ? .black : .white)
                 .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(open ? Color.white : HUDStyle.ink, in: Capsule())
+                .background(open ? Color.white : HUDStyle.ink, in: SlashPanel())
         }
         .fixedSize()
     }
@@ -242,9 +242,9 @@ private struct SliceButton: View {
     private var fill: Color {
         if slice.locked { return Color(white: 0.3) }
         switch slice.kind {
-        case .me: return slice.checked ? HUDStyle.gold : Color.black.opacity(0.7)
-        case .ball: return slice.checked ? Color.white : Color.black.opacity(0.7)
-        case .play: return slice.checked ? HUDStyle.gold : Color.black.opacity(0.7)
+        case .me: return slice.checked ? HUDStyle.mint : HUDStyle.navy.opacity(0.7)
+        case .ball: return slice.checked ? Color.white : HUDStyle.navy.opacity(0.7)
+        case .play: return slice.checked ? HUDStyle.mint : HUDStyle.navy.opacity(0.7)
         }
     }
 
@@ -309,8 +309,8 @@ private struct Countdown: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.15))
-                Capsule().fill(.white.opacity(0.9)).frame(width: geo.size.width * fraction)
+                SlashPanel().fill(.white.opacity(0.15))
+                SlashPanel().fill(.white.opacity(0.9)).frame(width: geo.size.width * fraction)
             }
         }
         .accessibilityIdentifier("huddle-countdown")
@@ -335,16 +335,13 @@ private struct ReadyPill: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if ready {
-                    Capsule()
+                    SlashPanel()
                         .fill(HUDStyle.ink)
-                        .overlay(Capsule().stroke(.white.opacity(0.35), lineWidth: 1.5))
+                        .overlay(SlashPanel().stroke(.white.opacity(0.35), lineWidth: 1.5))
                 } else {
-                    Capsule()
-                        .fill(LinearGradient(colors: [Color(red: 1, green: 0.9, blue: 0.38),
-                                                      Color(red: 1, green: 0.72, blue: 0.16)],
-                                             startPoint: .top, endPoint: .bottom))
-                        .overlay(Capsule().stroke(.white.opacity(0.85), lineWidth: 2))
-                        .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
+                    SlashPanel()
+                        .fill(HUDStyle.mint)
+                        .shadow(color: HUDStyle.pink, radius: 0, y: 3)
                 }
             }
         }

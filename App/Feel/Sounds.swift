@@ -49,6 +49,7 @@ final class Sounds {
         case crowd(level: Float)
         /// A bright ding: the local player timed a touch perfectly.
         case perfect
+        case combo(Int)
         /// The first referee's whistle.
         case whistle(Whistle)
         /// A sneaker on the hardwood, `volume` 0...1 (`Squeaks.volume`).
@@ -74,14 +75,14 @@ final class Sounds {
         var dips: Bool {
             switch self {
             case .ball, .set, .net, .floor, .crowd, .ooh, .whoosh, .boom, .smack, .fly, .effect: true
-            case .perfect, .whistle, .squeak, .babble, .bleep: false
+            case .perfect, .combo, .whistle, .squeak, .babble, .bleep: false
             }
         }
 
         /// The settings group that turns it on and off.
         var group: SoundGroup {
             switch self {
-            case .ball, .set, .perfect: .ball
+            case .ball, .set, .perfect, .combo: .ball
             case .net, .floor: .netFloor
             case .crowd: .crowd
             case .whistle: .whistle
@@ -258,6 +259,8 @@ final class Sounds {
                 voice("floor", volume: 0.75)
             case .crowd(let level):
                 voice("crowd", volume: 0.3 + 0.55 * level)
+            case .combo(let count):
+                voice("combo-\(min(max(1, count), 6))", volume: 0.52)
             case .perfect:
                 voice("perfect", volume: 0.5)
             case .whistle(let w):
@@ -356,6 +359,14 @@ enum Synth {
             "bleep": render(0.38) { t in 0.5 * sin(2 * .pi * 1000 * t) * min(t / 0.01, 1) },
             "ooh": ooh(),
         ]
+        // Climb a major pentatonic scale as the player strings touches together.
+        for (index, frequency) in [440.0, 493.88, 554.37, 659.25, 739.99, 880.0].enumerated() {
+            out["combo-\(index + 1)"] = render(0.25) { t in
+                let phase = 2 * Double.pi * frequency * t
+                let bell = sin(phase) + 0.38 * sin(2 * phase) + 0.18 * sin(3 * phase)
+                return 0.45 * bell * exp(-15 * t)
+            }
+        }
         for v in Sounds.Voice.allCases {
             for k in 0..<babbleVariants { out["babble-\(v.rawValue)-\(k)"] = babble(v, seed: UInt64(k * 31 + v.rawValue.count)) }
         }

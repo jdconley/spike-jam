@@ -48,6 +48,11 @@ public final class CourtModel {
 
     private func buildFloor() {
         slab([44, 0.1, 30], top: -0.012, color: style.arenaFloorColor, name: "arena")
+        if let floor = ArenaFloor.make(style: style) {
+            floor.name = "courtPrint"
+            floor.position.y = 0.001
+            entity.addChild(floor)
+        }
         slab([26, 0.02, 15], top: -0.006, color: style.freeZoneColor, name: "freeZone")
         slab([Self.length, 0.02, Self.width], top: 0, color: style.courtColor, name: "court")
     }
@@ -78,17 +83,32 @@ public final class CourtModel {
         }
     }
 
+    private let scoreboard = ArenaScoreboard()
+
+    public func setScore(home: Int, away: Int) { scoreboard.set(home: home, away: away) }
+
+    private var fanSections: [Entity] = []
+
+    public func animateCrowd(time: Double, cheering: Bool) {
+        for (i, section) in fanSections.enumerated() {
+            let wave = sin(Float(time.truncatingRemainder(dividingBy: 1000)) * 5.2 + Float(i) * 1.7)
+            section.position.y = (wave + 1) * (cheering ? 0.10 : 0.026)
+        }
+    }
+
     private func buildArena() {
-        // Stepped stands on three sides, in muted blocks so the court stays the brightest thing.
-        let crowd: [SIMD3<Float>] = [[0.3, 0.2, 0.45], [0.22, 0.25, 0.5], [0.42, 0.22, 0.35], [0.2, 0.32, 0.42]]
+        // Stepped stands on four sides, in muted blocks so the court stays the brightest thing.
+        let crowd: [SIMD3<Float>] = [[0.18, 0.22, 0.52], [0.22, 0.26, 0.62], [0.25, 0.24, 0.56], [0.17, 0.24, 0.61]]
         for row in 0..<3 {
             let h = 0.9 + Float(row) * 0.9
             let depth: Float = 1.6
             let off = 12.5 + Float(row) * depth
             for i in 0..<10 {
                 let x = -16.2 + Float(i) * 3.6
-                slab([3.5, h, depth], top: h, color: crowd[(i + row) % crowd.count], at: [x, 0, -off],
-                     outline: style.propOutlineWidth, name: "stand")
+                for z in [-off, off] {
+                    slab([3.5, h, depth], top: h, color: crowd[(i + row) % crowd.count], at: [x, 0, z],
+                         outline: style.propOutlineWidth, name: "stand")
+                }
             }
             for sx: Float in [-1, 1] {
                 for i in 0..<5 {
@@ -98,9 +118,12 @@ public final class CourtModel {
                 }
             }
         }
+        fanSections = ArenaCrowd.install(in: entity)
+        entity.addChild(scoreboard.entity)
         // A scorer's table on the near sideline.
-        slab([3, 0.8, 0.7], top: 0.8, color: [0.85, 0.85, 0.9], at: [0, 0, 7.6], outline: style.propOutlineWidth,
+        slab([3, 0.8, 0.7], top: 0.8, color: Palette.navy, at: [0, 0, 7.6], outline: style.propOutlineWidth,
              name: "scorersTable")
+        slab([2.96, 0.08, 0.72], top: 0.77, color: Palette.mint, at: [0, 0, 7.6], name: "tableTrim")
     }
 
     private func buildLights() {
@@ -149,13 +172,13 @@ public final class CourtModel {
         bottom.position = [0, top - 0.975, 0]
         net.addChild(bottom)
         // Posts 1 m outside the sidelines, and the antennas on the sidelines: 1.8 m, 0.8 m above
-        // the tape, in 10 cm red and white bands (drawn thicker than the real 10 mm to read on a phone).
+        // the tape, in 10 cm pink and white bands (drawn thicker than the real 10 mm to read on a phone).
         for sz: Float in [-1, 1] {
             let post = ToonModel.make(.frustum(y0: 0, y1: top + 0.1, r0: 0.06, r1: 0.06, sides: 8), color: [0.75, 0.78, 0.85],
                                       outlineWidth: style.propOutlineWidth, style: style, name: "post")
             post.position = [0, 0, sz * (Self.width / 2 + 1)]
             net.addChild(post)
-            let pad = ToonModel.make(.frustum(y0: 0, y1: 1.8, r0: 0.13, r1: 0.13, sides: 8), color: [0.2, 0.25, 0.6],
+            let pad = ToonModel.make(.frustum(y0: 0, y1: 1.8, r0: 0.13, r1: 0.13, sides: 8), color: Palette.cobalt,
                                      outlineWidth: style.propOutlineWidth, style: style, name: "postPad")
             pad.position = post.position
             net.addChild(pad)
@@ -165,7 +188,7 @@ public final class CourtModel {
             for i in 0..<18 {
                 let red = i % 2 == 0
                 let seg = ToonModel.make(.frustum(y0: Float(i) * 0.1, y1: Float(i + 1) * 0.1, r0: 0.018, r1: 0.018, sides: 6),
-                                         color: red ? [0.92, 0.12, 0.12] : [1, 1, 1],
+                                         color: red ? Palette.pink : Palette.paper,
                                          outlineWidth: 0.008, style: style, name: "antennaBand")
                 antenna.addChild(seg)
             }
@@ -180,7 +203,7 @@ public final class CourtModel {
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
-        ctx.setFillColor(CGColor(srgbRed: 0.04, green: 0.04, blue: 0.06, alpha: 0.9))
+        ctx.setFillColor(CGColor(srgbRed: 0.04, green: 0.045, blue: 0.20, alpha: 0.50))
         for x in stride(from: 0, to: w, by: 10) { ctx.fill(CGRect(x: x, y: 0, width: 2, height: h)) }
         for y in stride(from: 0, to: h, by: 10) { ctx.fill(CGRect(x: 0, y: y, width: w, height: 2)) }
         return try TextureResource(image: ctx.makeImage()!, options: .init(semantic: .color))

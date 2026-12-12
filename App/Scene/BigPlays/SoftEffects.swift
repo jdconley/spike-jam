@@ -116,7 +116,7 @@ final class SneakyEffect: PooledEffect {
     private let disc: ModelEntity, steps: [ModelEntity]
 
     init() {
-        disc = EffectKit.clear(.disc(radius: 1), FX.yellow)
+        disc = EffectKit.clear(.disc(radius: 1), FX.mint)
         // Footprints tiptoeing up to where it lands.
         var foot = LowPolyMesh.slab(LowPolyMesh.star(points: 10, inner: 0.09, outer: 0.1), depth: 0.012)
         foot.append(LowPolyMesh.slab(LowPolyMesh.star(points: 8, inner: 0.05, outer: 0.055), depth: 0.012).translated([-0.17, 0, 0]))
