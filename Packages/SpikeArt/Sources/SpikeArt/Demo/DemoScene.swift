@@ -77,7 +77,7 @@ public final class DemoScene {
                    heightM: 1.88, pose: .shuffle, phase: 0.2, position: [-6.0, 0, -2.0], yaw: home + 0.3, onFire: false),
             // Away (teal), facing the camera: front numbers.
             Player(look: .init(skinTone: 0, number: 14, team: .away, hair: .buzz, hairColor: 2, gear: [], shoeColor: 1, build: .broad),
-                   heightM: 2.07, pose: .block, phase: 0.8, position: [0.55, 0.4, -2.2], yaw: away, onFire: false),
+                   heightM: 2.07, pose: .serve, phase: 0.4, position: [0.55, 0.4, -2.2], yaw: away, onFire: false),
             Player(look: .init(skinTone: 7, number: 5, team: .away, hair: .afro, hairColor: 0, gear: [.kneePads], shoeColor: 2),
                    heightM: 1.96, pose: .jump, phase: 0.8, position: [0.6, 0.5, 1.5], yaw: away, onFire: false),
             Player(look: .init(skinTone: 3, number: 1, team: .away, isLibero: true, hair: .ponytail, hairColor: 3, gear: [.kneePads], shoeColor: 0, build: .lean),

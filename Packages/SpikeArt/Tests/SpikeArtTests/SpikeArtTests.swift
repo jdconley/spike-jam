@@ -55,6 +55,19 @@ import Testing
         #expect(outlined.count == models.count - models.filter { $0.name == "eye" || $0.name == "sock" }.count)
     }
 
+    @Test func landingKeepsTheSolesOnTheFloor() throws {
+        let rig = PlayerRig(look: .init(skinTone: 2, number: 7, team: .home), heightM: 1.82)
+        for amount: Float in [0, 1, 0.4, 0] {
+            rig.compressLanding(amount)
+            for phase: Float in [0.2, 0.6] {
+                rig.pose(.shuffle, phase: phase)
+                let low = try #require(rig.probes.map { $0.position(relativeTo: rig.entity).y }.min())
+                #expect(abs(low) < 0.001)
+            }
+        }
+        #expect(rig.body.scale == .one)
+    }
+
     @Test func onFireToggles() {
         let rig = PlayerRig(look: .init(skinTone: 5, number: 4, team: .away), heightM: 1.9)
         #expect(!rig.isOnFire)
@@ -147,9 +160,39 @@ import Testing
         #expect(l.first! > 85 && l.last! < 25)
     }
 
+    @Test func warmSkinAcrossLightingBands() {
+        for tone in Palette.skin {
+            for band in 0...2 {
+                let c = ArtStyle.placeholder.shade(tone, band: band)
+                #expect(c.x > c.y && c.x > c.z)
+            }
+        }
+    }
+
+    @Test func foregroundStaysBrighterThanCrowd() {
+        let fans = Palette.Crowd.shirts + Palette.Crowd.faces + [Palette.Crowd.ink, Palette.Crowd.sticks]
+        let style = ArtStyle.placeholder
+        let floor = Palette.lightness(style.courtColor)
+        // The sunlit court falls between the two kits, with dark outlines and white lines.
+        #expect(floor > Palette.lightness(Palette.homeJersey) + 10)
+        #expect(floor < Palette.lightness(Palette.awayJersey) - 10)
+        #expect(Palette.lightness(style.lineColor) > floor + 20)
+        #expect(Palette.lightness(style.freeZoneColor) < floor - 15)
+        for color in fans {
+            #expect(Palette.lightness(color) < floor - 5)
+        }
+    }
+
     @Test func teamColors() {
-        #expect(Palette.homeJersey == [0.95, 0.25, 0.2])
-        #expect(Palette.awayJersey == [0.1, 0.75, 0.75])
+        #expect(Palette.homeJersey == Palette.pink)
+        #expect(Palette.awayJersey == Palette.mint)
+        for team in ArtTeam.allCases {
+            for libero in [true, false] {
+                let jersey = Palette.jersey(team, libero: libero)
+                let ink = Palette.numberInk(team, libero: libero)
+                #expect(abs(Palette.lightness(jersey) - Palette.lightness(ink)) > 35)
+            }
+        }
         #expect(Palette.lightness(Palette.homeLibero) > 90)
         #expect(Palette.lightness(Palette.awayLibero) < 20)
     }
@@ -167,6 +210,14 @@ import Testing
 }
 
 @MainActor @Suite struct MaterialAndCourtTests {
+    @Test func printedBallHasClosedPolesAndOutwardFaces() {
+        let (mesh, faces) = MatchBall.panels(radius: 0.14)
+        #expect(faces.count == mesh.triangleCount)
+        #expect(Set(faces) == [0, 1, 2])
+        #expect(mesh.positions.allSatisfy { abs(simd_length($0) - 0.14) < 0.0001 })
+        #expect(zip(mesh.normals, mesh.positions).allSatisfy { simd_dot($0, $1) > 0 })
+    }
+
     @Test func bothShadingPathsBuild() {
         let mesh = LowPolyMesh.sphere(radii: [1, 1, 1])
         let fallback = ToonModel.make(mesh, color: [1, 0, 0], outlineWidth: 0.02,

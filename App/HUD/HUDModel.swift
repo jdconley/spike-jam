@@ -63,6 +63,19 @@ enum SlowLook {
     }
 }
 
+/// A run of clean touches can span points. Only the local player's grades count.
+struct ArcadeCombo: Equatable {
+    private(set) var current = 0
+    private(set) var best = 0
+    private(set) var perfects = 0
+
+    mutating func record(_ grade: Grade) {
+        if grade == .perfect { perfects += 1 }
+        current = grade == .perfect || grade == .good ? current + 1 : 0
+        best = max(best, current)
+    }
+}
+
 /// The score readout.
 struct ScoreLine: Equatable {
     var home = 0
@@ -280,6 +293,10 @@ final class HUDModel {
 
     // MARK: What's drawn
 
+    var arcade = false
+    var combo = ArcadeCombo()
+    var tapNow = false
+    var spikeRush: Double = 0
     var prompt: String?
     var shotBadge: ShotBadge?
     var tip: ControlTip?
@@ -478,6 +495,33 @@ final class HUDModel {
             // Your read moves the block.
             prompt = Prompt.block
         }
+        if arcade {
+            prompt = nil
+            var ready = false
+            if let w = ownership.next, !playing, s.phase == .rally {
+                if w.kind == .serve && s.serveToss == nil {
+                    prompt = "TAP ANYWHERE TO TOSS"
+                } else {
+                    let action: String = switch w.kind {
+                    case .serve: "SERVE"
+                    case .receive, .dig: "SAVE"
+                    case .set: "SET UP"
+                    case .attack: "SPIKE"
+                    case .block: "BLOCK"
+                    }
+                    let act = w.kind == .serve ? s.serveToss?.toss.contactTime ?? w.actTime : w.actTime
+                    let tapped = f.choice?.contact == w.id && f.choice?.actionDown == true
+                    if tapped || f.time > act + Tuning.goodWindow {
+                        ring = nil
+                    } else {
+                        ready = act - f.time <= ActionPad.earlyLine
+                        prompt = ready ? "TAP TO " + action : action + "  ·  TAP ON GREEN"
+                        ring?.perfect = ready
+                    }
+                }
+            }
+            set(\.tapNow, ready)
+        }
         set(\.prompt, prompt)
         set(\.serveReady, serveReady)
         set(\.ring, ring)
@@ -485,17 +529,25 @@ final class HUDModel {
         // In the huddle the ME badge marks them instead. It's never over the ball, or where the ball
         // is met.
         let drawnTime = SceneMapping.renderTime(prev: f.previous, cur: s, alpha: f.alpha)
+        // Animate on play time, synchronized with the ball, even through hit-stop.
+        var rush = 0.0
+        if !playing, let flight = s.ball, let swing = s.notes.swing,
+           swing.shot == .power, swing.hitter == s.lastTouch {
+            let age = drawnTime - flight.startTime
+            if age >= 0 { rush = max(0, 1 - age / 0.24) }
+        }
+        set(\.spikeRush, rush)
         let ball = s.ball.flatMap { b in f.view?.point(b.position(at: min(max(drawnTime, b.startTime), b.endTime))) }
         func isClear(_ p: CGPoint) -> Bool {
             [ball, ring?.center].compactMap { $0 }.allSatisfy { hypot($0.x - p.x, $0.y - (p.y - 7)) > Self.arrowClear }
         }
-        let arrow = huddling || playing ? nil : controlled.flatMap { $0 == tossing ? nil : head($0, lift: 0.95) }
+        let arrow = huddling || playing || (arcade && serveReady != nil) ? nil : controlled.flatMap { $0 == tossing ? nil : head($0, lift: 0.95) }
         set(\.arrowAt, arrow.flatMap { isClear($0) ? $0 : nil })
         set(\.landing, landing)
 
         // Set labels over your hitters while your side's set is coming.
         var labels: [SetLabel] = []
-        if let side, !playing, s.phase == .rally, let c = s.pending, c.kind == .set, c.team == side {
+        if !arcade, let side, !playing, s.phase == .rally, let c = s.pending, c.kind == .set, c.team == side {
             for l in Self.setLabels(s, team: side) {
                 if let allowedHitters, !allowedHitters.contains(l.id) { continue }
                 guard let at = head(l.id, lift: 0.9) else { continue }
@@ -512,9 +564,9 @@ final class HUDModel {
         set(\.slow, want == 0 && eased < 0.01 ? 0 : eased)
 
         set(\.thumbs, thumbRings(f))
-        set(\.shotBadge, playing ? nil : shotBadge(s, f.choice))
-        set(\.tip, playing ? nil : controlTip(s, f.choice))
-        set(\.shotArc, playing ? nil : shotArc(s, f.choice, view: f.view))
+        set(\.shotBadge, playing || arcade ? nil : shotBadge(s, f.choice))
+        set(\.tip, playing || arcade ? nil : controlTip(s, f.choice))
+        set(\.shotArc, playing || (arcade && serveReady != nil) ? nil : shotArc(s, f.choice, view: f.view))
 
         // Grades, as they're judged.
         var flashes = self.flashes.filter { $0.until > f.time }
@@ -524,7 +576,11 @@ final class HUDModel {
             let at = ringCenter(w, s, f.view) ?? w.athlete.flatMap(floor) ?? CGPoint(x: 0, y: 0)
             flashes.append(Flash(id: serial, text: Self.name(grade), perfect: grade == .perfect,
                                  at: Self.beside(at, in: f.view?.size ?? viewSize), until: f.time + Self.flashSeconds))
-            if grade == .perfect || grade == .good { countGoodUse(w.kind) }
+            if arcade {
+                combo.record(grade)
+            } else if grade == .perfect || grade == .good {
+                countGoodUse(w.kind)
+            }
         }
         // A perfect pass, over the passer.
         for case .dime(let id) in f.events {
@@ -565,12 +621,19 @@ final class HUDModel {
         self.spots = spots
         viewSize = f.view?.size ?? viewSize
         projector = f.view
-        updateHuddle(s)
+        if arcade {
+            if !huddling { readyTapped = false }
+        } else {
+            updateHuddle(s)
+        }
         set(\.followsBall, human.flatMap { s.human($0) }.map { (pendingPick ?? $0.current) == .ball } ?? false)
     }
 
     /// A new match: its clock starts over, so what was timed on the last one's would stay up.
     func startOver() {
+        combo = ArcadeCombo()
+        tapNow = false
+        readyTapped = false
         set(\.banner, nil)
         set(\.bigWord, nil)
         wordPlay = nil

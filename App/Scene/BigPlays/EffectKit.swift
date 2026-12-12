@@ -38,14 +38,14 @@ enum EffectKit {
         return e
     }
 
-    /// A flame standing in the xy plane, its foot at the origin: red round orange round yellow.
+    /// A flame standing in the xy plane, its foot at the origin: magenta and pink around a mint core.
     static func flame(_ width: Float, _ height: Float) -> ModelEntity {
         func layer(_ k: Float, _ c: SIMD3<Float>, _ z: Float, outline: Float = 0) -> ModelEntity {
             flat(LowPolyMesh.extruded(LowPolyMesh.flame.map { [$0.x * width * k, $0.y * height * k + 0.01] }, depth: 0.02).translated([0, 0, z]), c, outline: outline)
         }
-        let e = layer(1, FX.red, 0, outline: 0.022)
-        e.addChild(layer(0.72, FX.orange, 0.03))
-        e.addChild(layer(0.42, FX.yellow, 0.06))
+        let e = layer(1, FX.magenta, 0, outline: 0.022)
+        e.addChild(layer(0.72, FX.pink, 0.03))
+        e.addChild(layer(0.42, FX.mint, 0.06))
         return e
     }
 
@@ -63,25 +63,23 @@ enum EffectKit {
 
 /// The effects' colors: few, flat and bright.
 enum FX {
-    static let ink: SIMD3<Float> = [0.1, 0.07, 0.12]
-    static let white: SIMD3<Float> = [1, 1, 1]
-    static let cream: SIMD3<Float> = [1, 0.96, 0.84]
-    static let yellow: SIMD3<Float> = [1, 0.86, 0.1]
-    static let gold: SIMD3<Float> = [1, 0.74, 0.12]
-    static let orange: SIMD3<Float> = [1, 0.5, 0.08]
-    static let red: SIMD3<Float> = [0.96, 0.18, 0.14]
-    static let pink: SIMD3<Float> = [1, 0.36, 0.68]
-    static let purple: SIMD3<Float> = [0.62, 0.32, 0.96]
-    static let blue: SIMD3<Float> = [0.2, 0.52, 1]
-    static let sky: SIMD3<Float> = [0.5, 0.85, 1]
-    static let cyan: SIMD3<Float> = [0.1, 0.9, 0.95]
-    static let green: SIMD3<Float> = [0.25, 0.85, 0.3]
-    static let steel: SIMD3<Float> = [0.72, 0.76, 0.82]
-    static let brick: SIMD3<Float> = [0.78, 0.28, 0.18]
-    static let brown: SIMD3<Float> = [0.48, 0.28, 0.14]
-    static let hole: SIMD3<Float> = [0.2, 0.11, 0.09]
-    static let dust: SIMD3<Float> = [0.93, 0.87, 0.76]
-    static let party: [SIMD3<Float>] = [red, yellow, green, blue, pink, purple]
+    static let ink = Palette.navy
+    static let white = Palette.paper
+    static let mint = Palette.mint
+    static let pink = Palette.pink
+    static let blue = Palette.cobalt
+    static let ice: SIMD3<Float> = [0.84, 1, 0.98]
+    static let rose: SIMD3<Float> = [1, 0.52, 0.77]
+    static let magenta: SIMD3<Float> = [0.82, 0.05, 0.45]
+    static let purple: SIMD3<Float> = [0.51, 0.32, 1]
+    static let sky: SIMD3<Float> = [0.45, 0.79, 1]
+    static let cyan: SIMD3<Float> = [0.12, 0.96, 1]
+    static let steel: SIMD3<Float> = [0.67, 0.78, 1]
+    static let brick: SIMD3<Float> = [0.33, 0.28, 0.80]
+    static let indigo: SIMD3<Float> = [0.14, 0.10, 0.41]
+    static let hole: SIMD3<Float> = [0.02, 0.024, 0.13]
+    static let dust: SIMD3<Float> = [0.7, 0.83, 1]
+    static let party = [pink, mint, white, blue, rose, purple]
 }
 
 /// Curves from 0 to 1 as `u` goes from `a` to `b`.

@@ -14,18 +14,18 @@ final class PinballEffect: PooledEffect {
     override func begin() { spots = [] }
 
     init() {
-        let colors = [FX.red, FX.blue, FX.green, FX.purple, FX.pink]
-        path = EffectKit.many(24, EffectKit.flat(.sphere(radii: [0.06, 0.06, 0.06], segments: 8, rings: 6), FX.yellow, outline: 0.014))
+        let colors = [FX.magenta, FX.blue, FX.mint, FX.purple, FX.pink]
+        path = EffectKit.many(24, EffectKit.flat(.sphere(radii: [0.06, 0.06, 0.06], segments: 8, rings: 6), FX.mint, outline: 0.014))
         super.init(.pinball)
         for c in colors {
             let base = EffectKit.toon(.frustum(y0: 0, y1: 0.3, r0: 0.3, r1: 0.26, sides: 14), FX.white, outline: 0.03)
             let cap = EffectKit.toon(.frustum(y0: 0.3, y1: 0.48, r0: 0.46, r1: 0.36, sides: 16), c, outline: 0.035)
-            let lit = EffectKit.flat(.frustum(y0: 0.29, y1: 0.5, r0: 0.5, r1: 0.4, sides: 16), FX.yellow, outline: 0.04)
+            let lit = EffectKit.flat(.frustum(y0: 0.29, y1: 0.5, r0: 0.5, r1: 0.4, sides: 16), FX.mint, outline: 0.04)
             let star = EffectKit.flat(.slab(LowPolyMesh.star(points: 5, inner: 0.1, outer: 0.24), depth: 0.02).translated([0, 0.485, 0]), FX.white)
             cap.addChild(star)
-            let star2 = EffectKit.flat(.slab(LowPolyMesh.star(points: 5, inner: 0.12, outer: 0.28), depth: 0.02).translated([0, 0.505, 0]), FX.red)
+            let star2 = EffectKit.flat(.slab(LowPolyMesh.star(points: 5, inner: 0.12, outer: 0.28), depth: 0.02).translated([0, 0.505, 0]), FX.magenta)
             lit.addChild(star2)
-            let burst = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 11, inner: 0.5, outer: 0.95, seed: 2), depth: 0.02), FX.yellow, outline: 0.03)
+            let burst = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 11, inner: 0.5, outer: 0.95, seed: 2), depth: 0.02), FX.mint, outline: 0.03)
             for e in [base, cap, lit, burst] { _ = add(e) }
             bumpers.append((base, cap, lit, burst))
         }
@@ -172,7 +172,7 @@ final class RicochetEffect: PooledEffect {
     init() {
         bars = EffectKit.many(Self.count, EffectKit.flat(.box([1, 0.2, 0.2]), FX.cyan, outline: 0.035))
         cores = EffectKit.many(Self.count, EffectKit.flat(.box([1, 0.1, 0.22]), FX.white))
-        knots = EffectKit.many(Self.count, EffectKit.flat(.extruded(LowPolyMesh.star(points: 6, inner: 0.17, outer: 0.4), depth: 0.03), FX.yellow, outline: 0.02))
+        knots = EffectKit.many(Self.count, EffectKit.flat(.extruded(LowPolyMesh.star(points: 6, inner: 0.17, outer: 0.4), depth: 0.03), FX.mint, outline: 0.02))
         star = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 10, inner: 0.5, outer: 1, seed: 14), depth: 0.02), FX.cyan, outline: 0.03)
         star2 = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 10, inner: 0.3, outer: 0.65, seed: 14), depth: 0.03), FX.white)
         super.init(.ricochet)

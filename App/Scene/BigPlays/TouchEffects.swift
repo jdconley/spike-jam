@@ -12,9 +12,9 @@ final class SparksEffect: PooledEffect {
 
     init() {
         let streak: [SIMD2<Float>] = [[0, 0], [0.3, 0.055], [0.62, 0], [0.3, -0.055]]
-        let pool = [FX.yellow, FX.orange, FX.white].flatMap { EffectKit.many(8, EffectKit.flat(.extruded(streak, depth: 0.05), $0, outline: 0.014)) }
-        flash = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 12, inner: 0.35, outer: 0.72, seed: 17), depth: 0.02), FX.orange, outline: 0.03)
-        flash2 = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 12, inner: 0.2, outer: 0.48, seed: 17), depth: 0.03), FX.yellow)
+        let pool = [FX.mint, FX.pink, FX.white].flatMap { EffectKit.many(8, EffectKit.flat(.extruded(streak, depth: 0.05), $0, outline: 0.014)) }
+        flash = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 12, inner: 0.35, outer: 0.72, seed: 17), depth: 0.02), FX.pink, outline: 0.03)
+        flash2 = EffectKit.flat(.extruded(LowPolyMesh.burst(points: 12, inner: 0.2, outer: 0.48, seed: 17), depth: 0.03), FX.mint)
         stars = EffectKit.many(6, EffectKit.flat(.extruded(LowPolyMesh.star(points: 4, inner: 0.05, outer: 0.2), depth: 0.02), FX.white, outline: 0.014))
         super.init(.sparks)
         for e in [flash, flash2] + stars { _ = add(e) }

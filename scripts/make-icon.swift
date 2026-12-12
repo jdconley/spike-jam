@@ -1,110 +1,82 @@
 #!/usr/bin/env swift
-// Draws the placeholder app icon: a volleyball over the words SPIKE JAM, 1024×1024, opaque.
-//
-//   scripts/make-icon.swift    writes App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
-//
-// A stand-in until the real art exists. The App Store wants one opaque 1024 px PNG; Xcode derives
-// the other sizes from it.
+// Rebuild the launcher artwork from the same cut-paper shapes as the center-court print.
+// Run scripts/make-icon.swift from the checkout. Coordinates are in a 1024 pt, y-up square.
 import AppKit
 import CoreGraphics
 
-let size = 1024
-let out = URL(fileURLWithPath: #filePath)
-  .deletingLastPathComponent().deletingLastPathComponent()
-  .appendingPathComponent("App/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+let output = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("App/Assets.xcassets/AppIcon.appiconset")
+let navy = CGColor(srgbRed: 0.04, green: 0.045, blue: 0.2, alpha: 1)
+let blue = CGColor(srgbRed: 0.045, green: 0.16, blue: 0.95, alpha: 1)
+let mint = CGColor(srgbRed: 0.48, green: 0.98, blue: 0.9, alpha: 1)
+let pink = CGColor(srgbRed: 1, green: 0.14, blue: 0.44, alpha: 1)
+let white = CGColor(gray: 1, alpha: 1)
 
-let space = CGColorSpace(name: CGColorSpace.sRGB)!
-guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-                          space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-else { fatalError("no bitmap context") }
-
-func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: 1) }
-let s = CGFloat(size)
-
-// Background: a hot orange-to-magenta arcade gradient.
-let gradient = CGGradient(colorsSpace: space, colors: [rgb(1.0, 0.55, 0.1), rgb(0.85, 0.1, 0.45)] as CFArray,
-                          locations: [0, 1])!
-ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: s), end: CGPoint(x: s, y: 0), options: [])
-
-// The ball, upper middle (Core Graphics' origin is bottom left).
-let center = CGPoint(x: s / 2, y: s * 0.60)
-let r = s * 0.27
-// Drop shadow.
-ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.25))
-ctx.fillEllipse(in: CGRect(x: center.x - r + 18, y: center.y - r - 22, width: r * 2, height: r * 2))
-ctx.setFillColor(rgb(1, 0.97, 0.88))
-ctx.fillEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-
-// Panel seams: three curved bands, clipped to the ball.
-ctx.saveGState()
-ctx.addEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-ctx.clip()
-// Blue panels, between pairs of seams.
-ctx.setFillColor(rgb(0.15, 0.4, 0.95))
-for angle in [0.0, 2.0 * .pi / 3, 4.0 * .pi / 3] {
-  ctx.saveGState()
-  ctx.translateBy(x: center.x, y: center.y)
-  ctx.rotate(by: angle)
-  let band = CGMutablePath()
-  band.move(to: CGPoint(x: -r * 0.05, y: 0))
-  band.addCurve(to: CGPoint(x: -r * 0.55, y: r * 1.1), control1: CGPoint(x: -r * 0.05, y: r * 0.5),
-                control2: CGPoint(x: -r * 0.3, y: r * 0.9))
-  band.addLine(to: CGPoint(x: -r * 1.1, y: r * 0.9))
-  band.addCurve(to: CGPoint(x: -r * 0.05, y: 0), control1: CGPoint(x: -r * 0.6, y: r * 0.6),
-                control2: CGPoint(x: -r * 0.2, y: r * 0.1))
-  ctx.addPath(band)
-  ctx.fillPath()
-  ctx.restoreGState()
+func icon(_ name: String, background: CGColor, ribbon: CGColor, accent: CGColor, ink: CGColor,
+          size: Int = 1024, directory: URL = output) throws {
+    guard let g = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    else { fatalError("No icon context") }
+    g.scaleBy(x: CGFloat(size) / 1024, y: CGFloat(size) / 1024)
+    g.setFillColor(background)
+    g.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    // A tapered arc and two breaks in the pink comet trail keep the silhouette legible at 40 px.
+    g.setFillColor(accent)
+    g.move(to: CGPoint(x: -30, y: 110))
+    g.addQuadCurve(to: CGPoint(x: 770, y: 840), control: CGPoint(x: 200, y: 780))
+    g.addQuadCurve(to: CGPoint(x: -30, y: 110), control: CGPoint(x: 240, y: 590))
+    g.fillPath()
+    g.setFillColor(ribbon)
+    g.move(to: CGPoint(x: 60, y: 38))
+    g.addQuadCurve(to: CGPoint(x: 431, y: 754), control: CGPoint(x: 209, y: 364))
+    g.addLine(to: CGPoint(x: 834, y: 389))
+    g.addQuadCurve(to: CGPoint(x: 60, y: 38), control: CGPoint(x: 417, y: 222))
+    g.fillPath()
+    for (x, y, length, width) in [(94, 162, 350, 70), (163, 7, 385, 85)] {
+        let p = CGPoint(x: x, y: y)
+        g.setFillColor(background)
+        g.addLines(between: [p, CGPoint(x: x + length, y: y + length - width),
+                             CGPoint(x: x + width, y: y)])
+        g.fillPath()
+    }
+    g.setFillColor(accent)
+    g.move(to: CGPoint(x: 269, y: 0))
+    g.addQuadCurve(to: CGPoint(x: 1050, y: 433), control: CGPoint(x: 876, y: 210))
+    g.addQuadCurve(to: CGPoint(x: 269, y: 0), control: CGPoint(x: 940, y: 177))
+    g.fillPath()
+    g.translateBy(x: 589, y: 578)
+    g.rotate(by: 0.24)
+    let ball = CGRect(x: -310, y: -310, width: 620, height: 620)
+    g.setFillColor(ink)
+    g.fillEllipse(in: ball.insetBy(dx: -23, dy: -23))
+    g.setFillColor(white)
+    g.fillEllipse(in: ball)
+    g.addEllipse(in: ball)
+    g.clip()
+    g.setStrokeColor(ink)
+    g.setLineCap(.round)
+    g.setLineWidth(31)
+    for _ in 0..<3 {
+        g.move(to: .zero)
+        g.addCurve(to: CGPoint(x: 320, y: -4), control1: CGPoint(x: 92, y: 151), control2: CGPoint(x: 245, y: 108))
+        g.move(to: CGPoint(x: 45, y: 53))
+        g.addQuadCurve(to: CGPoint(x: 189, y: 256), control: CGPoint(x: 21, y: 202))
+        g.strokePath()
+        g.rotate(by: 2 * .pi / 3)
+    }
+    guard let image = g.makeImage(),
+          let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    else { fatalError("Unable to encode icon") }
+    try data.write(to: directory.appendingPathComponent(name + ".png"))
 }
-ctx.setStrokeColor(rgb(0.1, 0.1, 0.2))
-ctx.setLineWidth(s * 0.012)
-for angle in [0.0, 2.0 * .pi / 3, 4.0 * .pi / 3] {
-  ctx.saveGState()
-  ctx.translateBy(x: center.x, y: center.y)
-  ctx.rotate(by: angle)
-  ctx.move(to: .zero)
-  ctx.addCurve(to: CGPoint(x: -r * 0.55, y: r * 1.1), control1: CGPoint(x: 0, y: r * 0.5),
-               control2: CGPoint(x: -r * 0.3, y: r * 0.9))
-  ctx.strokePath()
-  ctx.restoreGState()
+
+try icon("AppIcon", background: blue, ribbon: pink, accent: mint, ink: navy)
+try icon("AppIcon-Dark", background: navy, ribbon: pink, accent: mint, ink: navy)
+try icon("AppIcon-Tinted", background: CGColor(gray: 0.08, alpha: 1), ribbon: CGColor(gray: 0.51, alpha: 1),
+         accent: CGColor(gray: 0.80, alpha: 1), ink: CGColor(gray: 0, alpha: 1))
+
+let launch = output.deletingLastPathComponent().appendingPathComponent("LaunchBall.imageset")
+for scale in 1...3 {
+    try icon("Ball@\(scale)x", background: navy, ribbon: pink, accent: mint, ink: navy,
+             size: scale * 128, directory: launch)
 }
-ctx.restoreGState()
-ctx.setStrokeColor(rgb(0.1, 0.1, 0.2))
-ctx.setLineWidth(s * 0.014)
-ctx.strokeEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-
-// Motion streaks to the upper left: it's a spike.
-ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.85))
-ctx.setLineCap(.round)
-ctx.setLineWidth(s * 0.025)
-for (i, len) in [0.20, 0.28, 0.20].enumerated() {
-  let offset = CGFloat(i - 1) * r * 0.45
-  let start = CGPoint(x: center.x - r * 0.75 + offset * 0.6, y: center.y + r * 0.75 - offset * -0.6)
-  ctx.move(to: CGPoint(x: start.x - s * 0.02, y: start.y + s * 0.02))
-  ctx.addLine(to: CGPoint(x: start.x - s * len * 0.7, y: start.y + s * len * 0.7))
-}
-ctx.strokePath()
-
-// The words.
-let nsctx = NSGraphicsContext(cgContext: ctx, flipped: false)
-NSGraphicsContext.current = nsctx
-let font = NSFont.systemFont(ofSize: s * 0.17, weight: .black)
-let shadow = NSShadow()
-shadow.shadowColor = NSColor(white: 0, alpha: 0.35)
-shadow.shadowOffset = NSSize(width: 0, height: -s * 0.012)
-shadow.shadowBlurRadius = s * 0.01
-let style = NSMutableParagraphStyle()
-style.alignment = .center
-let text = NSAttributedString(string: "SPIKE JAM", attributes: [
-  .font: font, .foregroundColor: NSColor.white, .paragraphStyle: style, .shadow: shadow,
-  .kern: -s * 0.004,
-])
-text.draw(in: CGRect(x: 0, y: s * 0.09, width: s, height: s * 0.22))
-NSGraphicsContext.current = nil
-
-guard let image = ctx.makeImage(),
-      let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-else { fatalError("can't encode the PNG") }
-try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
-try data.write(to: out)
-print("wrote \(out.path)")

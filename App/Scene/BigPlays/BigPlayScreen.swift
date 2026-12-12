@@ -44,26 +44,30 @@ struct BigPlayOverlay: View {
             if let s = screen.spotlight {
                 var dark = Path(CGRect(origin: .zero, size: size))
                 dark.addEllipse(in: CGRect(x: s.center.x - s.radius, y: s.center.y - s.radius, width: 2 * s.radius, height: 2 * s.radius))
-                ctx.fill(dark, with: .color(Color(red: 0.03, green: 0.02, blue: 0.1).opacity(s.dark)), style: FillStyle(eoFill: true))
+                ctx.fill(dark, with: .color(HUDStyle.navy.opacity(s.dark)), style: FillStyle(eoFill: true))
                 let rim = CGRect(x: s.center.x - s.radius, y: s.center.y - s.radius, width: 2 * s.radius, height: 2 * s.radius)
-                ctx.stroke(Path(ellipseIn: rim), with: .color(Color(red: 1, green: 0.95, blue: 0.7).opacity(0.9 * s.dark)), lineWidth: 5)
+                ctx.stroke(Path(ellipseIn: rim), with: .color(HUDStyle.mint.opacity(0.9 * s.dark)), lineWidth: 5)
             }
             if let l = screen.lines {
                 // Wedges from the edge of the screen in toward the ball, and nowhere near it.
                 let far = hypot(size.width, size.height)
-                var wedges = Path()
+                var layers = [Path(), Path(), Path()]
                 let n = 44
                 for i in 0..<n {
                     let a = (Double(i) + 0.5 * Self.wander(i)) / Double(n) * 2 * .pi + l.turn
-                    let half = 0.012 + 0.02 * abs(Self.wander(i + 57))
+                    let half = 0.009 + 0.024 * abs(Self.wander(i + 57))
                     let near = size.height * (l.inner + 0.16 * CGFloat(abs(Self.wander(i + 101))))
+                    var wedges = Path()
                     wedges.move(to: CGPoint(x: l.center.x + near * cos(a), y: l.center.y + near * sin(a)))
                     wedges.addLine(to: CGPoint(x: l.center.x + far * cos(a - half), y: l.center.y + far * sin(a - half)))
                     wedges.addLine(to: CGPoint(x: l.center.x + far * cos(a + half), y: l.center.y + far * sin(a + half)))
                     wedges.closeSubpath()
+                    layers[i % 3].addPath(wedges)
                 }
-                ctx.fill(wedges, with: .color(.white.opacity(l.strength)))
-                ctx.stroke(wedges, with: .color(.black.opacity(0.75 * l.strength)), lineWidth: 1)
+                for (wedges, color) in zip(layers, [HUDStyle.mint, .white, HUDStyle.pink]) {
+                    ctx.fill(wedges, with: .color(color.opacity(l.strength)))
+                    ctx.stroke(wedges, with: .color(HUDStyle.navy.opacity(0.75 * l.strength)), lineWidth: 1)
+                }
             }
         }
         .accessibilityHidden(true)

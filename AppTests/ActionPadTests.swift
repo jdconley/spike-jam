@@ -607,3 +607,84 @@ import Testing
         }
     }
 }
+
+@MainActor
+@Suite struct ArcadeTests {
+    @Test func eitherThumbCanTossAndHit() {
+        for early in [0.0, ActionPad.earlyLine] {
+            let rig = PlayRig(.opening(.serve))
+            rig.pad.arcade = true
+            let id = rig.w.id, toss = rig.now + 0.2
+            rig.down(.aim, at: toss)
+            rig.up(.aim, at: toss + 0.06)
+            let hit = toss + Tuning.tossSeconds - early
+            rig.down(.action, at: hit)
+            rig.up(.action, at: hit + 0.04)
+            rig.down(.aim, at: hit + 0.05)
+            rig.go(for: 0.4)
+            #expect(rig.sink.actions.count == 2)
+            #expect(rig.judged[id] == (early == 0 ? Grade.perfect : Grade.good))
+        }
+    }
+
+    @Test func idlePlayerGetsATossBeforeTheServeClockExpires() {
+        let rig = PlayRig(.opening(.serve))
+        rig.pad.arcade = true
+        let id = rig.w.id
+        rig.go(for: Tuning.serveClock - Tuning.tossSeconds)
+        #expect(rig.sink.actions == [.press(contact: id)])
+        #expect(rig.s.serveToss != nil)
+    }
+
+    @Test func streakCountsOnlyCleanTouches() {
+        var combo = ArcadeCombo()
+        for grade in [Grade.good, .perfect, .miss, .good] { combo.record(grade) }
+        #expect(combo.current == 1 && combo.best == 2 && combo.perfects == 1)
+    }
+
+    /// Only react to visible cues, with a 200ms reaction time and no volleyball decisions.
+    @Test(arguments: GameType.allCases)
+    func playOnGreen(game: GameType) {
+        let settings = StartChoices(gameType: game).arcadeSettings(seed: 21)
+        #expect(settings.gameType == game && settings.pointsToWin == 5 && settings.winBy == 1)
+        let client = LocalClientLoop(state: GameState(settings: settings, humans: [HumanSlot(id: soloHuman, team: .home, pick: .ball)]))
+        let ownership = HumanOwnership(human: soloHuman, side: .home)
+        let hud = HUDModel(human: soloHuman, ownership: ownership)
+        let view = ScreenProjector(shot: CameraDirector.wideSideline, size: CGSize(width: 874, height: 402))
+        let pad = ActionPad(human: soloHuman, ownership: ownership) { action, time in
+            client.send(PlayerInput(human: soloHuman, tick: 0, action: action), at: time)
+        }
+        hud.arcade = true
+        pad.arcade = true
+        var cue = 0
+        var grades: [Grade] = []
+        for frame in 0..<(300 * 60) {
+            let now = Double(frame) / 60
+            let events = client.advance(to: now)
+            let s = client.current
+            ownership.observe(events, in: s)
+            pad.update(s, time: client.realTime, now: now)
+            if case .huddle = s.phase, !hud.readyTapped {
+                hud.readyTapped = true
+                client.send(PlayerInput(human: soloHuman, tick: 0, action: .ready), at: now)
+            }
+            hud.update(.init(live: s, events: events, time: client.realTime, view: view, choice: pad.choice))
+            for case .judged(let contact, let grade) in events where ownership.window(contact) != nil {
+                grades.append(grade)
+            }
+            cue = hud.tapNow || hud.serveReady != nil ? cue + 1 : 0
+            if cue == 13 {
+                pad.down(.aim, at: now)
+                pad.up(.aim, at: now)
+            }
+            if s.phase == .matchOver { break }
+        }
+        #expect(client.current.phase == .matchOver)
+        #expect(max(hud.score.home, hud.score.away) == 5)
+        #expect(hud.combo.best >= 3)
+        #expect(grades.count >= 5)
+        #expect(grades.allSatisfy { $0 == .perfect || $0 == .good }, "\(grades)")
+        hud.startOver()
+        #expect(hud.combo == ArcadeCombo())
+    }
+}

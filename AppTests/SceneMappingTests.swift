@@ -92,6 +92,14 @@ import Testing
         #expect(touch(.receive, in: 2) == .shuffle) // too early for the platform
     }
 
+    @Test func landingSquashPeaksAfterTouchdownAndRecovers() {
+        func squash(_ seconds: Double) -> Float { SceneMapping.landingCompression(ticksSince: seconds / Tuning.dt) }
+        #expect(squash(-0.01) == 0 && squash(0) == 0)
+        #expect(squash(0.0475) > 0.99)
+        #expect(squash(0.1) > 0 && squash(0.1) < 0.5)
+        #expect(squash(0.20) == 0)
+    }
+
     @Test func netHeightFollowsGameType() {
         var settings = MatchSettings()
         settings.gameType = .mens

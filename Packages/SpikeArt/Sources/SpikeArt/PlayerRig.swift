@@ -110,9 +110,9 @@ public final class PlayerRig {
     // MARK: Building
 
     private func part(_ mesh: LowPolyMesh, _ color: SIMD3<Float>, texture: TextureResource? = nil,
-                      outline: Bool = true, name: String) -> ModelEntity {
+                      outline: Bool = true, rim: Bool = false, name: String) -> ModelEntity {
         ToonModel.make(mesh, color: color, texture: texture, outlineWidth: outline ? style.outlineWidth : 0,
-                       style: style, name: name)
+                       style: style, name: name, rimLight: rim && official == nil)
     }
 
     private func probe(_ at: SIMD3<Float>, on parent: Entity) {
@@ -153,13 +153,14 @@ public final class PlayerRig {
         // Torso with the jersey atlas: front and back numbers.
         pelvis.addChild(spine)
         spine.position.y = Dim.spineY
-        let torsoMesh = LowPolyMesh.box([0.46 * w, Dim.torsoH, 0.25 * w], center: [0, Dim.torsoH / 2 - 0.04, 0]) { face in
+        let torsoMesh = isOfficial ? LowPolyMesh.box([0.46 * w, Dim.torsoH, 0.25 * w], center: [0, Dim.torsoH / 2 - 0.04, 0]) { face in
             switch face {
             case .front: JerseyTexture.Region.front
             case .back: JerseyTexture.Region.back
             default: JerseyTexture.Region.jerseySolid
             }
         }
+        : LowPolyMesh.jersey(width: w, height: Dim.torsoH)
         spine.addChild(part(torsoMesh, texColor(jersey), texture: jerseyTex, name: "torso"))
         for x: Float in [-0.2, 0.2] {
             for y: Float in [0, Dim.torsoH - 0.06] { probe([x * w, y, 0.13 * w], on: spine) }
@@ -171,10 +172,19 @@ public final class PlayerRig {
         neck.addChild(part(.limb(length: 0.1, topRadius: 0.05, bottomRadius: 0.055).translated([0, 0.1, 0]),
                            skin, name: "neck"))
         let headC = SIMD3<Float>(0, 0.2, 0.01)
-        neck.addChild(part(.sphere(radii: Dim.headR, center: headC, segments: 10, rings: 7), skin, name: "head"))
+        var head = LowPolyMesh.sphere(radii: Dim.headR, center: headC, segments: 10, rings: 7)
+        head.append(.sphere(radii: [0.022, 0.027, 0.026], center: headC + [0, -0.012, 0.117], segments: 6, rings: 4))
+        for side: Float in [-1, 1] {
+            head.append(.sphere(radii: [0.022, 0.033, 0.020], center: headC + [side * 0.109, 0, -0.003], segments: 6, rings: 4))
+        }
+        neck.addChild(part(head, skin, rim: true, name: "head"))
         for x: Float in [-0.045, 0.045] {
-            let eye = part(.box([0.024, 0.034, 0.012], center: headC + [x, 0.01, Dim.headR.z - 0.004]),
-                           [0.05, 0.04, 0.08], outline: false, name: "eye")
+            var features = LowPolyMesh.box([0.022, 0.024, 0.012], center: headC + [x, 0.01, Dim.headR.z - 0.004])
+            let brow = LowPolyMesh.rod(from: headC + [x * 0.55, 0.031, 0.125],
+                                       to: headC + [x * 1.5, 0.043, 0.107], radius: 0.009, sides: 5)
+            features.append(brow)
+            let eye = part(features,
+                           Palette.navy, outline: false, name: "eye")
             neck.addChild(eye)
         }
         probe(headC + [0, -Dim.headR.y, 0], on: neck)
@@ -195,19 +205,30 @@ public final class PlayerRig {
             let s = shoulder[side]
             s.position = [sx * 0.27 * w, Dim.shoulderY, 0]
             spine.addChild(s)
-            s.addChild(part(.limb(length: Dim.upperArm, topRadius: 0.06 * w, bottomRadius: 0.048), armSkin, name: "upperArm"))
-            // A short jersey sleeve over the shoulder.
-            s.addChild(part(.limb(length: 0.13, topRadius: 0.078 * w, bottomRadius: 0.068 * w, uv: JerseyTexture.Region.jerseySolid)
-                .translated([0, 0.03, 0]), texColor(jersey), texture: jerseyTex, name: "sleeve"))
+            s.addChild(part(.muscle(length: Dim.upperArm, top: 0.067 * w, belly: 0.076 * w, end: 0.047, bulge: 0.012), armSkin, rim: true, name: "upperArm"))
+            // Sleeveless competition kits and broad wrist tape match the covers.
+            if isOfficial {
+                s.addChild(part(.limb(length: 0.13, topRadius: 0.078 * w, bottomRadius: 0.068 * w)
+                    .translated([0, 0.03, 0]), jersey, name: "sleeve"))
+            } else {
+                s.addChild(part(.sphere(radii: [0.078 * w, 0.085, 0.079 * w], center: [0, -0.02, 0],
+                                        segments: 8, rings: 5), armSkin, rim: true, name: "deltoid"))
+            }
             let e = elbow[side]
             e.position.y = -Dim.upperArm
             s.addChild(e)
-            e.addChild(part(.limb(length: Dim.forearm, topRadius: 0.047, bottomRadius: 0.038), armSkin, name: "forearm"))
+            e.addChild(part(.muscle(length: Dim.forearm, top: 0.049, belly: 0.055, end: 0.035, bulge: 0.006), armSkin, rim: true, name: "forearm"))
+            if !isOfficial {
+                let tape = LowPolyMesh.limb(length: 0.066, topRadius: 0.051, bottomRadius: 0.043)
+                    .translated([0, -Dim.forearm + 0.078, 0])
+                e.addChild(part(tape, Palette.paper, name: "wristTape"))
+            }
             // Scaled about the wrist (`handScale`).
             let hand = Entity()
             hand.position.y = -Dim.forearm
-            hand.addChild(part(.sphere(radii: [0.045, 0.055, 0.04], center: [0, -0.04, 0], segments: 6, rings: 4), skin,
-                               name: "hand"))
+            var palm = LowPolyMesh.sphere(radii: [0.052, 0.065, 0.035], center: [0, -0.04, 0], segments: 8, rings: 5)
+            palm.append(.sphere(radii: [0.022, 0.033, 0.02], center: [-sx * 0.044, -0.028, 0.018], segments: 6, rings: 4))
+            hand.addChild(part(palm, skin, rim: true, name: "hand"))
             e.addChild(hand)
             hands.append(hand)
             probe([0, -Dim.forearm - 0.09, 0], on: e)
@@ -219,8 +240,8 @@ public final class PlayerRig {
             let h = hip[side]
             h.position = [sx * 0.1 * w, -0.02, 0]
             pelvis.addChild(h)
-            h.addChild(part(.limb(length: Dim.thigh, topRadius: 0.092 * w * legGrow, bottomRadius: 0.068 * legGrow), thighColor,
-                            name: "thigh"))
+            h.addChild(part(.muscle(length: Dim.thigh, top: 0.10 * w * legGrow, belly: 0.103 * w * legGrow, end: 0.067 * legGrow, bulge: 0.018), thighColor,
+                            rim: true, name: "thigh"))
             // Shorts legs over the top of the thigh.
             h.addChild(part(.limb(length: 0.17, topRadius: 0.105 * w, bottomRadius: 0.095 * w, uv: JerseyTexture.Region.shortsSolid)
                 .translated([0, 0.04, 0]), texColor(shorts), texture: jerseyTex, name: "shortsLeg"))
@@ -231,7 +252,7 @@ public final class PlayerRig {
                 // Straight trouser legs, a little flare at the hem over the shoe.
                 k.addChild(part(.limb(length: Dim.shin, topRadius: 0.072, bottomRadius: 0.068), thighColor, name: "shin"))
             } else {
-                k.addChild(part(.limb(length: Dim.shin, topRadius: 0.064, bottomRadius: 0.048), skin, name: "shin"))
+                k.addChild(part(.muscle(length: Dim.shin, top: 0.068, belly: 0.074, end: 0.046, bulge: -0.018), skin, rim: true, name: "shin"))
             }
             if look.gear.contains(.kneePads) {
                 k.addChild(part(.limb(length: 0.12, topRadius: 0.082, bottomRadius: 0.078).translated([0, 0.05, 0.008]),
@@ -246,7 +267,17 @@ public final class PlayerRig {
             let a = ankle[side]
             a.position.y = -Dim.shin
             k.addChild(a)
-            a.addChild(part(.box([0.11, Dim.shoeH, 0.27], center: [0, -Dim.shoeH / 2, 0.045]), shoe, name: "shoe"))
+            let upper = isOfficial ? LowPolyMesh.box([0.11, Dim.shoeH, 0.27], center: [0, -Dim.shoeH / 2, 0.045]) : .courtShoe
+            a.addChild(part(upper, shoe, name: "shoe"))
+            if !isOfficial {
+                var trim = LowPolyMesh.box([0.134, 0.023, 0.26], center: [0, -0.068, 0.04])
+                for i in 0..<3 {
+                    let n = Float(i)
+                    trim.append(.rod(from: [-0.044, 0.047 - n * 0.014, -0.004 + n * 0.021],
+                                     to: [0.044, 0.042 - n * 0.014, 0.004 + n * 0.021], radius: 0.007, sides: 5))
+                }
+                a.addChild(part(trim, Palette.paper, name: "soleAndLaces"))
+            }
             probe([0, -Dim.shoeH, 0.17], on: a)
             probe([0, -Dim.shoeH, -0.08], on: a)
         }
@@ -325,17 +356,29 @@ public final class PlayerRig {
             meshes.append(.sphere(radii: r * 1.04, center: c + [0, 0.004, -0.004], segments: 10, rings: 4, yMin: 0.2))
         case .crop:
             meshes.append(.sphere(radii: r * [1.1, 1.08, 1.1], center: c + [0, 0.012, -0.012], segments: 10, rings: 5, yMin: 0.05))
-            // A fringe swept to one side.
-            meshes.append(.box([0.16, 0.04, 0.05], center: c + [0.02, 0.095, 0.095])
-                .transformed(simd_float4x4(simd_quatf(angle: 0.25, axis: [0, 0, 1]))))
+            // Swept, pointed locks cut a clear silhouette from either side.
+            for i in -2...2 {
+                let x = Float(i) * 0.042
+                let peak = 0.18 - abs(x) * 0.56
+                let lock = LowPolyMesh.cone(radius: 0.054, height: peak - 0.035, sides: 5)
+                let tilt = simd_quatf(angle: -0.67, axis: [1, 0, 0]) * simd_quatf(angle: 0.30, axis: [0, 0, 1])
+                meshes.append(lock.transformed(simd_float4x4(tilt)).translated(c + [x, 0.066, 0.042]))
+            }
         case .afro:
             meshes.append(.sphere(radii: [0.185, 0.17, 0.18], center: c + [0, 0.06, -0.025], segments: 12, rings: 8, yMin: -0.25))
         case .ponytail:
             meshes.append(.sphere(radii: r * 1.08, center: c + [0, 0.008, -0.01], segments: 10, rings: 5, yMin: 0))
-            let tail = LowPolyMesh.limb(length: 0.24, topRadius: 0.045, bottomRadius: 0.02, sides: 6)
-                .transformed(simd_float4x4(simd_quatf(angle: 0.45, axis: [1, 0, 0])))
-                .translated(c + [0, 0.06, -0.13])
-            meshes.append(tail)
+            let tie = c + SIMD3<Float>(0, 0.09, -0.105)
+            for strand in -1...1 {
+                var last = tie
+                for i in 1...6 {
+                    let u = Float(i) / 6
+                    let dx = Float(strand) * 0.053 * u + (i.isMultiple(of: 2) ? 0.006 : -0.006)
+                    let tip = tie + SIMD3<Float>(dx, 0.11 * u - 0.33 * u * u, -0.28 * u)
+                    meshes.append(.rod(from: last, to: tip, radius: 0.026 - 0.012 * u, sides: 5))
+                    last = tip
+                }
+            }
         case .bun:
             meshes.append(.sphere(radii: r * 1.07, center: c + [0, 0.006, -0.008], segments: 10, rings: 5, yMin: 0))
             meshes.append(.sphere(radii: [0.06, 0.055, 0.06], center: c + [0, 0.13, -0.07], segments: 8, rings: 5))
@@ -350,7 +393,7 @@ public final class PlayerRig {
         }
         var hair = LowPolyMesh()
         for m in meshes { hair.append(m) }
-        neck.addChild(part(hair, color, name: "hair"))
+        neck.addChild(part(hair, color, rim: true, name: "hair"))
     }
 
     // MARK: Fire
@@ -456,6 +499,16 @@ public final class PlayerRig {
         // Ground the lowest point.
         let minY = probes.map { $0.position(relativeTo: entity).y }.min() ?? 0
         body.position.y = -minY
+    }
+
+    /// Compress around the soles on landing. Scale the grounding offset with the body
+    /// so a held pose stays planted even on frames where its joints do not change.
+    public func compressLanding(_ amount: Float) {
+        let y = 1 - 0.14 * amount
+        guard body.scale.y != y else { return }
+        body.position.y *= y / body.scale.y
+        let width = 1 + 0.075 * amount
+        body.scale = [width, y, width]
     }
 
     private func wobble() {

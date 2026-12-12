@@ -25,12 +25,12 @@ final class GoldenDripEffect: PooledEffect {
             outline.append([r.x + w, -r.long + w])
             outline.append([r.x + w + 0.02, -0.12])
         }
-        icing = EffectKit.flat(.extruded(outline, depth: 0.1), FX.gold, outline: 0.03)
-        shine = EffectKit.flat(.box([1.1, 0.045, 0.12], center: [0, 0.1, 0]), FX.cream)
-        blobs = EffectKit.many(4, EffectKit.flat(.sphere(radii: [0.13, 0.12, 0.13], segments: 12, rings: 8), FX.gold, outline: 0.022))
-        drops = EffectKit.many(6, EffectKit.flat(.drop(radius: 0.1, height: 0.4), FX.gold, outline: 0.022))
-        pat = EffectKit.toon(.box([0.62, 0.26, 0.4]), FX.yellow, outline: 0.03)
-        puddle = EffectKit.flat(.slab(LowPolyMesh.burst(points: 9, inner: 0.75, outer: 0.9, seed: 61), depth: 0.014), FX.gold)
+        icing = EffectKit.flat(.extruded(outline, depth: 0.1), FX.rose, outline: 0.03)
+        shine = EffectKit.flat(.box([1.1, 0.045, 0.12], center: [0, 0.1, 0]), FX.ice)
+        blobs = EffectKit.many(4, EffectKit.flat(.sphere(radii: [0.13, 0.12, 0.13], segments: 12, rings: 8), FX.rose, outline: 0.022))
+        drops = EffectKit.many(6, EffectKit.flat(.drop(radius: 0.1, height: 0.4), FX.rose, outline: 0.022))
+        pat = EffectKit.toon(.box([0.62, 0.26, 0.4]), FX.mint, outline: 0.03)
+        puddle = EffectKit.flat(.slab(LowPolyMesh.burst(points: 9, inner: 0.75, outer: 0.9, seed: 61), depth: 0.014), FX.rose)
         super.init(.goldenDrip)
         for e in blobs + drops + [icing, shine, pat, puddle] { _ = add(e) }
     }
@@ -77,9 +77,9 @@ final class HaloEffect: PooledEffect {
     private let halo: ModelEntity, halo2: ModelEntity, rays: [ModelEntity], stars: [ModelEntity]
 
     init() {
-        halo = EffectKit.flat(.torus(radius: 0.52, tube: 0.075, sides: 32), FX.gold, outline: 0.026)
-        halo2 = EffectKit.flat(.torus(radius: 0.52, tube: 0.034, sides: 32).translated([0, 0.06, 0]), FX.cream)
-        rays = EffectKit.many(14, EffectKit.flat(.extruded([[-0.03, 0], [0.03, 0], [0.12, 0.7], [-0.12, 0.7]], depth: 0.015), FX.yellow, outline: 0.018))
+        halo = EffectKit.flat(.torus(radius: 0.52, tube: 0.075, sides: 32), FX.rose, outline: 0.026)
+        halo2 = EffectKit.flat(.torus(radius: 0.52, tube: 0.034, sides: 32).translated([0, 0.06, 0]), FX.ice)
+        rays = EffectKit.many(14, EffectKit.flat(.extruded([[-0.03, 0], [0.03, 0], [0.12, 0.7], [-0.12, 0.7]], depth: 0.015), FX.mint, outline: 0.018))
         stars = EffectKit.many(6, EffectKit.flat(.extruded(LowPolyMesh.star(points: 4, inner: 0.045, outer: 0.17), depth: 0.02), FX.white, outline: 0.014))
         super.init(.halo)
         for e in [halo, halo2] + rays + stars { _ = add(e) }
@@ -167,7 +167,7 @@ final class RibbonEffect: PooledEffect {
 
     init() {
         bars = EffectKit.many(Self.count, EffectKit.flat(.box([1, 0.035, 0.24]), FX.pink, outline: 0.018))
-        stars = EffectKit.many(12, EffectKit.flat(.extruded(LowPolyMesh.star(points: 4, inner: 0.05, outer: 0.2), depth: 0.02), FX.yellow, outline: 0.014))
+        stars = EffectKit.many(12, EffectKit.flat(.extruded(LowPolyMesh.star(points: 4, inner: 0.05, outer: 0.2), depth: 0.02), FX.mint, outline: 0.014))
         ring = EffectKit.clear(.hoop(inner: 0.8, outer: 1), FX.pink)
         super.init(.ribbon)
         for e in bars + stars + [ring] { _ = add(e) }

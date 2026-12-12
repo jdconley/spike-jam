@@ -8,6 +8,8 @@ import SwiftUI
 enum MatchMode: Equatable {
     /// You against the AI, from the start screen. You're the home side.
     case solo(MatchSettings)
+    /// One tap per contact, first to five, automatic aim and formations.
+    case arcade(MatchSettings)
     /// Bots against bots, one match after another: `-demo autoplay`.
     case autoplay
     /// A solo match whose touches robot thumbs play through the real touch path:
@@ -21,7 +23,7 @@ enum MatchMode: Equatable {
     /// The local human's team, if anyone is playing.
     var localSide: TeamSide? {
         switch self {
-        case .solo, .assist, .drill: .home
+        case .solo, .arcade, .assist, .drill: .home
         case .autoplay: nil
         case .network(let n): n.side
         }
@@ -29,7 +31,7 @@ enum MatchMode: Equatable {
 
     var settings: MatchSettings {
         switch self {
-        case .solo(let s), .assist(let s): s
+        case .solo(let s), .arcade(let s), .assist(let s): s
         case .autoplay: Self.autoplaySettings
         case .network(let n): n.settings
         case .drill(let id, let gameType):
@@ -49,6 +51,11 @@ enum MatchMode: Equatable {
         return nil
     }
 
+    var isArcade: Bool {
+        if case .arcade = self { return true }
+        return false
+    }
+
     var isDrill: Bool {
         if case .drill = self { return true }
         return false
@@ -59,6 +66,7 @@ enum MatchMode: Equatable {
         switch self {
         case .assist: true
         case .network(let n): n.robot
+        case .arcade: ProcessInfo.processInfo.arguments.contains("-robot")
         case .solo, .autoplay, .drill: false
         }
     }
@@ -111,7 +119,7 @@ struct MatchView: View {
                 .allowsHitTesting(false)
             ThumbOverlay(model: hud, layout: layout)
                 .allowsHitTesting(false)
-            if let huddle = hud.huddle {
+            if !host.mode.isArcade, let huddle = hud.huddle {
                 HuddleOverlay(model: hud, huddle: huddle, layout: layout)
                     .transition(.opacity)
             }
@@ -150,6 +158,7 @@ struct MatchView: View {
                     .frame(width: layout.size.width, height: layout.size.height)
             } else if let winner = host.result.winner {
                 MatchOverCard(won: winner == host.mode.localSide, score: hud.score,
+                              combo: host.mode.isArcade ? hud.combo : nil,
                               again: host.canPlayAgain ? { host.playAgain() } : nil,
                               waiting: host.mode.network.map { !$0.isHost } ?? false, menu: leave)
                 .frame(width: layout.size.width, height: layout.size.height)
@@ -182,6 +191,7 @@ private struct SlowTimeVignette: View {
 private struct MatchOverCard: View {
     let won: Bool
     let score: ScoreLine
+    let combo: ArcadeCombo?
     /// Nil on a guest's phone: the host plays again.
     let again: (() -> Void)?
     var waiting = false
@@ -190,11 +200,19 @@ private struct MatchOverCard: View {
     var body: some View {
         VStack(spacing: 14) {
             Text(won ? "YOU WIN" : "THEY WIN")
-                .font(.system(size: 40, weight: .black).italic())
+                .font(.system(size: 40, weight: .black).width(.condensed).italic())
                 .foregroundStyle(.white)
             Text("\(score.home) – \(score.away)")
                 .font(.system(size: 22, weight: .black)).monospacedDigit()
                 .foregroundStyle(.white.opacity(0.85))
+            if let combo {
+                HStack(spacing: 22) {
+                    Label("\(combo.best) BEST COMBO", systemImage: "bolt.fill")
+                    Label("\(combo.perfects) PERFECT", systemImage: "star.fill")
+                }
+                .font(.system(size: 15, weight: .black).width(.condensed).italic())
+                .foregroundStyle(HUDStyle.mint)
+            }
             if waiting {
                 Text("Waiting for the host to play again…")
                     .font(.system(size: 14, weight: .bold))
@@ -205,9 +223,9 @@ private struct MatchOverCard: View {
                     Button(action: again) {
                         Text("PLAY AGAIN")
                             .font(.system(size: 18, weight: .black))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(HUDStyle.navy)
                             .padding(.horizontal, 22).frame(minHeight: 50)
-                            .background(HUDStyle.gold, in: Capsule())
+                            .background(HUDStyle.mint, in: SlashPanel())
                     }
                 }
                 Button(action: menu) {
@@ -215,12 +233,13 @@ private struct MatchOverCard: View {
                         .font(.system(size: 18, weight: .black))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 22).frame(minHeight: 50)
-                        .background(.white.opacity(0.15), in: Capsule())
+                        .background(.white.opacity(0.15), in: SlashPanel())
                 }
             }
         }
         .padding(28)
-        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 20))
+        .background(HUDStyle.navy.opacity(0.96), in: RoundedRectangle(cornerRadius: 5))
+        .overlay(alignment: .top) { Rectangle().fill(HUDStyle.pink).frame(height: 4) }
     }
 }
 
@@ -233,7 +252,7 @@ private struct NetBanner: View {
             .font(HUDStyle.font(15)).italic()
             .foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.vertical, 8)
-            .background(HUDStyle.ink, in: Capsule())
+            .background(HUDStyle.ink, in: SlashPanel())
             .accessibilityIdentifier("netBanner")
     }
 }
@@ -245,18 +264,19 @@ private struct HostLeftCard: View {
     var body: some View {
         VStack(spacing: 14) {
             Text("THE HOST LEFT")
-                .font(.system(size: 34, weight: .black).italic())
+                .font(.system(size: 34, weight: .black).width(.condensed).italic())
                 .foregroundStyle(.white)
             Button(action: menu) {
                 Text("MENU")
                     .font(.system(size: 18, weight: .black))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(HUDStyle.navy)
                     .padding(.horizontal, 22).frame(minHeight: 50)
-                    .background(HUDStyle.gold, in: Capsule())
+                    .background(HUDStyle.mint, in: SlashPanel())
             }
         }
         .padding(28)
-        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 20))
+        .background(HUDStyle.navy.opacity(0.96), in: RoundedRectangle(cornerRadius: 5))
+        .overlay(alignment: .top) { Rectangle().fill(HUDStyle.pink).frame(height: 4) }
     }
 }
 
@@ -371,14 +391,16 @@ final class MatchHost {
             human = mode.localSide == nil ? nil : Self.soloHuman
         }
         settings = mode.settings
-        if mode == .autoplay, let seed = Self.launch.seed { settings.seed = seed }
+        if mode == .autoplay || (mode.isArcade && mode.robotPlays), let seed = Self.launch.seed { settings.seed = seed }
         ownership = HumanOwnership(human: human, side: mode.localSide)
         director = CameraDirector(ownership: ownership)
         director.reduceMotion = { UIAccessibility.isReduceMotionEnabled }
         bigPlays.reduceMotion = { UIAccessibility.isReduceMotionEnabled }
         hud = HUDModel(human: human, ownership: ownership)
+        hud.arcade = mode.isArcade
         if let human {
             let pad = ActionPad(human: human, ownership: ownership) { _, _ in }
+            pad.arcade = mode.isArcade
             self.pad = pad
             sticks = ThumbSticks(pad: pad)
         } else {
@@ -393,7 +415,7 @@ final class MatchHost {
         pad?.onDirection = { [weak self] in self?.haptics?.play([Haptics.tick]) }
         hud.send = { [weak self] action in self?.send(action, at: CACurrentMediaTime()) }
         // A robot's thumbs learn nothing for this phone's player.
-        if human != nil, !mode.robotPlays { hud.defaults = .standard }
+        if human != nil, !mode.robotPlays, !mode.isArcade { hud.defaults = .standard }
         if let n = mode.network { hud.nickname = { [n] in n.nickname(for: $0) } }
     }
 
@@ -575,7 +597,7 @@ final class MatchHost {
     /// taps, above the court.)
     private func excludeRects() {
         let layout = hud.layout
-        let ready = hud.huddle == nil ? nil : layout.readyRect
+        let ready = hud.huddle == nil || mode.isArcade ? nil : layout.readyRect
         let rects = [layout.menuRect, ready].compactMap { $0 }.map { $0.insetBy(dx: -4, dy: -4) }
         sticks?.excludedRects = rects
     }
@@ -618,6 +640,10 @@ final class MatchHost {
             glow.allowedHitters = cast.activeHitters
             glow.allowedReads = cast.activeReads
         }
+        if mode.isArcade, case .huddle = live.phase, !hud.readyTapped {
+            hud.readyTapped = true
+            send(.ready, at: clock)
+        }
         ownership.observe(events, in: live)
         pad?.update(live, time: client.realTime, now: clock)
 
@@ -638,6 +664,15 @@ final class MatchHost {
         }
         var shot = director.frame(for: live, events: events, dt: f.dt) { base in
             bigPlays.frame(live, realTime: realTime, scene: scene, base: base, localSide: ownership.localSide, size: viewSize)
+        }
+        // Start over the server's shoulder, then pull back before the first green cue.
+        if mode.isArcade, !UIAccessibility.isReduceMotionEnabled, live.score.serving == .home,
+           CourtScene.isServeWaiting(live), let m = live.motion[live.lineups[0].server()] {
+            let elapsed = live.serveToss.map { realTime - $0.toss.start.time } ?? 0
+            let u = Float(min(1, max(0, elapsed / 0.64)))
+            let close = CameraShot(position: [m.pos.x - 5.2, 2.15, m.pos.z - 2.5],
+                                   target: [m.pos.x + 3.4, 1.45, m.pos.z - 0.7], fov: 40)
+            shot = close.mixed(shot, u * u * (3 - 2 * u))
         }
         if Self.launch.loop, let staged {
             if let p = live.bigPlay, p.kind == staged.kind { playAgainAt = p.endStep + 80 }
@@ -670,6 +705,7 @@ final class MatchHost {
         frame.wordBelow = bigPlays.effect?.wordBelow ?? false
         frame.framing = bigPlays.own.map { ScreenProjector(shot: $0, size: viewSize) }
         frame.sticks = sticks?.sticks ?? [:]
+        let previousCombo = hud.combo.current
         hud.update(frame)
         // Nothing to aim at until a big play is over.
         var litGlow = (live.bigPlay != nil ? nil : pad.map { pad in
@@ -715,6 +751,10 @@ final class MatchHost {
         let pulses = bigPlays.feel(felt, ownership: ownership, in: live)
         haptics?.play(pulses)
         var cues = Sounds.cues(for: f.events, ownership: ownership) + bigPlays.takeCues()
+        if mode.isArcade, hud.combo.current > previousCombo {
+            cues.removeAll { $0 == .perfect }
+            cues.append(.combo(hud.combo.current))
+        }
         if !mode.isDrill {
             let arguer = scenePlay.flatMap { p in live.motion[p.dispute.arguer].map { SIMD3<Float>($0.pos.x, 1.6, $0.pos.z) } }
             if officials.update(live, events: f.events, time: f.time, ball: scene.ballPosition,
@@ -734,7 +774,7 @@ final class MatchHost {
             return
         }
         switch mode {
-        case .solo, .network:
+        case .solo, .arcade, .network:
             if !reportedOver, let w = s.score.winner {
                 reportedOver = true
                 result.winner = w

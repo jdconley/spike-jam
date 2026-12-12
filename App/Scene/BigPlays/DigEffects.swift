@@ -188,8 +188,8 @@ final class BallCamEffect: PooledEffect {
 
     init() {
         streaks = EffectKit.many(10, EffectKit.flat(.box([1, 0.04, 0.04]), FX.white, outline: 0.01))
-        rings = EffectKit.many(2, EffectKit.clear(.hoop(inner: 0.84, outer: 1), FX.yellow))
-        stars = EffectKit.many(6, EffectKit.flat(.extruded(LowPolyMesh.star(points: 5, inner: 0.06, outer: 0.14), depth: 0.03), FX.yellow, outline: 0.016))
+        rings = EffectKit.many(2, EffectKit.clear(.hoop(inner: 0.84, outer: 1), FX.mint))
+        stars = EffectKit.many(6, EffectKit.flat(.extruded(LowPolyMesh.star(points: 5, inner: 0.06, outer: 0.14), depth: 0.03), FX.mint, outline: 0.016))
         super.init(.ballCam)
         for e in streaks + rings + stars { _ = add(e) }
     }
@@ -275,10 +275,10 @@ final class PancakeEffect: PooledEffect {
 
     init() {
         plate = EffectKit.toon(.frustum(y0: 0, y1: 0.035, r0: 0.82, r1: 0.95, sides: 30), FX.white, outline: 0.03)
-        cake = EffectKit.toon(.frustum(y0: 0, y1: 0.11, r0: 0.74, r1: 0.74, sides: 26), [0.82, 0.5, 0.2], outline: 0.03)
-        top = EffectKit.flat(.frustum(y0: 0, y1: 0.012, r0: 0.66, r1: 0.66, sides: 26), [0.98, 0.76, 0.36])
-        butter = EffectKit.toon(.box([0.24, 0.09, 0.24], center: [0, 0.045, 0]), FX.yellow, outline: 0.02)
-        syrup = [EffectKit.flat(.slab(LowPolyMesh.burst(points: 9, inner: 0.4, outer: 0.48, seed: 13), depth: 0.014), [0.62, 0.3, 0.08])]
+        cake = EffectKit.toon(.frustum(y0: 0, y1: 0.11, r0: 0.74, r1: 0.74, sides: 26), FX.magenta, outline: 0.03)
+        top = EffectKit.flat(.frustum(y0: 0, y1: 0.012, r0: 0.66, r1: 0.66, sides: 26), FX.rose)
+        butter = EffectKit.toon(.box([0.24, 0.09, 0.24], center: [0, 0.045, 0]), FX.mint, outline: 0.02)
+        syrup = [EffectKit.flat(.slab(LowPolyMesh.burst(points: 9, inner: 0.4, outer: 0.48, seed: 13), depth: 0.014), FX.indigo)]
         // A wisp.
         var wisp: [SIMD2<Float>] = []
         for i in 0...10 { wisp.append([0.06 * sinf(Float(i) * 0.75) + 0.03, Float(i) * 0.06]) }

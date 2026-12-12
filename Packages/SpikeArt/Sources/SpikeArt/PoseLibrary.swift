@@ -95,9 +95,11 @@ enum PoseLibrary {
 
         case .approach:
             // The last two steps: arms swing from far back (0) to forward and up (1), hips loaded.
-            let arms = -1.5 + p * 2.4
-            s.spineLean = 0.6 - 0.25 * p
-            s.legL = .swing(0.85, bend: -0.95, out: 0.08)
+            let drive = p * p
+            let load = sinf(.pi * p)
+            let arms = -1.35 - 0.42 * load + 2.65 * drive
+            s.spineLean = 0.45 + 0.32 * load - 0.31 * drive
+            s.legL = .swing(0.68 + 0.48 * load - 0.37 * drive, bend: -0.88 - 0.57 * load, out: 0.08)
             s.legR = LimbSpec.swing(-0.25, bend: -1.1, out: 0.06).mirrored
             s.armL = .swing(arms, bend: 0.15, out: 0.14)
             s.armR = LimbSpec.swing(arms, bend: 0.15, out: 0.14).mirrored
@@ -114,21 +116,42 @@ enum PoseLibrary {
             s.toePoint = 0.6
             s.headPitch = 0.3
 
+        case .serve:
+            // Present the ball on the left palm, toss, load, then snap the right arm through.
+            let load = min(1, p / 0.36)
+            let u = load * load * (3 - 2 * load)
+            let hit = spec(.spikeSwing, phase: max(0, (p - 0.27) / 0.46))
+            s.armL = LimbSpec(upper: [0.32, -0.94, 0.32], lower: [0.10, -0.23, 1]).mix(hit.armL, u)
+            s.armR = LimbSpec(upper: [-0.7, -0.4, -0.5], lower: [-0.4, 1, 0.1]).mix(hit.armR, u)
+            s.spineTwist = -0.18 + (hit.spineTwist + 0.18) * u
+            s.spineLean = 0.03 + (hit.spineLean - 0.03) * u
+            s.headPitch = 0.10 + hit.headPitch * u
+            let jump = min(1, max(0, (p - 0.32) / 0.13))
+            let bend = 0.09 + 0.38 * sinf(.pi * load)
+            s.legL = LimbSpec.swing(bend + 0.14, bend: -2 * bend, out: 0.15).mix(hit.legL, jump)
+            s.legR = LimbSpec.swing(bend - 0.14, bend: -2 * bend, out: 0.15).mirrored.mix(hit.legR, jump)
+            s.toePoint = jump * hit.toePoint
+
         case .spikeSwing:
             // Cocked bow-and-arrow (0), contact high and in front (0.5), follow-through (1).
             let cocked = LimbSpec(upper: [-0.8, 0.55, -0.25], lower: [0.15, 0.7, -0.7])
             let contact = LimbSpec(upper: [-0.18, 0.95, 0.3], lower: [-0.12, 0.95, 0.35])
             let through = LimbSpec(upper: [0.25, -0.5, 0.85], lower: [0.35, -0.75, 0.55])
-            let hit = p < 0.5 ? cocked.mix(contact, p * 2) : contact.mix(through, (p - 0.5) * 2)
+            // Hold the bow, whip over the top and decelerate across the chest.
+            let wind = min(1, 2 * p)
+            let release = max(0, 2 * p - 1)
+            let whip = wind * wind * wind
+            let brake = 1 - (1 - release) * (1 - release)
+            let hit = p < 0.5 ? cocked.mix(contact, whip) : contact.mix(through, brake)
             s.armR = hit
             let reach = LimbSpec(upper: [0.25, 0.85, 0.5], lower: [0.15, 0.9, 0.45])
             let pulled = LimbSpec(upper: [0.35, -0.75, 0.4], lower: [0.15, -0.6, 0.8])
             s.armL = reach.mix(pulled, p)
-            s.spineLean = -0.35 + 0.8 * p
-            s.spineTwist = 0.55 - 1.0 * p
+            s.spineLean = -0.34 + 0.34 * whip + 0.57 * brake
+            s.spineTwist = 0.76 - 0.62 * whip - 0.72 * brake
             s.headPitch = 0.4 - 0.4 * p
-            s.legL = .swing(0.5, bend: -0.9, out: 0.08)
-            s.legR = LimbSpec.swing(0.1, bend: -0.6, out: 0.08).mirrored
+            s.legL = .swing(0.58 - 0.45 * brake, bend: -1.23 + 0.83 * brake, out: 0.11)
+            s.legR = LimbSpec.swing(-0.19 + 0.55 * brake, bend: -0.84 + 0.42 * brake, out: 0.10).mirrored
             s.toePoint = 0.6
 
         case .block:
@@ -153,11 +176,12 @@ enum PoseLibrary {
 
         case .setHands:
             // Elbows out, hands shaping a window above the forehead.
-            s.armL = LimbSpec(upper: [0.6, 0.55 + 0.25 * p, 0.45], lower: [-0.35, 0.8, 0.4 + 0.2 * p])
+            let push = p * p * p
+            s.armL = LimbSpec(upper: [0.70 - 0.47 * push, 0.36 + 0.59 * push, 0.46], lower: [-0.52 + 0.36 * push, 0.82, 0.31 + 0.20 * push])
             s.armR = s.armL.mirrored
             s.spineLean = -0.06
             s.headPitch = 0.4
-            s.legL = .swing(0.25, bend: -0.45, out: 0.07)
+            s.legL = .swing(0.42 - 0.27 * push, bend: -0.72 + 0.47 * push, out: 0.07)
             s.legR = LimbSpec.swing(0.2, bend: -0.4, out: 0.07).mirrored
 
         case .dive:

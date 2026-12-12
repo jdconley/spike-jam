@@ -8,26 +8,30 @@ Made by Conley Chaos LLC. Open source under the MIT license.
 - Plans: [docs/superpowers/plans/](docs/superpowers/plans/)
 - `App/` is the iPhone app (the `SpikeJam` target): the game loop, court scene, camera, touch input, HUD and huddle. `AppTests/` tests it.
 - `Packages/SpikeCore` is the shared game core: rules, rotation, AI, input and the fixed-step simulation. It builds for Apple platforms and Linux.
-- `Packages/SpikeArt` is the placeholder cel-shaded look (RealityKit).
+- `Packages/SpikeArt` is the cel-shaded athletes, animation, match ball and arena (RealityKit).
 - `Packages/SpikeNet` is the network protocol, the host's server loop and the guests' prediction. It builds for Apple platforms and Linux. `App/Net/` puts it on the local Wi-Fi (Bonjour and UDP) for "Play together".
 
 ## Playing
 
-Hold the phone like a controller. Every touch is one move: hold a thumb, push to aim, let go as the
-ring closes. A thumb can land anywhere in its half of the screen; the right one is power and the left
-one soft (the settings can swap them). The camera is behind your team, so up is always over the net.
+### Arcade
 
-| Touch | Right thumb | Left thumb |
+Pick a men's or women's game and hit **Play Arcade**. First to five wins. Tap anywhere to toss the ball, then tap again when the ring turns green. If you wait, your team tosses for you. Use the same tap to save, set up, spike and block. Your team chooses the aim and gets into position between points.
+
+Tap as the rings meet to earn a Perfect. Chain Good and Perfect touches to build a combo and hear the pitch rise. The results screen shows your best streak and Perfect count.
+
+### Classic
+
+Play a full match with two thumbs. Tap or hold anywhere on each half of the screen. The left thumb aims and the right thumb chooses the shot. Release the right thumb as the ring closes. You can swap sides in Settings.
+
+| Touch | Left thumb | Right thumb |
 |---|---|---|
-| Serve | Press to toss, push to aim, let go on the ring: a jump serve | A float serve |
-| Pass, dig | Tap on the ring | Same |
-| Set | Push toward a hitter, let go on the ring | Dump it over (your front-row setter, off a good pass) |
-| Hit | Kill to the lit zone | Tip (left, right, up), roll over the block (up-left, up-right), or push down to tool it off the block's hands |
-| Block | While they pass and set, push toward the hitter you expect; let go to jump | Same |
+| Serve | Aim at a zone | Press to toss. Hold straight for topspin, push sideways for curve or down for float. Release to strike. |
+| Pass or dig | Tap on the ring | Tap on the ring |
+| Set | Push toward a hitter | Tap to set or push down to dump when eligible |
+| Attack | Aim at a zone | Hold straight to spike, up for a power tip, down for a tip or sideways for a down ball |
+| Block | Push toward the hitter you expect | Tap to jump |
 
-What you're choosing is lit. With no push, the AI's choice is, more faintly, and that's always a fine
-choice. Letting go much too early does nothing, and putting the other thumb down changes the shot: a
-fake. Between rallies, tap your players to pick who you play and their calls.
+Leave the left thumb off the screen to let your teammates choose the target. Between rallies, tap your players to pick who you control and call plays.
 
 Time slows as the ball comes to you (not for a serve, which waits for you), so you can decide: by a second at Easy, half a second at Medium and
 not at all at Hard. The last 0.3 seconds are at full speed, and the ring and the grades run on your own
@@ -44,8 +48,7 @@ lets go, and it rockets off out of sight.
 
 ![A crater, the ball squashed in it](docs/art/bigplays/bounce-squash.png)
 
-On a gamepad, the right trigger or A is the right thumb, the left trigger or X the left one, and the
-left stick or d-pad pushes.
+On a gamepad, press A or the right trigger to time your touches. In Classic, use the left stick or D-pad to aim and the right stick to choose your shot.
 
 ![Aiming a kill](docs/art/thumb-hit.png)
 ![Choosing a hitter for the set](docs/art/thumb-set.png)
@@ -58,15 +61,16 @@ scripts/bootstrap.sh    # generates SpikeJam.xcodeproj from project.yml (install
 ```
 
 The app is `com.conleychaos.spikejam`, team `B222J9J7B8`, automatic signing. `scripts/make-icon.swift`
-redraws the placeholder app icon.
+redraws the standard, dark and tinted app icons.
 
 ```sh
 scripts/device.sh                  # build, install and launch on the paired iPhone (unlocked)
 scripts/device.sh --demo assist    # launch arguments: -demo autoplay | solo | assist
 ```
 
-`-demo autoplay` plays bots against bots, `-demo solo` skips the start screen into a solo match, and
-`-demo assist` is a solo match whose touches robot thumbs play through the real touch path. `-level easy`
+Launch with `-robot -seed 21` and choose Play Arcade to watch automated taps play a repeatable Arcade match through the touch controls.
+
+`-demo autoplay` plays bots against bots. `-demo solo` opens a Classic match. `-demo assist` plays a Classic match with automated touches. `-level easy`
 (or `medium`, `hard`) and `-tempo fast` (or `faster`, `stupidFast`) pick a `-demo solo` or `assist` match's level
 and speed: time slows most at Easy and not at all at Hard.
 `-bigplay <kind> [effect]`, with `-demo assist`, shows a big play of that kind (`BigPlay.Kind`: `kill`, `stuff`,

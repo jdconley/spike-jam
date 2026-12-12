@@ -60,7 +60,7 @@ public struct PlayerLook: Sendable, Hashable {
 /// The procedural poses. `phase` runs 0...1: a cycle for `run`, `shuffle` and the arguing poses,
 /// progress for the rest.
 public enum Pose: String, Sendable, Hashable, CaseIterable {
-    case stand, run, shuffle, approach, jump, spikeSwing, block, passPlatform, setHands, dive, celebrate
+    case stand, run, shuffle, approach, jump, serve, spikeSwing, block, passPlatform, setHands, dive, celebrate
     /// Arguing a call, cartoon-big: both arms flailing overhead.
     case armWave
     /// Stomping a foot, fists pumping down.

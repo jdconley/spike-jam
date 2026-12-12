@@ -14,16 +14,16 @@ import UIKit
 final class AimGlowView {
     let root = Entity()
 
-    /// A warm light on the orange court.
-    static let warm = UIColor(red: 1, green: 0.95, blue: 0.78, alpha: 1)
-    /// Vivid gold highlight for Skills Camp target zones.
-    static let targetGold = UIColor(red: 1, green: 0.85, blue: 0.22, alpha: 1)
+    /// Ice-white aim marks stand out on the blue court.
+    static let aimInk = Palette.color(FX.ice)
+    /// Mint highlight for Skills Camp target zones.
+    static let targetMint = Palette.color(Palette.mint)
 
     /// One for each direction, so a zone keeps its own.
     private var zones: [ModelEntity] = []
     private let zoneEdge = Edge(order: 4)
     private let targetFill: ModelEntity
-    private let targetEdge = Edge(order: 5, tint: targetGold)
+    private let targetEdge = Edge(order: 5, tint: targetMint)
     private var hands: [(fill: ModelEntity, edge: Edge)] = []
     private var lanes: [ModelEntity] = []
     private var discs: [ModelEntity] = []
@@ -84,7 +84,7 @@ final class AimGlowView {
     init() {
         root.name = "AimGlow"
         let patch = Self.texture(.zone), spot = Self.texture(.spot), hoop = Self.texture(.hoop), lane = Self.texture(.lane)
-        targetFill = Self.plane("campTarget", texture: patch, order: 2, tint: Self.targetGold)
+        targetFill = Self.plane("campTarget", texture: patch, order: 2, tint: Self.targetMint)
         for _ in PadDirection.allCases { zones.append(Self.plane("aimZone", texture: patch, order: 1)) }
         for _ in 0..<3 {
             let fill = Self.piece("hands", mesh: .generatePlane(width: 1, height: 1), texture: patch, order: 5)
@@ -223,12 +223,12 @@ final class AimGlowView {
     // MARK: Pieces
 
     /// A 1×1 m floor plane (x across, z along), its texture's alpha the shape.
-    private static func plane(_ name: String, texture: TextureResource?, order: Int32, tint: UIColor = warm) -> ModelEntity {
+    private static func plane(_ name: String, texture: TextureResource?, order: Int32, tint: UIColor = aimInk) -> ModelEntity {
         piece(name, mesh: .generatePlane(width: 1, depth: 1), texture: texture, order: order, tint: tint)
     }
 
     private static func piece(_ name: String, mesh: MeshResource, texture: TextureResource?, order: Int32,
-                              tint: UIColor = warm) -> ModelEntity {
+                              tint: UIColor = aimInk) -> ModelEntity {
         var m = UnlitMaterial()
         if let texture {
             m.color = .init(tint: tint, texture: .init(texture))

@@ -43,7 +43,22 @@ final class DemoThumbs {
 
     /// Once a frame, with the live state, the match's real time and the touch clock's now.
     func frame(_ s: GameState, time: Double, clock: Double) {
-        if let w = ownership.next { plan(w, s, time) } else { planRead(s, time) }
+        if let w = ownership.next {
+            if sticks.pad.arcade {
+                let toss = w.kind == .serve && !w.tossed
+                let fresh = w.kind == .serve && w.tossed
+                    ? tossHandled.insert(w.id).inserted : handled.insert(w.id).inserted
+                if fresh {
+                    let tap = toss ? time + 1.1 : max(time, w.actTime + error())
+                    add(tap, .action, .down)
+                    add(tap + 0.06, .action, .up)
+                }
+            } else {
+                plan(w, s, time)
+            }
+        } else if !sticks.pad.arcade {
+            planRead(s, time)
+        }
         while let step = queue.first, step.time <= time {
             queue.removeFirst()
             touch(step, at: clock - (time - step.time))

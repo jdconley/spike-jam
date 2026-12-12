@@ -129,6 +129,13 @@ enum SceneMapping {
         inRally ? PoseChoice(pose: .shuffle, phase: 0) : PoseChoice(pose: .stand, phase: 0)
     }
 
+    /// A short compression after touchdown, followed by a slower recovery to full height.
+    static func landingCompression(ticksSince: Double) -> Float {
+        let u = Float(ticksSince * Tuning.dt / 0.19)
+        guard u > 0, u < 1 else { return 0 }
+        return u < 0.25 ? sinf(2 * .pi * u) : powf(1 - (u - 0.25) / 0.75, 2)
+    }
+
     /// Meters of travel per run or shuffle cycle at the reference height.
     static func strideLength(_ pose: Pose) -> Float { pose == .run ? 2.4 : 1.1 }
 

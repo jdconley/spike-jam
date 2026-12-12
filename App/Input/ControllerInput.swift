@@ -253,6 +253,7 @@ final class ControllerInput {
 
     /// The d-pad's push, else the left stick's, to `.aim`.
     private func aimMoved(at t: Double) {
+        guard !pad.arcade else { return }
         let v = dpad == .zero ? stick : dpad
         guard aimPush.move(right: Double(v.x), up: Double(-v.y)) else { return }
         if let d = aimPush.direction {

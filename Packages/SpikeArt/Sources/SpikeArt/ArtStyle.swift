@@ -1,7 +1,6 @@
 import simd
 
-/// Every knob of the placeholder look in one place, so the final art pass can retune it
-/// without touching the rig, court or material code.
+/// Hard cut-paper lighting and arena inks shared by both rendering paths.
 ///
 /// Colors are sRGB components in 0...1.
 public struct ArtStyle: Sendable, Equatable {
@@ -40,22 +39,22 @@ public struct ArtStyle: Sendable, Equatable {
     }
 
     public init(
-        litThreshold: Float = 0.35,
-        shadowThreshold: Float = -0.15,
-        bandLevels: SIMD3<Float> = [1.0, 0.78, 0.52],
-        shadowTint: SIMD3<Float> = [0.35, 0.3, 0.75],
-        shadowTintAmount: Float = 0.18,
+        litThreshold: Float = 0.24,
+        shadowThreshold: Float = -0.08,
+        bandLevels: SIMD3<Float> = [1.0, 0.95, 0.82],
+        shadowTint: SIMD3<Float> = [0.49, 0.39, 0.55],
+        shadowTintAmount: Float = 0.65,
         lightDirection: SIMD3<Float> = [-0.45, 0.85, 0.35],
-        outlineWidth: Float = 0.022,
+        outlineWidth: Float = 0.017,
         propOutlineWidth: Float = 0.025,
-        outlineColor: SIMD3<Float> = [0.04, 0.03, 0.06],
+        outlineColor: SIMD3<Float> = Palette.navy,
         shading: Shading = .automatic,
-        courtColor: SIMD3<Float> = [0.93, 0.6, 0.3],
-        freeZoneColor: SIMD3<Float> = [0.16, 0.36, 0.75],
-        arenaFloorColor: SIMD3<Float> = [0.12, 0.1, 0.22],
+        courtColor: SIMD3<Float> = [0.29, 0.755, 1.0],
+        freeZoneColor: SIMD3<Float> = [0.16, 0.40, 0.92],
+        arenaFloorColor: SIMD3<Float> = [0.17, 0.255, 0.62],
         lineColor: SIMD3<Float> = [1, 1, 1],
-        netColor: SIMD3<Float> = [0.06, 0.06, 0.08],
-        background: SIMD3<Float> = [0.05, 0.04, 0.1]
+        netColor: SIMD3<Float> = Palette.navy,
+        background: SIMD3<Float> = [0.36, 0.82, 1]
     ) {
         self.litThreshold = litThreshold
         self.shadowThreshold = shadowThreshold
@@ -75,7 +74,7 @@ public struct ArtStyle: Sendable, Equatable {
         self.background = background
     }
 
-    /// The placeholder look.
+    /// Default style, retaining the original public name for package clients.
     public static let placeholder = ArtStyle()
 
     /// The band (0 lit, 1 mid, 2 shadow) for a normal, the same rule the shader uses.

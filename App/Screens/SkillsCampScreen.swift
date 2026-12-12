@@ -28,8 +28,8 @@ struct SkillsCampScreen: View {
                         .font(.system(size: 12, weight: .heavy))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.black.opacity(0.82), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 1))
+                        .background(.black.opacity(0.82), in: SlashPanel())
+                        .overlay(SlashPanel().strokeBorder(.white.opacity(0.2), lineWidth: 1))
                         .padding(.bottom, 12)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
@@ -53,14 +53,14 @@ struct SkillsCampScreen: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Text("SKILLS CAMP")
-                        .font(.system(size: 26, weight: .black).italic())
+                        .font(.system(size: 26, weight: .black).width(.condensed).italic())
                         .foregroundStyle(.white)
                     Text(progress.rankTitle)
                         .font(.system(size: 10, weight: .black))
                         .tracking(1.2)
-                        .foregroundStyle(.black)
+                        .foregroundStyle(HUDStyle.navy)
                         .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Color(red: 1, green: 0.85, blue: 0.3), in: Capsule())
+                        .background(HUDStyle.mint, in: SlashPanel())
                 }
                 HStack(spacing: 8) {
                     progressBar
@@ -82,7 +82,7 @@ struct SkillsCampScreen: View {
                     .font(.system(size: 11, weight: .black))
                     .foregroundStyle(.white.opacity(0.9))
                     .padding(.horizontal, 11).padding(.vertical, 7)
-                    .background(.white.opacity(0.14), in: Capsule())
+                    .background(.white.opacity(0.14), in: SlashPanel())
             }
             .accessibilityIdentifier("campGameType")
 
@@ -98,14 +98,14 @@ struct SkillsCampScreen: View {
                             .tracking(1)
                             .opacity(0.75)
                         Text(DrillSpec.spec(for: recommended).name.uppercased())
-                            .font(.system(size: 13, weight: .black).italic())
+                            .font(.system(size: 13, weight: .black).width(.condensed).italic())
                     }
                 }
-                .foregroundStyle(.black)
+                .foregroundStyle(HUDStyle.navy)
                 .padding(.horizontal, 16).padding(.vertical, 7)
                 .background {
-                    Capsule().fill(Color(red: 1, green: 0.85, blue: 0.3))
-                        .shadow(color: .black.opacity(0.4), radius: 0, x: 2, y: 2)
+                    SlashPanel().fill(HUDStyle.mint)
+                        .shadow(color: HUDStyle.pink, radius: 0, x: 2, y: 3)
                 }
             }
             .accessibilityIdentifier("campNextDrill")
@@ -116,10 +116,10 @@ struct SkillsCampScreen: View {
         GeometryReader { bar in
             let fraction = CGFloat(progress.masteredCount) / CGFloat(max(progress.totalCount, 1))
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.16))
-                Capsule()
-                    .fill(LinearGradient(colors: [Color(red: 0.25, green: 0.95, blue: 0.55),
-                                                  Color(red: 1, green: 0.85, blue: 0.3)],
+                SlashPanel().fill(.white.opacity(0.16))
+                SlashPanel()
+                    .fill(LinearGradient(colors: [HUDStyle.pink,
+                                                  HUDStyle.mint],
                                          startPoint: .leading, endPoint: .trailing))
                     .frame(width: max(bar.size.width * fraction, fraction > 0 ? 8 : 0))
             }
@@ -145,10 +145,10 @@ struct SkillsCampScreen: View {
             // Left: station emblem & description
             HStack(spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(stationColor(station).opacity(0.2))
                         .frame(width: 44, height: 44)
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .strokeBorder(stationColor(station).opacity(0.55), lineWidth: 1.5))
                     Image(systemName: stationIcon(station))
                         .font(.system(size: 19, weight: .black))
@@ -158,12 +158,12 @@ struct SkillsCampScreen: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(station.title)
-                            .font(.system(size: 15, weight: .black).italic())
+                            .font(.system(size: 15, weight: .black).width(.condensed).italic())
                             .foregroundStyle(.white)
                         if mastered == 3 {
                             Image(systemName: "checkmark.seal.fill")
                                 .font(.system(size: 13))
-                                .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.3))
+                                .foregroundStyle(HUDStyle.mint)
                         }
                         if bestStreak >= 3 {
                             HStack(spacing: 2) {
@@ -172,9 +172,9 @@ struct SkillsCampScreen: View {
                                 Text("\(bestStreak)")
                                     .font(.system(size: 10, weight: .black))
                             }
-                            .foregroundStyle(Color(red: 1, green: 0.65, blue: 0.2))
+                            .foregroundStyle(HUDStyle.pink)
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color(red: 1, green: 0.65, blue: 0.2).opacity(0.18), in: Capsule())
+                            .background(HUDStyle.pink.opacity(0.18), in: SlashPanel())
                         }
                     }
                     Text(station.positionRole)
@@ -183,13 +183,13 @@ struct SkillsCampScreen: View {
                         .foregroundStyle(stationColor(station).opacity(0.95))
                     Text(station.summary)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.68))
-                        .lineLimit(1)
+                        .foregroundStyle(.white.opacity(0.82))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Right: 3 progressive tier pills (Basic -> Club -> Pro)
+            // Right: 3 progressive tiers (Basic -> Club -> Pro)
             HStack(spacing: 8) {
                 ForEach(DrillTier.allCases) { tier in
                     tierButton(DrillID(station, tier))
@@ -197,9 +197,9 @@ struct SkillsCampScreen: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .strokeBorder(mastered == 3 ? Color(red: 1, green: 0.85, blue: 0.3).opacity(0.45) : .white.opacity(0.12),
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .strokeBorder(mastered == 3 ? HUDStyle.mint.opacity(0.45) : .white.opacity(0.12),
                           lineWidth: 1.2))
     }
 
@@ -221,7 +221,7 @@ struct SkillsCampScreen: View {
                     if mastered {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 11, weight: .black))
-                            .foregroundStyle(Color(red: 0.3, green: 0.96, blue: 0.52))
+                            .foregroundStyle(HUDStyle.mint)
                     } else if !unlocked {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 10, weight: .bold))
@@ -229,30 +229,31 @@ struct SkillsCampScreen: View {
                     }
                     Text(id.tier.title)
                         .font(.system(size: 12, weight: .black))
-                        .foregroundStyle(isNext ? .black : (unlocked ? .white : .white.opacity(0.42)))
+                        .foregroundStyle(isNext ? .black : (unlocked ? .white : .white.opacity(0.66)))
                 }
                 Text(spec.name)
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(isNext ? .black.opacity(0.75) : (unlocked ? .white.opacity(0.68) : .white.opacity(0.32)))
+                    .foregroundStyle(isNext ? .black.opacity(0.75) : (unlocked ? .white.opacity(0.68) : .white.opacity(0.58)))
                     .lineLimit(1)
             }
             .frame(width: 96, height: 42)
             .background {
                 if isNext {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color(red: 1, green: 0.85, blue: 0.3))
+                    SlashPanel()
+                        .fill(HUDStyle.mint)
+                        .shadow(color: HUDStyle.pink, radius: 0, y: 3)
                 } else if mastered {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color(red: 0.16, green: 0.36, blue: 0.26).opacity(0.72))
-                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(Color(red: 0.3, green: 0.96, blue: 0.52).opacity(0.6), lineWidth: 1.2))
+                    SlashPanel()
+                        .fill(HUDStyle.cobalt.opacity(0.72))
+                        .overlay(SlashPanel()
+                            .strokeBorder(HUDStyle.mint.opacity(0.6), lineWidth: 1.2))
                 } else if unlocked {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(.white.opacity(0.14))
-                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .strokeBorder(.white.opacity(0.24), lineWidth: 1))
                 } else {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(.white.opacity(0.05))
                 }
             }
@@ -282,11 +283,11 @@ struct SkillsCampScreen: View {
 
     private func stationColor(_ station: DrillStation) -> Color {
         switch station {
-        case .passing: Color(red: 0.32, green: 0.92, blue: 0.68)
+        case .passing: HUDStyle.mint
         case .serving: Color(red: 0.36, green: 0.78, blue: 1.0)
         case .setting: Color(red: 0.78, green: 0.55, blue: 1.0)
-        case .hitting: Color(red: 1.0, green: 0.56, blue: 0.28)
-        case .blocking: Color(red: 1.0, green: 0.82, blue: 0.3)
+        case .hitting: HUDStyle.pink
+        case .blocking: Color.white
         }
     }
 }

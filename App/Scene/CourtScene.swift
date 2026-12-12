@@ -26,6 +26,11 @@ final class CourtScene {
 
     private let ball: ModelEntity
     private let ballShadow: ModelEntity
+    private let speedLines: ModelEntity
+    private let flightTrail: ModelEntity
+    private var landingTicks: [AthleteID: Int] = [:]
+    private let contactBurst: ModelEntity
+    private var playerShadows: [AthleteID: ModelEntity] = [:]
     private var ballTrail: [ModelEntity] = []
     private var builtRosters: [Roster] = []
     private var yaws: [AthleteID: Float] = [:]
@@ -34,6 +39,7 @@ final class CourtScene {
     private var holds: [AthleteID: (choice: SceneMapping.PoseChoice, until: Double)] = [:]
     private var lastRenderTime: Double?
     private var lastBall: SIMD3<Float>?
+    private var tossOrigin: SIMD3<Float>?
     /// The newest flight, for how the ball came down, and the play tick it lands on, if it's to land.
     private var lastFlight: Flight?
     private var landTick: Int?
@@ -64,12 +70,36 @@ final class CourtScene {
         root.name = "CourtScene"
         root.addChild(court.entity)
 
-        ball = ToonModel.make(.sphere(radii: SIMD3(repeating: SceneMapping.ballRadius), segments: 14, rings: 9),
-                              color: [1, 0.93, 0.6], outlineWidth: 0.012, style: style, name: "ball")
+        ball = MatchBall.make(radius: SceneMapping.ballRadius, style: style)
+        // A short tapered tail makes the ball's direction legible against the crowd.
+        var trailMaterial = ToonMaterial.flat(Palette.mint)
+        trailMaterial.blending = .transparent(opacity: .init(floatLiteral: 0.65))
+        flightTrail = ModelEntity(mesh: LowPolyMesh.cone(radius: 0.11, height: 1).resource(), materials: [trailMaterial])
+        flightTrail.isEnabled = false
+        root.addChild(flightTrail)
+        // Tapered ink strokes run parallel to a power shot, leaving daylight around the ball.
+        var streaks = LowPolyMesh()
+        for i in 0..<3 {
+            let streak = LowPolyMesh.cone(radius: 0.024, height: 0.65 + Float(i) * 0.16)
+                .translated([0.115, 0.10, 0])
+            streaks.append(streak.transformed(simd_float4x4(simd_quatf(angle: Float(i) * 2 * .pi / 3, axis: [0, 1, 0]))))
+        }
+        speedLines = EffectKit.flat(streaks, FX.ice)
+        speedLines.isEnabled = false
+        root.addChild(speedLines)
+        var rays = LowPolyMesh()
+        for i in 0..<9 {
+            let length: Float = i.isMultiple(of: 3) ? 0.65 : 0.44
+            let shard = LowPolyMesh.extruded([[-0.033, 0.22], [0.035, 0.25], [0.02, length]], depth: 0.016)
+            rays.append(shard.transformed(simd_float4x4(simd_quatf(angle: Float(i) * 2 * .pi / 9, axis: [0, 0, 1]))))
+        }
+        contactBurst = EffectKit.flat(rays, FX.ice, outline: 0.012)
+        contactBurst.isEnabled = false
+        root.addChild(contactBurst)
         ball.isEnabled = false
         root.addChild(ball)
-        // The same for each, smaller and redder the further back.
-        let colors: [SIMD3<Float>] = [[1, 0.86, 0.1], [1, 0.68, 0.1], [1, 0.5, 0.08], [0.98, 0.34, 0.1], [0.96, 0.18, 0.14]]
+        // The same for each, smaller and pinker the further back.
+        let colors: [SIMD3<Float>] = [Palette.paper, Palette.mint, [1, 0.62, 0.85], Palette.pink, [0.76, 0.07, 0.46]]
         for (i, c) in colors.enumerated() {
             let e = ModelEntity(mesh: LowPolyMesh.sphere(radii: SIMD3(repeating: 0.15 - 0.018 * Float(i)), segments: 10, rings: 7).resource(),
                                 materials: [ToonMaterial.flat(c)])
@@ -139,7 +169,17 @@ final class CourtScene {
             fireTick = cur.tick
         }
         let inRally = cur.phase == .rally
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        court.setScore(home: cur.score.points(.home), away: cur.score.points(.away))
+        if !reduceMotion {
+            let cheering: Bool
+            if case .deadBall = cur.phase { cheering = true } else { cheering = false }
+            court.animateCrowd(time: t, cheering: cheering)
+        }
 
+        let server = cur.lineups[cur.score.serving.rawValue].server()
+        let waiting = Self.isServeWaiting(cur)
+        let drawClock = (realTime ?? cur.realTime) - Tuning.dt
         for (id, rig) in rigs {
             if let visible = drillCast?.visibleAthletes, !visible.contains(id) {
                 rig.entity.isEnabled = false
@@ -152,8 +192,30 @@ final class CourtScene {
             rig.entity.isEnabled = true
             let before = prev.motion[id] ?? m
             let pos = SceneMapping.lerp(before.pos, m.pos, a)
-            let lift = SceneMapping.lerp(before.height(atTick: prev.tick), m.height(atTick: cur.tick), a)
+            var lift = SceneMapping.lerp(before.height(atTick: prev.tick), m.height(atTick: cur.tick), a)
+            var servePhase: Float?
+            if id == server {
+                // The simulation supplies the contact height, but no jump track for a serve.
+                let since = cur.serveToss.map { drawClock - $0.toss.contactTime }
+                    ?? (cur.lastTouch == id ? cur.ball.map { t - $0.startTime } : nil)
+                if waiting || (rig.currentPose == .serve && (since ?? 1) < 0.32) {
+                    let dt = Float(since ?? -Tuning.tossSeconds)
+                    servePhase = max(0, 0.5 + dt * (dt < 0 ? 0.5 : 0.95))
+                    let rise = max(0, Tuning.serveContactHeight(cur.settings.gameType) - 2.28 * rig.scale)
+                    let u = dt / 0.32
+                    lift += max(0, 1 - u * u) * rise
+                }
+            }
             rig.entity.position = [pos.x, max(lift, 0), pos.z]
+            if let jump = m.jump { landingTicks[id] = jump.endTick }
+            let compression = landingTicks[id].map { SceneMapping.landingCompression(ticksSince: drawnTick - Double($0)) } ?? 0
+            rig.compressLanding(reduceMotion ? 0 : compression)
+            if let shadow = playerShadows[id] {
+                // Child visibility follows drill casts and substitutions. Cancel the rig's lift.
+                shadow.position.y = (0.012 - max(lift, 0)) / rig.scale
+                let size = 1 / (1 + 0.35 * max(lift, 0))
+                shadow.scale = [0.52 * size, 1, 0.32 * size]
+            }
 
             let override = overrides[id].flatMap { SceneMapping.lerp(before.vel, m.vel, a).length < 0.8 ? $0 : nil }
             let target = override == nil ? SceneMapping.facingYaw(team: id.team, gait: m.gait, velocity: m.vel)
@@ -166,6 +228,19 @@ final class CourtScene {
                 gait: m.gait, velocity: m.vel, jump: m.jump, tick: cur.tick,
                 contact: SceneMapping.contact(for: id, in: cur, drawnTick: drawnTick), inRally: inRally,
                 nearNet: abs(m.pos.x) < 1.4, arriveByTick: m.arriveByTick, drawnTick: drawnTick)
+            if let servePhase {
+                choice = .init(pose: .serve, phase: servePhase)
+            } else if rig.currentPose == .spikeSwing, choice.pose != .spikeSwing,
+                      m.jump?.isAirborne(atTick: cur.tick) == true {
+                // Keep the swing through descent, even if the block already touched the ball.
+                choice = .init(pose: .spikeSwing, phase: min(1, rig.currentPhase + frameDt / 0.44))
+            } else if rig.currentPose == .spikeSwing, choice.pose != .spikeSwing, cur.lastTouch == id,
+               let flight = cur.ball {
+                let age = t - flight.startTime
+                if (-Tuning.dt...0.22).contains(age) {
+                    choice = .init(pose: .spikeSwing, phase: 0.5 + 0.5 * Float(max(0, age) / 0.22))
+                }
+            }
             if let override {
                 choice = override
             } else if let reaction = reactions?.poses[id], !inRally, lift < 0.02, SceneMapping.lerp(before.vel, m.vel, a).length < 0.8 {
@@ -194,7 +269,7 @@ final class CourtScene {
             rig.flickerFire(Float(t.truncatingRemainder(dividingBy: 1000)))
         }
         // A step behind the clock, like everything drawn.
-        drawBall(cur, at: t, realTime: (realTime ?? cur.realTime) - Tuning.dt)
+        drawBall(cur, at: t, realTime: (realTime ?? cur.realTime) - Tuning.dt, reduceMotion: reduceMotion)
         updateCoach(cur, at: t, frameDt: frameDt)
     }
 
@@ -249,7 +324,7 @@ final class CourtScene {
         }
     }
 
-    private func drawBall(_ cur: GameState, at t: Double, realTime: Double) {
+    private func drawBall(_ cur: GameState, at t: Double, realTime: Double, reduceMotion: Bool) {
         var p: SIMD3<Float>?
         var flying = false
         var shape = BallSlam.Drawn(position: .zero)
@@ -262,13 +337,16 @@ final class CourtScene {
         if let toss = cur.serveToss, let m = cur.motion[toss.server] {
             // A human's toss: up to the contact point as the timing ring closes on it.
             let heightM = cur.rosters[toss.server.team.rawValue][toss.server].heightM
-            p = SceneMapping.tossBall(m.pos, team: toss.server.team, heightM: heightM, game: cur.settings.gameType,
-                                      pressTime: toss.toss.start.time, contactTime: toss.toss.contactTime, at: realTime)
+            let at = SceneMapping.tossBall(m.pos, team: toss.server.team, heightM: heightM, game: cur.settings.gameType,
+                                           pressTime: toss.toss.start.time, contactTime: toss.toss.contactTime, at: realTime)
+            let u = Float(min(1, max(0, (realTime - toss.toss.start.time) / Tuning.tossSeconds)))
+            let top = SceneMapping.tossContact(m.pos, team: toss.server.team, game: cur.settings.gameType)
+            let start = SIMD3(top.x, SceneMapping.handHeight(heightM), top.z)
+            p = at + ((tossOrigin ?? start) - start) * (1 - u)
         } else if Self.isServeWaiting(cur), let rig = rigs[cur.lineups[cur.score.serving.rawValue].server()], rig.entity.isEnabled {
             // In the server's hand, waiting (for a human, until the toss).
-            let server = cur.lineups[cur.score.serving.rawValue].server()
-            let fwd = simd_quatf(angle: yaws[server] ?? 0, axis: [0, 1, 0]).act([0, 0, 1])
-            p = rig.entity.position + fwd * 0.32 * rig.scale + [0, 1.05 * rig.scale, 0]
+            p = rig.handPosition(0) + [0, SceneMapping.ballRadius, 0]
+            tossOrigin = p
         } else if let flight = cur.ball, let at = fall?.position(at: t) ?? SceneMapping.ballPosition(flight, at: t) {
             p = at
             flying = t < flight.endTime
@@ -290,6 +368,9 @@ final class CourtScene {
         }
         // A slam that's taken back leaves the ball where it came down.
         lastBall = slam.map { $0.ball.spot } ?? p
+        updateBurst(flight: cur.ball, time: t, flying: !reduceMotion && flying && cur.lastTouch != nil)
+        speedLines.isEnabled = false
+        flightTrail.isEnabled = false
         guard let p else {
             ball.isEnabled = false
             ballShadow.isEnabled = false
@@ -297,13 +378,33 @@ final class CourtScene {
             return
         }
         ball.isEnabled = true
-        ball.transform = Transform(scale: shape.scale, rotation: shape.turn, translation: p)
+        var turn = shape.turn
+        if flying, let f = lastFlight {
+            let axis = simd_normalize(SIMD3<Float>(-f.v0.z, 0.6, f.v0.x))
+            let angle = Float(t - f.startTime) * min(30, f.v0.length * 1.4)
+            turn = simd_quatf(angle: angle, axis: axis)
+        }
+        let hot = flying && (cur.lastTouch.map(onFire.contains) ?? false)
+        if !reduceMotion, flying, !hot, let f = cur.ball, cur.bigPlay == nil,
+           let past = SceneMapping.ballPosition(f, at: max(f.startTime, t - 0.075)) {
+            let length = min(1.25, simd_distance(past, p))
+            if length > SceneMapping.ballRadius {
+                let trail = Transform(scale: [1, length, 1],
+                                      rotation: simd_quatf(from: [0, 1, 0], to: simd_normalize(past - p)), translation: p)
+                flightTrail.transform = trail
+                flightTrail.isEnabled = true
+                if let swing = cur.notes.swing, swing.shot == .power, cur.lastTouch == swing.hitter, length > 0.52 {
+                    speedLines.transform = trail
+                    speedLines.isEnabled = true
+                }
+            }
+        }
+        ball.transform = Transform(scale: shape.scale, rotation: turn, translation: p)
         ballShadow.isEnabled = true
         ballShadow.position = [p.x, 0.004, p.z]
         let s = max(0.3, 1 - p.y / 8) * shape.scale.x
         ballShadow.scale = [s, 1, s]
         // A flaming trail off an on-fire hitter's touch.
-        let hot = flying && (cur.lastTouch.map(onFire.contains) ?? false)
         for (i, e) in ballTrail.enumerated() {
             let back = t - 0.014 * Double(i + 1)
             guard hot, let f = lastFlight, back > f.startTime, let at = fall?.position(at: back) ?? SceneMapping.ballPosition(f, at: back) else {
@@ -313,6 +414,20 @@ final class CourtScene {
             e.position = at
             if !e.isEnabled { e.isEnabled = true }
         }
+    }
+
+    private func updateBurst(flight: Flight?, time: Double, flying: Bool) {
+        guard flying, let flight, flight.v0.length > 9 else {
+            contactBurst.isEnabled = false
+            return
+        }
+        let u = Float((time - flight.startTime) / 0.16)
+        guard u >= 0, u < 1 else { contactBurst.isEnabled = false; return }
+        contactBurst.position = [flight.p0.x, flight.p0.y, flight.p0.z]
+        contactBurst.orientation = camera.orientation
+        contactBurst.scale = SIMD3(repeating: 0.55 + u * 1.15)
+        contactBurst.components.set(OpacityComponent(opacity: 1 - u * u))
+        contactBurst.isEnabled = true
     }
 
     /// Starts the slam the state has, or ends the one that's over or taken back.
@@ -364,20 +479,29 @@ final class CourtScene {
     private func buildRigs(_ s: GameState) {
         for rig in rigs.values { rig.entity.removeFromParent() }
         rigs = [:]
+        playerShadows = [:]
+        landingTicks = [:]
         yaws = [:]
         strides = [:]
         holds = [:]
         lastBall = nil
+        tossOrigin = nil
         lastFlight = nil
         landTick = nil
         slam = nil
         lastRenderTime = nil
+        let shadowMesh = MeshResource.generateCylinder(height: 0.003, radius: 1)
+        var shadowMaterial = ToonMaterial.flat(Palette.navy)
+        shadowMaterial.blending = .transparent(opacity: .init(floatLiteral: 0.40))
         for roster in s.rosters {
             for a in roster.athletes {
                 let rig = PlayerRig(look: SceneMapping.look(for: a, gameType: s.settings.gameType),
                                     heightM: a.heightM, style: style)
                 rig.entity.isEnabled = false
                 rig.prepareFire()
+                let shadow = ModelEntity(mesh: shadowMesh, materials: [shadowMaterial])
+                rig.entity.addChild(shadow)
+                playerShadows[a.id] = shadow
                 root.addChild(rig.entity)
                 rigs[a.id] = rig
             }

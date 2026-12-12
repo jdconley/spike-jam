@@ -12,7 +12,9 @@ final class ImpactDust {
         root.name = "slamDust"
         ring = EffectKit.clear(.hoop(inner: 0.78, outer: 1), FX.white)
         puffs = EffectKit.many(10, EffectKit.flat(.sphere(radii: [0.16, 0.12, 0.16], segments: 10, rings: 7), FX.dust, outline: 0.018))
-        streaks = EffectKit.many(10, EffectKit.flat(.box([1, 0.04, 0.05]), FX.white, outline: 0.012))
+        // Tapered paper slivers fan out along the floor as the ball rebounds.
+        let blade = LowPolyMesh.extruded([[-0.5, -0.048], [0.5, 0], [-0.42, 0.082]], depth: 0.042)
+        streaks = [FX.pink, FX.mint, FX.white].flatMap { EffectKit.many(4, EffectKit.flat(blade, $0, outline: 0.01)) }
         for e in [ring] + puffs + streaks {
             e.isEnabled = false
             root.addChild(e)
@@ -36,7 +38,7 @@ final class ImpactDust {
         for (i, e) in streaks.enumerated() {
             let a = Float(i) / Float(streaks.count) * 2 * .pi
             let way = SIMD3<Float>(cosf(a), 0.18, sinf(a))
-            let long = 0.5 * (1 - Curve.smooth(Double(t), 0.05, 0.3))
+            let long = (i.isMultiple(of: 2) ? Float(0.71) : 0.49) * (1 - Curve.smooth(Double(t), 0.05, 0.3))
             let p = stage.spot + way * (0.4 + 0.9 * burst) + [0, 0.05, 0]
             e.put(p, scale: stage.covers(p, 0.3) ? .zero : [long, 1, 1], turn: .along(way))
         }

@@ -116,7 +116,7 @@ struct ArgumentOverlay: View {
                     .font(.system(size: 11, weight: .heavy)).tracking(1.5)
                     .foregroundStyle(.white.opacity(0.7))
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(.black.opacity(0.35), in: Capsule())
+                    .background(.black.opacity(0.35), in: SlashPanel())
                     .position(x: size.width / 2, y: size.height - 26)
                     .accessibilityIdentifier("tapToSkip")
             }
@@ -146,8 +146,8 @@ private struct SpeechBubble: View {
                         .rotationEffect(.degrees(-10))
                 }
                 Text(text)
-                .font(.system(size: grawlix ? 19 : 17, weight: .black).italic())
-                .foregroundStyle(grawlix ? Color(red: 0.85, green: 0.1, blue: 0.1) : .black)
+                .font(.system(size: grawlix ? 19 : 17, weight: .black).width(.condensed).italic())
+                .foregroundStyle(grawlix ? HUDStyle.pink : .black)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .frame(maxWidth: 260)

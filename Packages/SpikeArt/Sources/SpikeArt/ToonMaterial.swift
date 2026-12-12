@@ -69,9 +69,31 @@ public enum ToonMaterial {
         return m
     }
 
-    /// A flat unlit color, for lines and markers that shouldn't shade.
+    // A split ink line on the athletes. The same hull carries deep ink on one side and
+    // a sliver of stadium light on the other, even on devices without custom materials.
+    private static var rimTextures: [SIMD3<Float>: TextureResource] = [:]
+
+    static func playerOutline(_ hull: inout LowPolyMesh, style: ArtStyle) -> UnlitMaterial {
+        let ink = style.outlineColor
+        if rimTextures[ink] == nil {
+            rimTextures[ink] = try? colorStrip(width: 64) { t in
+                t < 0.75 ? ink : [1, 0.93, 0.85]
+            }
+        }
+        guard let texture = rimTextures[ink] else { return outline(style: style) }
+        // Local-space light keeps the accent locked to the cutout as the player swings.
+        let light = simd_normalize(SIMD3<Float>(-0.78, 0.62, 0))
+        hull.uvs = hull.normals.map { [0.5 + 0.49 * simd_dot($0, light), 0.5] }
+        var m = UnlitMaterial()
+        m.color = .init(tint: .white, texture: .init(texture))
+        m.faceCulling = .front
+        return m
+    }
+
+    /// Printed colors are already in display space. Preserve paper white on the
+    /// ball and lines rather than rolling off the highlights a second time.
     public static func flat(_ color: SIMD3<Float>, alpha: Float = 1) -> UnlitMaterial {
-        var m = UnlitMaterial(color: Palette.color(color, alpha: alpha))
+        var m = UnlitMaterial(color: Palette.color(color, alpha: alpha), applyPostProcessToneMap: false)
         if alpha < 1 { m.blending = .transparent(opacity: .init(floatLiteral: alpha)) }
         return m
     }
@@ -105,18 +127,23 @@ public enum ToonMaterial {
     /// The 256×1 ramp: band multipliers indexed by `n · l` remapped to 0...1.
     static func ramp(for style: ArtStyle) throws -> TextureResource {
         if let r = ramps[style] { return r }
-        let width = 256
-        var px = [UInt8](repeating: 255, count: width * 4)
-        for i in 0..<width {
-            let ndotl = Float(i) / Float(width - 1) * 2 - 1
+        let r = try colorStrip(width: 256) { t in
+            let ndotl = t * 2 - 1
             let band = ndotl >= style.litThreshold ? 0 : (ndotl >= style.shadowThreshold ? 1 : 2)
-            let c = style.shade([1, 1, 1], band: band)
-            px[i * 4] = UInt8(c.x * 255); px[i * 4 + 1] = UInt8(c.y * 255); px[i * 4 + 2] = UInt8(c.z * 255)
+            return style.shade([1, 1, 1], band: band)
         }
-        let image = try rgbaImage(px, width: width, height: 1)
-        let r = try TextureResource(image: image, options: .init(semantic: .color, mipmapsMode: .none))
         ramps[style] = r
         return r
+    }
+
+    private static func colorStrip(width: Int, sample: (Float) -> SIMD3<Float>) throws -> TextureResource {
+        var px = [UInt8](repeating: 255, count: width * 4)
+        for i in 0..<width {
+            let c = simd_clamp(sample(Float(i) / Float(width - 1)), .zero, .one)
+            for channel in 0..<3 { px[i * 4 + channel] = UInt8(c[channel] * 255) }
+        }
+        let image = try rgbaImage(px, width: width, height: 1)
+        return try TextureResource(image: image, options: .init(semantic: .color, mipmapsMode: .none))
     }
 
     static func whiteTexture() throws -> TextureResource {
@@ -155,7 +182,7 @@ public enum ToonModel {
     /// unless `outlineWidth` is 0.
     public static func make(_ mesh: LowPolyMesh, color: SIMD3<Float>, texture: TextureResource? = nil,
                             outlineWidth: Float, style: ArtStyle = .placeholder,
-                            name: String = "part") -> ModelEntity {
+                            name: String = "part", rimLight: Bool = false) -> ModelEntity {
         let entity: ModelEntity
         if let custom = ToonMaterial.custom(color: color, texture: texture, style: style),
            let res = try? MeshResource.generate(from: [mesh.descriptor(name: name)]) {
@@ -167,8 +194,11 @@ public enum ToonModel {
             entity = ModelEntity(mesh: res, materials: ToonMaterial.banded(color: color, texture: texture, style: style))
         }
         entity.name = name
-        if outlineWidth > 0, let hull = try? MeshResource.generate(from: [mesh.outlineHull(width: outlineWidth).descriptor(name: name + "-outline")]) {
-            let o = ModelEntity(mesh: hull, materials: [ToonMaterial.outline(style: style)])
+        if outlineWidth > 0 {
+            var hull = mesh.outlineHull(width: outlineWidth)
+            let ink = rimLight ? ToonMaterial.playerOutline(&hull, style: style) : ToonMaterial.outline(style: style)
+            guard let resource = try? MeshResource.generate(from: [hull.descriptor(name: name + "-outline")]) else { return entity }
+            let o = ModelEntity(mesh: resource, materials: [ink])
             o.name = "outline"
             entity.addChild(o)
         }

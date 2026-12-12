@@ -18,7 +18,7 @@ packages:
   SpikeNet:
     path: Packages/SpikeNet
 targets:
-  # The app: App/ on SpikeCore (the game), SpikeArt (the placeholder look) and SpikeNet (online play).
+  # The app: App/ on SpikeCore (the game), SpikeArt (the court and athletes) and SpikeNet (online play).
   # TestFlight ships it.
   SpikeJam:
     type: application
@@ -39,7 +39,6 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_UIStatusBarHidden: YES
         INFOPLIST_KEY_UIRequiresFullScreen: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_GCSupportsControllerUserInteraction: YES
@@ -55,6 +54,9 @@ targets:
         # ProMotion: let CADisplayLink ask for 120 Hz.
         CADisableMinimumFrameDurationOnPhone: true
         UIStatusBarHidden: true
+        UILaunchScreen:
+          UIColorName: LaunchNavy
+          UIImageName: LaunchBall
         GCSupportsControllerUserInteraction: true
         # Play together (same Wi-Fi): Bonjour finds and advertises matches (plan 6).
         NSLocalNetworkUsageDescription: Spike Jam finds and joins games on your Wi-Fi.

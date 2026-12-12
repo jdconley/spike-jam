@@ -32,6 +32,13 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Spike Jam finds and joins games on your Wi-Fi.</string>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchNavy</string>
+		<key>UIImageName</key>
+		<string>LaunchBall</string>
+	</dict>
 	<key>UIStatusBarHidden</key>
 	<true/>
 </dict>
