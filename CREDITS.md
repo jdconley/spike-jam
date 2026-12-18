@@ -50,3 +50,7 @@ Precise color edit of the attached square cut-paper volleyball cover. This image
 Precise color edit of the attached square cut-paper volleyball cover. This image is the edit target. Preserve the artwork, framing and contours exactly. Change only the athlete's skin. Replace every mint-green SKIN shape on the man, face, ear, neck, shoulders, both arms, palms, thumbs and every fingertip with warm tan skin, warm apricot #F0A375 with a lighter peach #FCB88F on the sunlit planes. Use large flat paper cutouts in those two shades. Preserve the deep navy angular ink shadows, hair, wrist tape, expression, exact spike wind-up pose, spread fingers away from ball, pink jersey and white numeral "7". Keep the BACKGROUND ribbons mint green. Keep electric blue field, white net, white ball with navy curved seams, navy curved bottom edge and fine paper grain identical to original. No extra objects, no title, no new lettering, no gradients, no glow, no yellow cast. Full bleed square.
 
 </details>
+
+## App Store images
+
+The images in `AppStore/` were captured from Spike Jam. The big words use [Mona Sans](https://github.com/github/mona-sans) by GitHub, under the [SIL Open Font License 1.1](site/public/fonts/OFL.txt).
