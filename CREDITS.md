@@ -10,6 +10,10 @@ Spike Jam's code and art are original and MIT licensed (see LICENSE). Assets fro
 
 Every other sound is synthesized in `App/Feel/Sounds.swift`.
 
+## Website fonts
+
+[spikejam.com](https://spikejam.com) uses [Mona Sans](https://github.com/github/mona-sans) by GitHub, under the [SIL Open Font License 1.1](site/public/fonts/OFL.txt). The gameplay videos and screenshots in `site/public/` were captured from Spike Jam. The big words in the sizzle reel were added in the edit, in the game's style, and the reel's music was synthesized for it.
+
 ## Title illustrations
 
 The [women's cover](App/Assets.xcassets/ArcadeWomen.imageset/cover.png) and [men's cover](App/Assets.xcassets/ArcadeMen.imageset/cover.png) were created for Spike Jam with the built-in OpenAI image generator. The women's cover served as the visual reference for the men's edition.

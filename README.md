@@ -95,6 +95,19 @@ The host's level is the start screen's; `-start.difficulty easy` on the host pic
 `-port` makes the guest connect over 127.0.0.1 after finding the host with Bonjour: the Mac's firewall
 turns away UDP from one simulator app to another at the Mac's network address. Real phones don't need it.
 
+## Website
+
+[spikejam.com](https://spikejam.com) is in `site/`: hand-written HTML, CSS and JavaScript with no build step, served by a
+small Cloudflare Worker that redirects `www` and answers the byte-range requests Safari needs for video. Each file
+must stay under Cloudflare's 25 MiB limit. With `wrangler` signed in to the account that owns the domain:
+
+```sh
+wrangler dev --config site/wrangler.jsonc      # preview on localhost
+wrangler deploy --config site/wrangler.jsonc   # publish
+```
+
+Changes under `site/` alone don't run the app's CI or send a TestFlight build, and merging them doesn't publish the site.
+
 ## TestFlight
 
 ```sh
