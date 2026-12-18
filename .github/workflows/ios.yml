@@ -1,12 +1,13 @@
 name: iOS
 
 on:
-  # The website deploys on its own (see site/), so a change to it alone builds no app.
+  # The website deploys on its own (see site/), and AppStore/ is only
+  # the store listing, so a change to just those builds no app.
   pull_request:
-    paths-ignore: ["site/**"]
+    paths-ignore: ["site/**", "AppStore/**"]
   push:
     branches: [main]
-    paths-ignore: ["site/**"]
+    paths-ignore: ["site/**", "AppStore/**"]
   # Running it by hand picks the group, or redistributes an already-uploaded build.
   workflow_dispatch:
     inputs:
