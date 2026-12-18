@@ -37,3 +37,12 @@ func rosterShape(game: GameType, system: OffenseSystem) {
     let t = six.athletes.map(\.traits)
     #expect(t.allSatisfy { [$0.serve, $0.pass, $0.set, $0.attack, $0.block, $0.defense, $0.speed].allSatisfy { (0...1).contains($0) } })
 }
+
+@Test func nobodyIsDealt69() {
+    for seed in UInt64(1)...400 {
+        var rng = SeededRNG(seed: seed)
+        let r = RosterGenerator.make(team: .home, gameType: .womens, system: .fiveOne, rng: &rng)
+        #expect(!r.athletes.contains { $0.number == 69 })
+        #expect(Set(r.athletes.map(\.number)).count == r.athletes.count)
+    }
+}
