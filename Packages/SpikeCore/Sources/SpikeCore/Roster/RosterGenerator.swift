@@ -47,6 +47,10 @@ public enum RosterGenerator {
             athletes.append(Athlete(id: AthleteID(team: team, index: i), name: name, number: number,
                                     position: position, heightM: height, skinTone: tone, traits: traits))
         }
+        // Nobody is dealt 69. Swapped at the end, so a seed still deals everyone else the same.
+        if let i = athletes.firstIndex(where: { $0.number == 69 }) {
+            athletes[i].number = numbers.contains(96) ? 96 : numbers[0]
+        }
         return Roster(athletes: athletes)
     }
 
