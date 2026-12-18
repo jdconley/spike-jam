@@ -70,6 +70,7 @@ h2{font:400 clamp(3rem,8.2vw,8rem)/.9 var(--shout);letter-spacing:-.015em;text-t
 .tap-copy p{margin-top:1.1em;max-width:32em}
 .tap-score{display:flex;flex-wrap:wrap;align-items:center;gap:.5em 1em;min-height:5.2em;align-content:flex-start}
 .combo{font:400 1.5rem/1 var(--shout);text-transform:uppercase;background:var(--mint);color:var(--navy);padding:.4em .9em .36em;clip-path:var(--slash);white-space:nowrap}
+@media (hover:none){.keys{display:none}}
 .stage{position:relative;display:block;width:100%;aspect-ratio:16/9;border:0;padding:0;background:var(--sky);overflow:hidden;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 .stage-wrap{filter:drop-shadow(12px 12px 0 var(--navy))}
 .stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;visibility:hidden}

@@ -82,7 +82,7 @@ const stage = $('#stage'), box = $('.stage-clips'), ring = $('.ring'), closing =
 const grade = $('.grade'), word = $('.shout', stage), combo = $('#combo'), msg = $('#tap-msg'), sound = $('#sound');
 const clips = CLIPS.map(([name, hit, text]) => {
   const v = document.createElement('video');
-  Object.assign(v, { src: `/video/${name}.mp4`, muted: true, playsInline: true, preload: 'none' });
+  Object.assign(v, { src: `/video/${name}.mp4`, poster: `/img/windup-${name}.webp`, muted: true, playsInline: true, preload: 'none' });
   // Wait on the wind-up, half a second before the hit.
   v.addEventListener('loadedmetadata', () => { v.currentTime = hit - LEAD; });
   box.append(v);
@@ -150,7 +150,9 @@ function swing() {
   };
   c.v.onended = () => setTimeout(finish, 450);
   setTimeout(finish, 6000); // a stalled download can't end the game
-  play(c.v); requestAnimationFrame(land);
+  // Safari can refuse sound on a finger-down. The hit still has to land.
+  c.v.play().catch(() => { c.v.muted = true; play(c.v); });
+  requestAnimationFrame(land);
 }
 stage.addEventListener('pointerdown', e => { if (e.button === 0) swing(); });
 stage.addEventListener('keydown', e => {
@@ -160,7 +162,8 @@ sound.addEventListener('click', () => {
   muted = !muted;
   sound.textContent = muted ? 'Turn sound on' : 'Turn sound off';
   sound.setAttribute('aria-pressed', !muted);
-  clips.forEach(c => { c.v.muted = muted; });
+  // Loading inside this tap is what lets iOS play them aloud later.
+  clips.forEach((c, i) => { c.v.muted = muted; if (!muted && !(busy && i === now)) c.v.load(); });
 });
 show(0);
 new IntersectionObserver(([e]) => {
