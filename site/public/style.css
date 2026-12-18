@@ -166,9 +166,18 @@ dt{font-weight:700}dd{margin:0}
 .qr img{border:12px solid #fff;width:220px}
 .qr span{display:block;margin-top:.8em}
 
+/* Privacy and help: the same inks, set for reading. */
+.doc{padding-block:clamp(110px,14vw,180px) clamp(56px,8vw,110px)}
+.doc>*{max-width:40rem}
+.doc h1{font:400 clamp(3.2rem,9vw,8rem)/.9 var(--shout);letter-spacing:-.015em;text-transform:uppercase;text-wrap:balance;color:var(--mint);max-width:none;margin-bottom:24px}
+.doc h2{font-size:clamp(1.7rem,3vw,2.4rem);line-height:1;margin:52px 0 14px;text-wrap:balance}
+.doc p+p,.doc li+li{margin-top:12px}
+.doc ul{padding-left:1.2em;list-style:square}
+.doc a{color:var(--mint)}
+.doc .doc-date{margin-top:20px;opacity:.75}
 footer{padding:36px 0 max(36px,env(safe-area-inset-bottom))}
 footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px 32px;font-size:.95rem}
-footer p:last-child{display:flex;gap:24px}
+footer p:last-child{display:flex;flex-wrap:wrap;gap:12px 24px}
 
 @media (min-width:821px) and (max-width:1240px){
   .hero-cut{height:74%}
