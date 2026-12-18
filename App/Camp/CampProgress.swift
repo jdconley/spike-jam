@@ -109,6 +109,17 @@ final class CampProgress {
         return nil
     }
 
+    /// Marks the tiers under `id` mastered: the story goes straight to some drills, and whoever can do
+    /// one can do the easier ones.
+    func masterBelow(_ id: DrillID) {
+        var tier = id.tier.previous
+        while let t = tier {
+            records[DrillID(id.station, t).id, default: DrillRecord()].mastered = true
+            tier = t.previous
+        }
+        save()
+    }
+
     /// Clears all saved Skills Camp mastery progress.
     func reset() {
         records = [:]

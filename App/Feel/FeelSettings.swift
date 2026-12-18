@@ -17,6 +17,8 @@ enum SoundGroup: String, CaseIterable, Sendable {
     case argument
     /// A big play's whoosh and thump, and its effect's own sounds.
     case bigPlays
+    /// The story's music.
+    case music
 
     /// Where it's stored (`@AppStorage`), on by default.
     var key: String { "sound.\(rawValue)" }
@@ -30,6 +32,7 @@ enum SoundGroup: String, CaseIterable, Sendable {
         case .netFloor: "Net and floor"
         case .argument: "Ref argument voices"
         case .bigPlays: "Big plays"
+        case .music: "Music"
         }
     }
 }

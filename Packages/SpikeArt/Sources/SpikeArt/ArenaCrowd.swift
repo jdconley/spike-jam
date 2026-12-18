@@ -6,7 +6,6 @@ import simd
 @MainActor
 enum ArenaCrowd {
     static func install(in arena: Entity) -> [Entity] {
-        installSky(in: arena)
         let shirts = Palette.Crowd.shirts
         let faces = Palette.Crowd.faces
         let ink = shirts.count + faces.count, sticks = ink + 1
@@ -128,7 +127,7 @@ enum ArenaCrowd {
     }
 
     /// Flat-bottomed cutouts beyond the lighting rigs. One static mesh for all camera angles.
-    private static func installSky(in arena: Entity) {
+    static func installSky(in arena: Entity) -> Entity {
         var clouds = LowPolyMesh()
         let lobes: [(Float, Float)] = [(-4.2, 2.3), (-0.6, 4.2), (4.1, 2.8)]
         for i in 0..<12 {
@@ -142,6 +141,8 @@ enum ArenaCrowd {
             }
             clouds.append(.sphere(radii: [9, 0.4, 9] * size, center: center, segments: 16, rings: 4))
         }
-        arena.addChild(ModelEntity(mesh: clouds.resource(), materials: [ToonMaterial.flat([0.92, 0.99, 1])]))
+        let sky = ModelEntity(mesh: clouds.resource(), materials: [ToonMaterial.flat([0.92, 0.99, 1])])
+        arena.addChild(sky)
+        return sky
     }
 }

@@ -281,7 +281,7 @@ import Testing
             #expect(Set(side.map(\.look.number)).count == 6)
             #expect(Set(side.map(\.look.skinTone)).count >= 5)
         }
-        #expect(Set(demo.players.map(\.pose)) == Set(Pose.allCases).subtracting(Pose.arguing))
+        #expect(Set(demo.players.map(\.pose)) == Set(Pose.allCases).subtracting(Pose.arguing).subtracting(Pose.offCourt))
         demo.step(0.5)
     }
 }

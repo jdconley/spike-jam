@@ -96,6 +96,20 @@ public final class CourtModel {
         }
     }
 
+    /// How many of the crowd's blocks are in the stands: 0 is an empty gym, `fullCrowd` a full one.
+    public var crowdLevel = CourtModel.fullCrowd {
+        didSet {
+            for (i, section) in fanSections.enumerated() where section.isEnabled != (i < crowdLevel) { section.isEnabled = i < crowdLevel }
+        }
+    }
+    public nonisolated static let fullCrowd = 4
+
+    /// The clouds outside, for a match by day.
+    public var showsSky = true {
+        didSet { if showsSky != oldValue { sky?.isEnabled = showsSky } }
+    }
+    private var sky: Entity?
+
     private func buildArena() {
         // Stepped stands on four sides, in muted blocks so the court stays the brightest thing.
         let crowd: [SIMD3<Float>] = [[0.18, 0.22, 0.52], [0.22, 0.26, 0.62], [0.25, 0.24, 0.56], [0.17, 0.24, 0.61]]
@@ -118,6 +132,7 @@ public final class CourtModel {
                 }
             }
         }
+        sky = ArenaCrowd.installSky(in: entity)
         fanSections = ArenaCrowd.install(in: entity)
         entity.addChild(scoreboard.entity)
         // A scorer's table on the near sideline.

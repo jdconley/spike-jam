@@ -66,8 +66,8 @@ enum MatchMode: Equatable {
         switch self {
         case .assist: true
         case .network(let n): n.robot
-        case .arcade: ProcessInfo.processInfo.arguments.contains("-robot")
-        case .solo, .autoplay, .drill: false
+        case .solo, .arcade, .drill: ProcessInfo.processInfo.arguments.contains("-robot")
+        case .autoplay: false
         }
     }
 }
@@ -80,8 +80,14 @@ struct MatchView: View {
     @State private var host: MatchHost
     @Environment(\.scenePhase) private var scenePhase
 
-    init(mode: MatchMode, exit: @escaping () -> Void, onNextDrill: ((DrillID, GameType) -> Void)? = nil) {
-        self.init(host: MatchHost(mode: mode), exit: exit, onNextDrill: onNextDrill)
+    /// With `hero` you're on the court as yourself; with `mission` it's a chapter of the story, which ends
+    /// in `finished` instead of the result card. `won` hears of a win in free play.
+    init(mode: MatchMode, hero: Hero? = nil, mission: MissionTracker? = nil, finished: @escaping (Outcome) -> Void = { _ in },
+         won: @escaping () -> Void = {}, exit: @escaping () -> Void, onNextDrill: ((DrillID, GameType) -> Void)? = nil) {
+        let host = MatchHost(mode: mode, hero: hero, mission: mission)
+        host.onMissionOver = finished
+        host.onWin = won
+        self.init(host: host, exit: exit, onNextDrill: onNextDrill)
     }
 
     init(host: MatchHost, exit: @escaping () -> Void, onNextDrill: ((DrillID, GameType) -> Void)? = nil) {
@@ -127,8 +133,12 @@ struct MatchView: View {
                 CampOverlay(camp: camp, layout: layout)
             }
             HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, isDrill: host.mode.isDrill, menu: leave)
+            if let mission = host.mission, !host.mode.isDrill {
+                ObjectiveOverlay(tracker: mission, layout: layout,
+                                 quiet: hud.bigWord != nil || (!host.mode.isArcade && hud.huddle != nil))
+            }
             ArgumentOverlay(model: host.argument, size: layout.size)
-            if let camp = host.camp, camp.status.isComplete {
+            if host.mission == nil, let camp = host.camp, camp.status.isComplete {
                 CampMasteryCard(
                     status: camp.status,
                     unlockedTier: camp.unlockedTier,
@@ -156,7 +166,7 @@ struct MatchView: View {
             if host.net.state.over {
                 HostLeftCard(menu: leave)
                     .frame(width: layout.size.width, height: layout.size.height)
-            } else if let winner = host.result.winner {
+            } else if host.mission == nil, let winner = host.result.winner {
                 MatchOverCard(won: winner == host.mode.localSide, score: hud.score,
                               combo: host.mode.isArcade ? hud.combo : nil,
                               again: host.canPlayAgain ? { host.playAgain() } : nil,
@@ -342,6 +352,15 @@ final class MatchHost {
         init(_ session: DrillSession) { self.session = session }
     }
     private let drill: DrillBox?
+    /// You, as you dressed in the locker room.
+    private let hero: Hero?
+    /// The chapter of the story this match is, if it's one.
+    let mission: MissionTracker?
+    /// The chapter's match is over, with how it came out.
+    var onMissionOver: (Outcome) -> Void = { _ in }
+    /// This phone's player won a match that isn't the story's.
+    var onWin: () -> Void = {}
+    private var missionOver: Task<Void, Never>?
     private var lastDrillReps = 0
     private var reportedDrillMastery = false
 
@@ -363,8 +382,11 @@ final class MatchHost {
     /// The newest big play known to be for good.
     private var confirmedPlay: BigPlay?
 
-    init(mode: MatchMode, makeClient: @escaping ClientFactory = MatchHost.localClient) {
+    init(mode: MatchMode, hero: Hero? = nil, mission: MissionTracker? = nil, makeClient: ClientFactory? = nil) {
         self.mode = mode
+        // In a match on the same Wi-Fi the host deals the rosters.
+        self.hero = mode.network == nil ? hero : nil
+        self.mission = mission
         if case .drill(let drillID, let gameType) = mode {
             let box = DrillBox(DrillSession(id: drillID, gameType: gameType, human: Self.soloHuman,
                                             seed: UInt64.random(in: 1...UInt64.max)))
@@ -387,7 +409,14 @@ final class MatchHost {
         } else {
             self.drill = nil
             self.camp = nil
-            self.makeClient = makeClient
+            let rival = mission?.mission.rival == true
+            if let makeClient {
+                self.makeClient = makeClient
+            } else if let hero {
+                self.makeClient = { Self.localClient($0, $1, hero: hero, rival: rival) }
+            } else {
+                self.makeClient = { Self.localClient($0, $1) }
+            }
             human = mode.localSide == nil ? nil : Self.soloHuman
         }
         settings = mode.settings
@@ -410,6 +439,7 @@ final class MatchHost {
         pad?.send = { [weak self] action, time in
             self?.demo?.sent(action)
             self?.glow.sent(action)
+            self?.noteForMission(action)
             self?.send(action, at: time)
         }
         pad?.onDirection = { [weak self] in self?.haptics?.play([Haptics.tick]) }
@@ -440,6 +470,40 @@ final class MatchHost {
         LocalClientLoop(state: GameState(settings: settings, humans: humans))
     }
 
+    /// The same, with you on your team. A rotation picked in the huddle deals the rosters again, so it
+    /// looks after every step.
+    static func localClient(_ settings: MatchSettings, _ humans: [HumanSlot], hero: Hero, rival: Bool) -> any ClientLoop {
+        var hero = hero
+        hero.gameType = settings.gameType
+        let you = hero
+        let state = you.dressed(GameState(settings: settings, humans: humans), rival: rival)
+        let rosters = state.rosters
+        return LocalClientLoop(state: state) { s, inputs in
+            let events = SpikeCore.step(&s, inputs: inputs)
+            if case .huddle = s.phase, s.rosters != rosters { s = you.dressed(s, rival: rival) }
+            return events
+        }
+    }
+
+    /// Everyone a drill has you play, one at a time: hitting swaps you from pin to pin. Played ahead on a
+    /// copy, for three reps.
+    static func played(in session: DrillSession) -> Set<AthleteID> {
+        var ahead = session
+        var out: Set<AthleteID> = []
+        for _ in 0..<3600 where ahead.status.repNumber <= 3 {
+            _ = ahead.step(inputs: [])
+            if let id = SpikeCore.controlled(by: soloHuman, ahead.state) { out.insert(id) }
+        }
+        return out
+    }
+
+    private func noteForMission(_ action: InputAction) {
+        guard let mission else { return }
+        var serving = false
+        if case .release(let id, _, _) = action { serving = ownership.window(id)?.kind == .serve }
+        mission.sent(action, serving: serving)
+    }
+
     /// The humans a match starts with: the solo human on home, following the ball.
     var humans: [HumanSlot] {
         guard let human, let side = mode.localSide else { return [] }
@@ -457,6 +521,15 @@ final class MatchHost {
         self.arView = arView
         let scene = CourtScene(arView: arView)
         officials.root.isEnabled = !mode.isDrill
+        if var you = hero {
+            you.gameType = settings.gameType
+            if let drill {
+                for id in Self.played(in: drill.session) { scene.looks[id] = you.look }
+            } else {
+                scene.looks = you.looks(rival: mission?.mission.rival == true)
+            }
+        }
+        if let mission { scene.light(mission.mission.lighting, in: arView) }
         scene.root.addChild(officials.root)
         scene.root.addChild(glowView.root)
         bigPlays.attach(to: scene.root)
@@ -494,6 +567,7 @@ final class MatchHost {
     func stop() {
         // Leaving and disappearing both stop it; only a match that ran gives the timer back.
         if loop?.isRunning == true { UIApplication.shared.isIdleTimerDisabled = false }
+        missionOver?.cancel()
         loop?.stop()
         controller?.stop()
         sounds.stop()
@@ -707,6 +781,7 @@ final class MatchHost {
         frame.sticks = sticks?.sticks ?? [:]
         let previousCombo = hud.combo.current
         hud.update(frame)
+        mission?.observe(events, in: live, kind: { ownership.window($0)?.kind }, owns: { ownership.owns($0, in: live) })
         // Nothing to aim at until a big play is over.
         var litGlow = (live.bigPlay != nil ? nil : pad.map { pad in
             let drawn = SceneMapping.interpolated(prev: client.previous, cur: live, alpha: client.alpha)
@@ -732,6 +807,10 @@ final class MatchHost {
                     }
                     haptics?.play([Haptics.Pulse(style: .heavy, intensity: 1.0)])
                     sounds.play([.perfect, .crowd(level: 0.9), .whistle(.matchEnd)], rate: 1)
+                    if let mission {
+                        CampProgress.shared.masterBelow(latest.spec.id)
+                        endMission(mission.finishDrill(latest), after: 1.3)
+                    }
                     loop?.pause()
                     freeze()
                 }
@@ -778,6 +857,11 @@ final class MatchHost {
             if !reportedOver, let w = s.score.winner {
                 reportedOver = true
                 result.winner = w
+                if let mission {
+                    endMission(mission.finish(won: w == .home), after: 0.9)
+                } else if w == mode.localSide, !mode.robotPlays {
+                    onWin()
+                }
             }
         case .drill:
             break
@@ -794,6 +878,14 @@ final class MatchHost {
 }
 
 extension MatchHost {
+    /// A breath after the last point, then on with the story.
+    private func endMission(_ o: Outcome, after seconds: Double) {
+        missionOver = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            self?.onMissionOver(o)
+        }
+    }
+
     private static let log = Logger(subsystem: "com.conleychaos.spikejam", category: "assist")
 
     /// After each rally, what the robot thumbs have done so far.

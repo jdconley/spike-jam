@@ -351,7 +351,7 @@ import UIKit
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let launch = LaunchOptions(arguments: match ? ["app", "-demo", "solo"] : ["app"])
-        window.rootViewController = UIHostingController(rootView: RootView(launch: launch))
+        window.rootViewController = UIHostingController(rootView: RootView(launch: launch, journey: Journey(progress: SeasonProgress(defaults: UserDefaults(suiteName: "edges")!))))
         window.isHidden = false
         defer {
             window.isHidden = true

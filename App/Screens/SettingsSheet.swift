@@ -5,7 +5,9 @@ import SwiftUI
 /// haptics, which thumb is which, and which big plays slow the match. Stored on this phone only (`FeelSettings`), and read live by `Sounds`,
 /// `Haptics` and `ThumbSticks`.
 struct SettingsSheet: View {
+    var progress: SeasonProgress = .shared
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmRestart = false
     @AppStorage(FeelSettings.volumeKey) private var volume = 1.0
     @AppStorage(FeelSettings.hapticsKey) private var haptics = true
     @AppStorage(FeelSettings.swapThumbsKey) private var swapThumbs = false
@@ -81,6 +83,12 @@ struct SettingsSheet: View {
                                 }
                                 .accessibilityIdentifier("controls.resetTips")
                             }
+                            section("STORY") {
+                                if !progress.classicUnlocked {
+                                    link("Unlock Classic now", id: "story.unlockClassic") { progress.unlockClassic() }
+                                }
+                                link("Start the story over", id: "story.restart") { confirmRestart = true }
+                            }
                         }
                     }
                 }
@@ -89,6 +97,22 @@ struct SettingsSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .confirmationDialog("Start the story over?", isPresented: $confirmRestart, titleVisibility: .visible) {
+            Button("Start over", role: .destructive) {
+                progress.restart()
+                dismiss()
+            }
+        } message: {
+            Text("Your banners and goals come down, and you're back in the old gym. Classic stays unlocked.")
+        }
+    }
+
+    private func link(_ title: String, id: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(HUDStyle.mint)
+                .frame(minHeight: 32)
+        }
+        .accessibilityIdentifier(id)
     }
 
     static func meaning(_ b: BigPlayMode) -> String {
