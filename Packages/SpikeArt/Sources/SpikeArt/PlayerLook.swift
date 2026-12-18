@@ -71,7 +71,12 @@ public enum Pose: String, Sendable, Hashable, CaseIterable {
     case handsOnHead
     /// Kicking the floor on the way off.
     case kick
+    /// Off the court: standing around and breathing, talking with the hands, arms folded, and pushing
+    /// a mop (all cycles).
+    case idle, talk, armsCrossed, mop
 
     /// The poses of an argument with the referee, not of play.
     public static let arguing: Set<Pose> = [.armWave, .stomp, .pointDown, .handsOnHead, .kick]
+    /// The poses of the story's scenes, not of play.
+    public static let offCourt: Set<Pose> = [.idle, .talk, .armsCrossed, .mop]
 }

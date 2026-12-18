@@ -251,6 +251,48 @@ enum PoseLibrary {
             s.armR = LimbSpec.swing(-0.6 * k, bend: 0.4, out: 0.3).mirrored
             s.spineLean = -0.1 + 0.2 * k
 
+        case .idle:
+            // Weight on one leg, breathing.
+            let breath = sinf(2 * .pi * p)
+            s.armL = LimbSpec(upper: simd_normalize([0.30 + 0.02 * breath, -1, 0.04]), lower: simd_normalize([0.02, -1, 0.34]))
+            s.armR = LimbSpec(upper: simd_normalize([0.26 + 0.02 * breath, -1, 0.0]), lower: simd_normalize([0.04, -1, 0.28])).mirrored
+            s.spineLean = 0.02 + 0.015 * breath
+            s.spineTwist = 0.05
+            s.headPitch = 0.02 * breath
+            s.legL = .swing(0.10, bend: -0.16, out: 0.16)
+            s.legR = LimbSpec.swing(0.0, bend: -0.03, out: 0.08).mirrored
+
+        case .talk:
+            // One hand making the point, the other helping.
+            let a = sinf(2 * .pi * p), b = sinf(4 * .pi * p + 0.8)
+            s.armR = LimbSpec(upper: simd_normalize([-0.42, -0.72 + 0.1 * a, 0.42]), lower: simd_normalize([-0.18 + 0.22 * a, 0.42 + 0.22 * b, 0.82]))
+            s.armL = LimbSpec(upper: simd_normalize([0.40, -0.86, 0.18]), lower: simd_normalize([-0.10 - 0.16 * b, -0.02 + 0.16 * a, 0.9]))
+            s.spineLean = 0.05 + 0.03 * a
+            s.spineTwist = 0.08 * b
+            s.headPitch = 0.05 * a
+            s.legL = .swing(0.08, bend: -0.12, out: 0.14)
+            s.legR = LimbSpec.swing(0.0, bend: -0.04, out: 0.09).mirrored
+
+        case .armsCrossed:
+            // Not impressed.
+            let breath = 0.02 * sinf(2 * .pi * p)
+            s.armL = LimbSpec(upper: simd_normalize([0.34, -0.78 + breath, 0.46]), lower: simd_normalize([-0.94, 0.24, 0.26]))
+            s.armR = LimbSpec(upper: simd_normalize([-0.34, -0.84 + breath, 0.42]), lower: simd_normalize([0.94, 0.10, 0.34]))
+            s.spineLean = -0.06 + breath
+            s.headPitch = 0.06
+            s.legL = .swing(0.04, bend: -0.06, out: 0.17)
+            s.legR = LimbSpec.swing(0.0, bend: -0.02, out: 0.13).mirrored
+
+        case .mop:
+            // Both hands on the handle, leaning into each push.
+            let push = sinf(2 * .pi * p)
+            s.armL = LimbSpec(upper: simd_normalize([0.16, -0.70 + 0.12 * push, 0.55 + 0.2 * push]), lower: simd_normalize([-0.36, -0.22, 0.85]))
+            s.armR = LimbSpec(upper: simd_normalize([-0.16, -0.42 + 0.12 * push, 0.62 + 0.2 * push]), lower: simd_normalize([0.34, 0.12, 0.85]))
+            s.spineLean = 0.24 + 0.10 * push
+            s.headPitch = -0.28
+            s.legL = .swing(0.34 + 0.08 * push, bend: -0.38, out: 0.10)
+            s.legR = LimbSpec.swing(-0.18, bend: -0.18, out: 0.09).mirrored
+
         case .celebrate:
             // Fists up in a V, bouncing.
             let bounce = 0.5 + 0.5 * cyc

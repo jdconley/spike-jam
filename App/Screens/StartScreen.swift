@@ -83,7 +83,7 @@ struct StartChoices: Equatable, Sendable {
     }
 }
 
-/// The first screen: Play solo, with the game type, speed and level, and a "Team" section for the
+/// Free play, outside the story: Play solo, with the game type, speed and level, and a "Team" section for the
 /// 5-1 or 6-2 and the starting rotation. The picks are remembered between launches.
 struct StartScreen: View {
     /// Starts a solo match with these settings.
@@ -97,6 +97,10 @@ struct StartScreen: View {
     /// Opens with the settings sheet up (`-settings`, for screenshots).
     var startInSettings = false
     var campProgress: CampProgress = .shared
+    /// Classic and Skills Camp are open: beat chapter 3 of the story.
+    var classicUnlocked = true
+    /// Back to the clubhouse.
+    var back: (() -> Void)?
 
     @AppStorage("start.gameType") private var gameType: GameType = .mens
     @AppStorage("start.tempo") private var tempo: Tempo = .faster
@@ -132,9 +136,22 @@ struct StartScreen: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: compact ? 6 : 12) {
                         HStack(spacing: 12) {
+                            if let back {
+                                Button(action: back) {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 18, weight: .black))
+                                        .frame(width: 40, height: 40).contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("Back to the clubhouse")
+                                .accessibilityIdentifier("backToStory")
+                                .padding(.trailing, -8)
+                            }
                             ForEach([true, false], id: \.self) { quick in
                                 Button { arcade = quick } label: {
-                                    Text(quick ? "ARCADE" : "CLASSIC")
+                                    HStack(spacing: 4) {
+                                        Text(quick ? "ARCADE" : "CLASSIC").lineLimit(1).fixedSize()
+                                        if !quick, !classicUnlocked { Image(systemName: "lock.fill").font(.system(size: 12, weight: .black)) }
+                                    }
                                         .font(.system(size: 25, weight: .black).width(.condensed).italic())
                                         .foregroundStyle(arcade == quick ? mint : paper.opacity(0.65))
                                         .padding(.vertical, 6)
@@ -175,8 +192,18 @@ struct StartScreen: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .padding(.vertical, compact ? 2 : 6)
-                        } else {
+                        } else if classicUnlocked {
                             options
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("TWO THUMBS. FULL RULES.")
+                                    .font(.system(size: 24, weight: .black).width(.condensed).italic())
+                                Text("Aim with one, pick your shot with the other. Beat Mint Condition in chapter 3 to unlock it.")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(paper.opacity(0.85))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.vertical, compact ? 2 : 6)
                         }
                         Button {
                             let seed = UInt64.random(in: 1...UInt64.max)
@@ -204,9 +231,14 @@ struct StartScreen: View {
                             }
                         }
                         .accessibilityIdentifier(arcade ? "playArcade" : "playSolo")
+                        .disabled(!arcade && !classicUnlocked)
+                        .opacity(!arcade && !classicUnlocked ? 0.35 : 1)
                         HStack(spacing: 8) {
-                            modeButton("SKILLS CAMP", subtitle: campSubtitle, icon: "figure.volleyball", action: camp)
+                            modeButton("SKILLS CAMP", subtitle: classicUnlocked ? campSubtitle : "UNLOCKS WITH CLASSIC",
+                                       icon: classicUnlocked ? "figure.volleyball" : "lock.fill", action: camp)
                                 .accessibilityIdentifier("skillsCamp")
+                                .disabled(!classicUnlocked)
+                                .opacity(classicUnlocked ? 1 : 0.55)
                             modeButton("PLAY TOGETHER", subtitle: "SAME WI-FI", icon: "wifi", action: together)
                                 .accessibilityIdentifier("playTogether")
                         }

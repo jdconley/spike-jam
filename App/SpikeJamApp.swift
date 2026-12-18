@@ -4,11 +4,20 @@ import SwiftUI
 /// Spike Jam: an arcade volleyball game on SpikeCore (the rules) and SpikeArt (the look).
 @main
 struct SpikeJamApp: App {
-    let options = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
+    private let options: LaunchOptions
+    /// Made once: SwiftUI makes `RootView` again whenever it likes, and the story mustn't start over for it.
+    @State private var journey: Journey
+
+    init() {
+        let options = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
+        self.options = options
+        if options.fresh { SeasonProgress.shared.restart() }
+        _journey = State(initialValue: options.journey(.shared))
+    }
 
     var body: some SwiftUI.Scene {
         WindowGroup {
-            RootView(launch: options)
+            RootView(launch: options, journey: journey)
                 .statusBarHidden()
         }
     }
@@ -33,6 +42,8 @@ struct SpikeJamApp: App {
 /// effect (`EffectID`); `-hold <0...1>` stops the match that far through the effect, for a screenshot, and
 /// `-loop` plays it again and again, for a recording.
 ///
+/// `-fresh`, `-story <where>` and `-freeplay` open the app somewhere in the story, or out of it.
+///
 /// A simulator, a test run and a `-demo` or `-cam` launch are silent unless `-sound` is given
 /// (`FeelSettings.effectiveVolume`).
 struct LaunchOptions: Equatable {
@@ -56,6 +67,45 @@ struct LaunchOptions: Equatable {
     var effect: EffectID?
     var hold: Double?
     var loop = false
+    /// `-fresh`: the story from the top, as on a new phone. `-story <where>` opens it somewhere: `prologue`,
+    /// `locker`, `clubhouse`, or a chapter's `walkOn`, `walkOn.intro`, `walkOn.outro`, `walkOn.win` or
+    /// `walkOn.loss`, with everything before it done. Neither is for a phone you play on: they write over
+    /// its story.
+    var fresh = false
+    var story: String?
+    /// `-freeplay`: opens on free play.
+    var freePlay = false
+
+    /// Where the story opens.
+    @MainActor func journey(_ progress: SeasonProgress) -> Journey {
+        guard let story else { return Journey(progress: progress) }
+        let parts = story.split(separator: ".").map(String.init)
+        if progress.hero == nil { progress.hero = Hero() }
+        switch parts.first {
+        case "prologue": return Journey(progress: progress, step: .scene(.prologue))
+        case "locker": return Journey(progress: progress, step: .locker)
+        default: break
+        }
+        guard let id = parts.first.flatMap(Mission.ID.init) else { return Journey(progress: progress, step: .clubhouse()) }
+        progress.complete(before: id)
+        func outcome(_ won: Bool) -> Journey.Step {
+            let mission = Mission(id)
+            var o = Outcome(mission: id, won: won, home: won ? 5 : 3, away: won ? 3 : 5, touches: 20, clean: won ? 15 : 8, perfects: 6, bestCombo: 5)
+            for g in mission.goals where won || !g.required {
+                if progress.check(id, g.id) { o.fresh.insert(g.id) }
+            }
+            return .debrief(o, first: progress.finish(o))
+        }
+        let step: Journey.Step = switch parts.dropFirst().first {
+        case "intro": .scene(.intro(id))
+        case "outro": .scene(.outro(id))
+        case "win": outcome(true)
+        case "loss": outcome(false)
+        case "home": .clubhouse(arriving: id.previous)
+        default: .match(id)
+        }
+        return Journey(progress: progress, step: step)
+    }
 
     /// A `-demo solo` or `-demo assist` match's settings.
     var demoSettings: MatchSettings {
@@ -89,10 +139,13 @@ struct LaunchOptions: Equatable {
         if let i = arguments.firstIndex(of: "-seed"), i + 1 < arguments.count { seed = UInt64(arguments[i + 1]) }
         auto = arguments.contains("-auto")
         robot = arguments.contains("-robot")
+        fresh = arguments.contains("-fresh")
+        freePlay = arguments.contains("-freeplay")
+        if let i = arguments.firstIndex(of: "-story"), i + 1 < arguments.count { story = arguments[i + 1] }
     }
 }
 
-/// The start screen, or a match.
+/// The story, free play, or a match.
 struct RootView: View {
     private struct Match: Equatable {
         var mode: MatchMode
@@ -100,14 +153,19 @@ struct RootView: View {
         var id = UUID()
     }
 
-    @State private var match: Match?
-    @State private var together: Bool
-    @State private var camp = false
-    private let launch: LaunchOptions
+    private enum Place { case story, freePlay, camp, together }
 
-    init(launch: LaunchOptions) {
+    @State private var match: Match?
+    @State private var place: Place
+    private let journey: Journey
+    @State private var curtain = Curtain()
+    private let launch: LaunchOptions
+    private var progress: SeasonProgress { journey.progress }
+
+    init(launch: LaunchOptions, journey: Journey) {
         self.launch = launch
-        _together = State(initialValue: launch.together != nil)
+        self.journey = journey
+        _place = State(initialValue: launch.together != nil ? .together : launch.freePlay ? .freePlay : .story)
         let mode: MatchMode? = switch launch.demo {
         case .autoplay: .autoplay
         case .solo: .solo(launch.demoSettings)
@@ -118,42 +176,94 @@ struct RootView: View {
     }
 
     var body: some View {
-        screen
-            // Thumbs push up from the bottom corners: a swipe from an edge is the game's first.
-            .defersSystemGestures(on: .all)
-            // Not hidden in a match: an auto-hidden home indicator wins over the deferral.
-            .persistentSystemOverlays(match == nil ? .hidden : .automatic)
+        ZStack {
+            screen
+            CurtainView(curtain: curtain)
+        }
+        // Thumbs push up from the bottom corners: a swipe from an edge is the game's first.
+        .defersSystemGestures(on: .all)
+        // Not hidden in a match: an auto-hidden home indicator wins over the deferral.
+        .persistentSystemOverlays(inMatch ? .automatic : .hidden)
+        // "Start the story over", from the settings.
+        .onChange(of: progress.restarts) {
+            journey.begin()
+            place = .story
+        }
     }
+
+    private var inMatch: Bool { match != nil || (place == .story && journey.step.isMatch) }
+
+    private func start(_ mode: MatchMode) { curtain.pass { match = Match(mode: mode) } }
 
     @ViewBuilder private var screen: some View {
         if let match {
             MatchView(
                 mode: match.mode,
+                // Demos play with the rosters as dealt, for screenshots that stay the same.
+                hero: launch.demo == nil ? progress.hero : nil,
+                won: { progress.wonFreePlay() },
                 exit: {
                     // Back to the menu (or Skills Camp if we came from a drill).
                     match.mode.network?.end()
-                    self.match = nil
+                    curtain.pass { self.match = nil }
                 },
                 onNextDrill: { nextID, gameType in
                     self.match = Match(mode: .drill(nextID, gameType))
                 }
             )
             .id(match.id)
-        } else if camp {
-            SkillsCampScreen(
-                back: { camp = false },
-                startDrill: { id, gameType in
-                    match = Match(mode: .drill(id, gameType))
-                }
-            )
-        } else if together {
-            PlayTogetherScreen(back: { together = false },
-                               hosted: { match = Match(mode: .network(NetMatch(host: $0, robot: launch.robot))) },
-                               joined: { match = Match(mode: .network(NetMatch(guest: $0, robot: launch.robot))) },
-                               startTab: launch.together, auto: launch.auto, loopbackPort: launch.port)
         } else {
-            StartScreen(play: { match = Match(mode: $0) }, watch: { match = Match(mode: .autoplay) },
-                        together: { together = true }, camp: { camp = true }, startInSettings: launch.settings)
+            switch place {
+            case .story: story
+            case .camp:
+                SkillsCampScreen(
+                    back: { curtain.pass { place = .story } },
+                    startDrill: { id, gameType in start(.drill(id, gameType)) }
+                )
+            case .together:
+                PlayTogetherScreen(back: { curtain.pass { place = .story } },
+                                   hosted: { match = Match(mode: .network(NetMatch(host: $0, robot: launch.robot))) },
+                                   joined: { match = Match(mode: .network(NetMatch(guest: $0, robot: launch.robot))) },
+                                   startTab: launch.together, auto: launch.auto, loopbackPort: launch.port)
+            case .freePlay:
+                StartScreen(play: { start($0) }, watch: { start(.autoplay) }, together: { curtain.pass { place = .together } },
+                            camp: { curtain.pass { place = .camp } }, classicUnlocked: progress.classicUnlocked,
+                            back: { curtain.pass { place = .story } })
+            }
         }
+    }
+
+    @ViewBuilder private var story: some View {
+        if case .match(let id) = journey.step {
+            StoryMatch(journey: journey, id: id, curtain: curtain)
+                .id(journey.attempt)
+        } else {
+            StoryScreen(journey: journey, curtain: curtain, freePlay: { curtain.pass { place = .freePlay } },
+                        camp: { curtain.pass { place = .camp } }, together: { curtain.pass { place = .together } },
+                        startInSettings: launch.settings)
+        }
+    }
+}
+
+/// A chapter's match.
+private struct StoryMatch: View {
+    let journey: Journey
+    let curtain: Curtain
+    private let mode: MatchMode
+    @State private var tracker: MissionTracker
+
+    init(journey: Journey, id: Mission.ID, curtain: Curtain) {
+        self.journey = journey
+        self.curtain = curtain
+        let mission = Mission(id)
+        mode = mission.mode(hero: journey.hero, losses: journey.progress.losses(id), bigPlays: FeelSettings.bigPlays(),
+                            seed: UInt64.random(in: 1...UInt64.max))
+        _tracker = State(initialValue: MissionTracker(mission: mission, progress: journey.progress))
+    }
+
+    var body: some View {
+        MatchView(mode: mode, hero: journey.hero, mission: tracker,
+                  finished: { outcome in curtain.pass { journey.finished(outcome) } },
+                  exit: { curtain.pass { journey.goHome() } })
     }
 }

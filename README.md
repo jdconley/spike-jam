@@ -13,9 +13,31 @@ Made by Conley Chaos LLC. Open source under the MIT license.
 
 ## Playing
 
+### The story
+
+A new player starts alone in an old gym at 10:47 PM, with a mop, and one swing turns the lights on. From there it's eight
+chapters with Coach Birdie, Pip and the Flamingos, told on the court itself, up to the Jam against Sloane and Mint Condition:
+
+| Chapter | You play | You learn |
+|---|---|---|
+| 1 Walk-On, 2 Heat Check, 3 Night Game | Arcade | Timing, then combos, then a rival |
+| 4 The Serve, 5 The Aim, 6 The Arsenal | Skills Camp drills | The right thumb, the left thumb, then both |
+| 7 First Start, 8 The Jam | Classic | All of it, in a match |
+
+Winning chapter 3 unlocks Classic and Skills Camp. Each chapter has goals to check off and a banner to hang from the clubhouse
+roof; losing one makes it easier the next time. Your number, look and game (men's or women's) come from the locker, and you wear
+them everywhere. Free Play and Play Together are always open. Settings can start the story over, or unlock Classic now. Anyone who
+played before the story came along has Classic already.
+
+The App Store's rating question comes up only back in the clubhouse after winning chapter 3, the Jam, or eight free-play matches:
+once a version at most, and never twice in 60 days.
+
+![The first swing](docs/art/story-swing.png)
+![The clubhouse](docs/art/story-clubhouse.png)
+
 ### Arcade
 
-Pick a men's or women's game and hit **Play Arcade**. First to five wins. Tap anywhere to toss the ball, then tap again when the ring turns green. If you wait, your team tosses for you. Use the same tap to save, set up, spike and block. Your team chooses the aim and gets into position between points.
+In **Free Play**, pick a men's or women's game and hit **Play Arcade**. First to five wins. Tap anywhere to toss the ball, then tap again when the ring turns green. If you wait, your team tosses for you. Use the same tap to save, set up, spike and block. Your team chooses the aim and gets into position between points.
 
 Tap as the rings meet to earn a Perfect. Chain Good and Perfect touches to build a combo and hear the pitch rise. The results screen shows your best streak and Perfect count.
 
@@ -68,7 +90,12 @@ scripts/device.sh                  # build, install and launch on the paired iPh
 scripts/device.sh --demo assist    # launch arguments: -demo autoplay | solo | assist
 ```
 
-Launch with `-robot -seed 21` and choose Play Arcade to watch automated taps play a repeatable Arcade match through the touch controls.
+Launch with `-freeplay -robot -seed 21` and choose Play Arcade to watch automated taps play a repeatable Arcade match through the touch controls.
+
+`-story <where>` opens the story somewhere, with the chapters before it won: `prologue`, `locker`, `clubhouse`, or a chapter
+(`walkOn`, `heatCheck`, `nightGame`, `theServe`, `theAim`, `theArsenal`, `firstStart`, `theJam`) for its match, with `.intro`,
+`.outro`, `.win`, `.loss` or `.home` after it for its scenes, its results or the clubhouse once it's next. `-fresh` starts the
+story over first, and `-robot` plays the matches and drills. They write over the story saved on that phone.
 
 `-demo autoplay` plays bots against bots. `-demo solo` opens a Classic match. `-demo assist` plays a Classic match with automated touches. `-level easy`
 (or `medium`, `hard`) and `-tempo fast` (or `faster`, `stupidFast`) pick a `-demo solo` or `assist` match's level
@@ -77,7 +104,7 @@ and speed: time slows most at Easy and not at all at Hard.
 `butter`...) with that effect (`EffectID`: `crater`, `gate`, `halo`...) from a real match, and `-hold <0...1>`
 freezes it that far through the effect; `-loop` plays it again and again.
 For art screenshots, `-cam px,py,pz,tx,ty,tz,fov` pins the match camera, `-settings` opens the
-start screen with the settings sheet up, and `-seed <n>` starts `-demo autoplay` from match seed n
+clubhouse with the settings sheet up, and `-seed <n>` starts `-demo autoplay` from match seed n
 (seed 14 argues a call with the referee about 30 seconds in and ends on a yellow card).
 
 Simulators, test runs and launches with `-demo` or `-cam` are silent; add `-sound` (`--sound` for

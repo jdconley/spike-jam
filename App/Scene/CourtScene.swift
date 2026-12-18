@@ -59,6 +59,8 @@ final class CourtScene {
     /// Isolated Skills Camp practice cast: when non-nil, only `visibleAthletes` are shown on court
     /// and the Skills Camp Coach rig + optional floor target are rendered.
     var drillCast: DrillCast?
+    /// Players who look like someone in particular: you, and Sloane. Set before the first frame.
+    var looks: [AthleteID: PlayerLook] = [:]
 
     private let coachRig: PlayerRig
     private var coachYaw: Float?
@@ -142,6 +144,13 @@ final class CourtScene {
         case .wideSideline:
             apply(CameraDirector.wideSideline)
         }
+    }
+
+    /// Lights the arena for a chapter of the story: how full the stands are, and what's outside.
+    func light(_ l: Lighting, in arView: ARView) {
+        court.crowdLevel = l.crowd
+        court.showsSky = l.isOutdoors
+        arView.environment.background = .color(Palette.color(l.sky))
     }
 
     /// Puts the camera where `CameraDirector` says.
@@ -495,7 +504,7 @@ final class CourtScene {
         shadowMaterial.blending = .transparent(opacity: .init(floatLiteral: 0.40))
         for roster in s.rosters {
             for a in roster.athletes {
-                let rig = PlayerRig(look: SceneMapping.look(for: a, gameType: s.settings.gameType),
+                let rig = PlayerRig(look: looks[a.id] ?? SceneMapping.look(for: a, gameType: s.settings.gameType),
                                     heightM: a.heightM, style: style)
                 rig.entity.isEnabled = false
                 rig.prepareFire()
