@@ -109,7 +109,21 @@ h2{font:400 clamp(3rem,8.2vw,8rem)/.9 var(--shout);letter-spacing:-.015em;text-t
 .phone>*{width:100%;border-radius:clamp(16px,3.3vw,48px)}
 .match .phone{margin-top:clamp(28px,4vw,56px)}
 
-.classic{padding:clamp(80px,12vw,170px) 0}
+/* The gym with the lights off. */
+.story{background:#04051a;clip-path:polygon(0 5vw,100% 0,100% 100%,0 100%);margin-top:-5vw;padding:clamp(90px,13vw,190px) 0 clamp(80px,12vw,170px);position:relative}
+.story h2{font-size:clamp(2.8rem,5.4vw,5.4rem)}
+.story p{margin-top:1.3em;max-width:32em}
+.story-open{display:grid;grid-template-columns:1.6fr 1fr;gap:clamp(28px,4vw,64px);align-items:center}
+.swing{clip-path:polygon(0 0,100% 0,calc(100% - 3vw) 100%,0 100%);--out:max(var(--pad),calc(50vw - 660px + var(--pad)));margin-left:calc(var(--out)*-1);width:calc(100% + var(--out));max-width:none}
+.story-next{display:grid;grid-template-columns:1fr 1.35fr;gap:clamp(28px,5vw,80px);align-items:center;margin-top:clamp(48px,7vw,100px)}
+.story .phone{background:#262a6b}
+.lines{margin-top:1.6em}
+.lines div{display:block;padding:0 0 1.1em}
+.lines dt{font:400 1.05rem/1 var(--shout);text-transform:uppercase;letter-spacing:.03em;color:var(--pink)}
+.lines .mint dt{color:var(--mint)}
+.lines dd{font-weight:700;font-size:clamp(1.2rem,1.8vw,1.6rem);line-height:1.3;margin-top:.3em;text-wrap:balance}
+
+.classic{background:var(--navy);clip-path:polygon(0 0,100% 5vw,100% 100%,0 100%);margin-top:-5vw;position:relative;padding:clamp(100px,15vw,215px) 0 clamp(80px,12vw,170px)}
 .classic-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:clamp(28px,5vw,80px);align-items:center}
 .classic .phone{background:#262a6b}
 .classic h2{font-size:clamp(2.8rem,5.4vw,5.4rem)}
@@ -170,7 +184,7 @@ footer p:last-child{display:flex;gap:24px}
   .hero-copy{padding:0}.hero h1{padding:0 16px}
   .hero-pitch{position:relative;background:var(--navy);padding:24px var(--pad) 32px}
   .pitch-cut{display:block;position:absolute;left:0;bottom:calc(100% - 1px);width:100%;height:96px}
-  .tap-grid,.classic-grid,.match-head,.source-grid,.join-grid{grid-template-columns:minmax(0,1fr)}
+  .tap-grid,.story-open,.story-next,.classic-grid,.match-head,.source-grid,.join-grid{grid-template-columns:minmax(0,1fr)}
   .stage-wrap{order:-1;filter:drop-shadow(0 10px 0 var(--navy));margin-inline:calc(var(--pad)*-1)}
   .stage{aspect-ratio:4/3}.ring{width:34%}
   .stage .shout{font-size:16vw}.grade{font-size:9vw}
@@ -180,6 +194,7 @@ footer p:last-child{display:flex;gap:24px}
   .plays{row-gap:72px;margin-top:88px}
   .covers{grid-template-columns:1fr}.covers strong{font-size:20vw}
   .modes li{grid-template-columns:1fr}
+  .swing{width:calc(100% + var(--pad)*2)}.story-next{margin-top:0}
   .qr{display:none}
 }
 @media (prefers-reduced-motion:reduce){
