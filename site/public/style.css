@@ -56,7 +56,7 @@ h2{font:400 clamp(3rem,8.2vw,8rem)/.9 var(--shout);letter-spacing:-.015em;text-t
 
 .reel{padding:clamp(56px,9vw,130px) 0}
 .reel h2{color:var(--mint)}
-.reel-frame{position:relative;margin-top:clamp(20px,3vw,40px);aspect-ratio:16/9;background:#000;box-shadow:clamp(8px,1.2vw,18px) clamp(8px,1.2vw,18px) 0 var(--pink)}
+.reel-frame{position:relative;margin-top:clamp(20px,3vw,40px);aspect-ratio:1920/886;background:#000;box-shadow:clamp(8px,1.2vw,18px) clamp(8px,1.2vw,18px) 0 var(--pink)}
 .reel-frame video{width:100%;height:100%;object-fit:cover}
 .play{position:absolute;inset:0;width:100%;border:0;background:none;cursor:pointer;display:grid;place-items:end start;padding:clamp(14px,3vw,40px)}
 .play svg{width:clamp(76px,11vw,160px);padding:clamp(18px,2.6vw,38px);background:var(--mint);fill:var(--navy);clip-path:polygon(12% 0,100% 0,88% 100%,0 100%);transition:background .15s}
@@ -141,7 +141,7 @@ h2{font:400 clamp(3rem,8.2vw,8rem)/.9 var(--shout);letter-spacing:-.015em;text-t
 
 .ref{background:var(--pink);color:var(--navy);padding:clamp(72px,10vw,150px) 0 clamp(100px,14vw,200px)}
 .ref-frame{margin-top:clamp(28px,4vw,52px);max-width:1080px;box-shadow:clamp(8px,1.2vw,18px) clamp(8px,1.2vw,18px) 0 var(--navy)}
-.ref-frame video{width:100%;aspect-ratio:16/9;background:var(--sky)}
+.ref-frame video{width:100%;aspect-ratio:1920/886;background:var(--sky)}
 details{margin-top:48px}
 summary{font-weight:700;cursor:pointer;padding:8px 0}
 dl div{display:grid;grid-template-columns:7em 1fr;padding:.35em 0}
