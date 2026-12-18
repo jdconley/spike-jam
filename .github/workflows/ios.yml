@@ -1,9 +1,12 @@
 name: iOS
 
 on:
+  # The website deploys on its own (see site/), so a change to it alone builds no app.
   pull_request:
+    paths-ignore: ["site/**"]
   push:
     branches: [main]
+    paths-ignore: ["site/**"]
   # Running it by hand picks the group, or redistributes an already-uploaded build.
   workflow_dispatch:
     inputs:
