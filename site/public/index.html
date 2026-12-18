@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Spike Jam: arcade volleyball for iPhone and iPad</title>
-<meta name="description" content="Fast, loud arcade volleyball for iPhone and iPad. Time one tap, crater the floor, argue with the ref. Free beta on TestFlight.">
+<title>Spike Jam: volleyball but the floor breaks</title>
+<meta name="description" content="volleyball game for iPhone and iPad. hit it so hard the floor breaks, then go yell at the ref. it's free rn">
 <link rel="canonical" href="https://spikejam.com/">
 <meta name="theme-color" content="#0a0b33">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Spike Jam">
-<meta property="og:title" content="Spike Jam: arcade volleyball, no chill">
-<meta property="og:description" content="Time one tap. Crater the floor. Argue with the ref. Free beta on TestFlight.">
+<meta property="og:title" content="Spike Jam: volleyball but the floor breaks">
+<meta property="og:description" content="you can yell at the ref. it's free rn">
 <meta property="og:url" content="https://spikejam.com/">
 <meta property="og:image" content="https://spikejam.com/img/og.jpg">
 <meta property="og:image:width" content="1200">
@@ -31,11 +31,11 @@
   <a class="bar-mark" href="#top" aria-label="Spike Jam, back to top"><img src="/favicon.png" width="36" height="36" alt=""></a>
   <nav aria-label="Main">
     <a href="#reel">Reel</a>
-    <a href="#tap">Try the tap</a>
+    <a href="#tap">Try it</a>
     <a href="#match">Gameplay</a>
     <a href="https://github.com/jdconley/spike-jam">GitHub</a>
   </nav>
-  <a class="btn btn-small" href="https://testflight.apple.com/join/Z5pf5jM3">Get the beta</a>
+  <a class="btn btn-small" href="https://testflight.apple.com/join/Z5pf5jM3">Get it free</a>
 </header>
 
 <main id="main">
@@ -55,10 +55,10 @@
         <path fill="#ff477a" d="M0 72C130 90 285 62 400 14V100H0Z"/>
         <path fill="#0a0b33" d="M0 84C130 101 290 74 400 28V100H0Z"/>
       </svg>
-      <p>Arcade volleyball for iPhone and iPad. Time one tap. Crater the floor. Argue with the ref.</p>
+      <p>it's volleyball but when you hit it hard enough the floor breaks. also you can yell at the ref. iPhone and iPad, free rn</p>
       <div class="actions">
-        <a class="btn" href="https://testflight.apple.com/join/Z5pf5jM3">Play the free beta</a>
-        <a class="btn btn-ghost" href="#reel" data-play-reel>Watch the reel</a>
+        <a class="btn" href="https://testflight.apple.com/join/Z5pf5jM3">Get it free</a>
+        <a class="btn btn-ghost" href="#reel" data-play-reel>Ok show me</a>
       </div>
     </div>
   </div>
@@ -67,7 +67,7 @@
 
 <section class="reel" id="reel" aria-labelledby="reel-h">
   <div class="wrap">
-    <h2 id="reel-h">Sound on.</h2>
+    <h2 id="reel-h">Turn it up</h2>
     <div class="reel-frame">
       <video id="reel-video" playsinline preload="none" poster="/img/reel.webp" aria-label="Spike Jam sizzle reel, 32 seconds of gameplay with music">
         <source src="/video/reel-720.mp4" type="video/mp4" media="(max-width: 800px)">
@@ -75,18 +75,18 @@
       </video>
       <button class="play" type="button" aria-label="Play the reel with sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l15 9-15 9z"/></svg></button>
     </div>
-    <p class="note">32 seconds. Every shot is the real game.</p>
+    <p class="note">32 seconds. every clip is from the actual game btw</p>
   </div>
 </section>
 
 <section class="tap" id="tap" aria-labelledby="tap-h">
   <div class="wrap tap-grid">
     <div class="tap-copy">
-      <h2 id="tap-h">One tap runs the whole game.</h2>
-      <p>The ring closes on the ball. Tap when it turns green. Serve, save, set, spike and block all work like that, and your team handles the rest.</p>
-      <p>Go on, take a swing.</p>
-      <p class="tap-score" aria-live="polite"><span class="combo" id="combo">×0 combo</span> <span id="tap-msg">Tap the court<span class="keys"> or press Space</span>.</span></p>
-      <button class="text-btn" id="sound" type="button" aria-pressed="false">Turn sound on</button>
+      <h2 id="tap-h">It's literally one tap</h2>
+      <p>ring shrinks, ring goes green, you tap. that's how you serve, pass, set, hit and block. your team does all the running</p>
+      <p>bet you can't get 5 in a row</p>
+      <p class="tap-score" aria-live="polite"><span class="combo" id="combo">×0 combo</span> <span id="tap-msg">tap the court<span class="keys"> or hit space</span></span></p>
+      <button class="text-btn" id="sound" type="button" aria-pressed="false">turn sound on</button>
     </div>
     <div class="stage-wrap">
       <button class="stage" id="stage" type="button" aria-label="Tap when the ring turns green">
@@ -101,16 +101,16 @@
 
 <section class="vocab" aria-labelledby="vocab-h">
   <div class="wrap">
-    <h2 id="vocab-h">Speak fluent volleyball.</h2>
-    <p class="lede">Real slang from real gyms, taken extremely literally.</p>
+    <h2 id="vocab-h">If you play, you know</h2>
+    <p class="lede">if you don't, this is how we actually talk. the game just takes it way too literally</p>
     <div class="plays">
-      <article class="play-card w7" data-hit="0.85"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/bouncetown.webp" aria-hidden="true" tabindex="-1" src="/video/bouncetown.mp4"></video><h3 class="shout mint">Bouncetown!</h3></div><p>A spike so steep the ball hits the floor and leaves. Here it takes some floor with it.</p></article>
-      <article class="play-card w5" data-hit="0.75"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/pancake.webp" aria-hidden="true" tabindex="-1" src="/video/pancake.mp4"></video><h3 class="shout">Pancake!</h3></div><p>Hand flat on the floor, ball bounces off the back of it. Comes with butter.</p></article>
-      <article class="play-card w5" data-hit="0.8"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/campfire.webp" aria-hidden="true" tabindex="-1" src="/video/campfire.mp4"></video><h3 class="shout">Campfire!</h3></div><p>The serve drops between teammates who all thought someone else had it. Gather round.</p></article>
-      <article class="play-card w7" data-hit="1.2"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/roof.webp" aria-hidden="true" tabindex="-1" src="/video/roof.mp4"></video><h3 class="shout mint low">Roof!</h3></div><p>You blocked it straight back down. Big hands help.</p></article>
-      <article class="play-card w4" data-hit="0.95"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/ace.webp" aria-hidden="true" tabindex="-1" src="/video/ace.mp4"></video><h3 class="shout mint low">Ace!</h3></div><p>Nobody could touch your serve. Lightning could.</p></article>
-      <article class="play-card w4" data-hit="1"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/butter.webp" aria-hidden="true" tabindex="-1" src="/video/butter.mp4"></video><h3 class="shout low">Butter!</h3></div><p>A set so smooth it melts on the way up.</p></article>
-      <article class="play-card w4" data-hit="0.8"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/wipe.webp" aria-hidden="true" tabindex="-1" src="/video/wipe.mp4"></video><h3 class="shout">Wipe!</h3></div><p>Hit it off the blocker's hands and out of bounds. On purpose. Pinball rules.</p></article>
+      <article class="play-card w7" data-hit="0.85"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/bouncetown.webp" aria-hidden="true" tabindex="-1" src="/video/bouncetown.mp4"></video><h3 class="shout mint">Bouncetown!</h3></div><p>when you hit it straight down and it bounces over everybody. rip the floor</p></article>
+      <article class="play-card w5" data-hit="0.75"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/pancake.webp" aria-hidden="true" tabindex="-1" src="/video/pancake.mp4"></video><h3 class="shout">Pancake!</h3></div><p>hand flat on the floor, ball hits your hand, whole gym loses it. and yeah there's butter</p></article>
+      <article class="play-card w5" data-hit="0.8"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/campfire.webp" aria-hidden="true" tabindex="-1" src="/video/campfire.mp4"></video><h3 class="shout">Campfire!</h3></div><p>serve drops and you're all just standing around it like "i thought you had it"</p></article>
+      <article class="play-card w7" data-hit="1.2"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/roof.webp" aria-hidden="true" tabindex="-1" src="/video/roof.mp4"></video><h3 class="shout mint low">Roof!</h3></div><p>you blocked it right back in their face. you have to stare at them after, it's the rules</p></article>
+      <article class="play-card w4" data-hit="0.95"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/ace.webp" aria-hidden="true" tabindex="-1" src="/video/ace.mp4"></video><h3 class="shout mint low">Ace!</h3></div><p>nobody even touched it. you get lightning for that</p></article>
+      <article class="play-card w4" data-hit="1"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/butter.webp" aria-hidden="true" tabindex="-1" src="/video/butter.mp4"></video><h3 class="shout low">Butter!</h3></div><p>a set so good it's embarrassing if you don't get the kill</p></article>
+      <article class="play-card w4" data-hit="0.8"><div class="clip"><video data-clip muted playsinline preload="none" poster="/img/wipe.webp" aria-hidden="true" tabindex="-1" src="/video/wipe.mp4"></video><h3 class="shout">Wipe!</h3></div><p>you hit it off their hands and out. yes on purpose. yes it's your point. they will be so mad</p></article>
     </div>
   </div>
 </section>
@@ -118,8 +118,8 @@
 <section class="match" id="match" aria-labelledby="match-h">
   <div class="wrap">
     <div class="match-head">
-      <h2 id="match-h">Now the uncut version.</h2>
-      <p>The start of an Arcade match, straight off the screen. First to five wins. Every Good or Perfect tap feeds the combo.</p>
+      <h2 id="match-h">Ok here's a real match</h2>
+      <p>first 53 seconds of one, no edits. arcade goes to 5, and every good or perfect tap makes your combo go up</p>
     </div>
     <div class="phone"><video id="match-video" muted loop playsinline controls preload="none" poster="/img/match.webp" aria-label="53 seconds of unedited Arcade gameplay, silent" src="/video/match.mp4"></video></div>
   </div>
@@ -129,30 +129,30 @@
   <div class="wrap classic-grid">
     <div class="phone"><img src="/img/huddle.webp" width="1600" height="739" loading="lazy" alt="The Classic mode huddle: your team on court, each hitter labeled with their play call, Pipe, Red, Slide and Go, and a Ready button"></div>
     <div>
-      <h2 id="classic-h">Play actual volleyball, too.</h2>
-      <p>Classic is the full sport with two thumbs. All six rotations, stacked serve receive, a 5-1 or a 6-2. Between rallies you pick your player and call the offense, with the names your coach yells.</p>
+      <h2 id="classic-h">It gets way harder</h2>
+      <p>classic mode is like actual volleyball. two thumbs, all six rotations, 5-1 or 6-2, stacking on serve receive, everything. you call the plays before the serve and they're the real ones, so yes you can run a slide</p>
       <ul class="calls" aria-label="Play calls in the game">
         <li>4</li><li>Go</li><li>Hut</li><li>32</li><li>1</li><li>31</li><li>Back 1</li><li>Slide</li><li>5</li><li>Red</li><li>Pipe</li><li>Bic</li><li>D</li>
       </ul>
-      <p>Hitters on a streak catch fire. Yes, with flames.</p>
+      <p>if your hitter gets hot they catch on fire. like, fire fire</p>
     </div>
   </div>
 </section>
 
 <section class="covers" aria-labelledby="covers-h">
-  <h2 id="covers-h">Pick your game.</h2>
-  <figure><img src="/img/cover-women.webp" width="1100" height="1100" loading="lazy" alt="Poster of a women's player in a pink number 7 jersey winding up to spike"><figcaption><strong class="shout">Women's</strong><span>2.24 m net. Longer flights, longer rallies.</span></figcaption></figure>
-  <figure><img src="/img/cover-men.webp" width="1100" height="1100" loading="lazy" alt="Poster of a men's player in a pink number 7 jersey winding up to spike"><figcaption><strong class="shout">Men's</strong><span>2.43 m net. Blink and it's on the floor.</span></figcaption></figure>
+  <h2 id="covers-h">Who you got?</h2>
+  <figure><img src="/img/cover-women.webp" width="1100" height="1100" loading="lazy" alt="Poster of a women's player in a pink number 7 jersey winding up to spike"><figcaption><strong class="shout">Women's</strong><span>2.24 m net. the rallies do not end</span></figcaption></figure>
+  <figure><img src="/img/cover-men.webp" width="1100" height="1100" loading="lazy" alt="Poster of a men's player in a pink number 7 jersey winding up to spike"><figcaption><strong class="shout">Men's</strong><span>2.43 m net. good luck digging that</span></figcaption></figure>
 </section>
 
 <section class="ref" aria-labelledby="ref-h">
   <div class="wrap">
-    <h2 id="ref-h">You can argue with the ref.</h2>
-    <p class="lede">You will not win.</p>
+    <h2 id="ref-h">You can yell at the ref</h2>
+    <p class="lede">it doesn't help. do it anyway</p>
     <div class="ref-frame">
       <video id="ref-video" playsinline controls preload="none" poster="/img/argue.webp" src="/video/argue.mp4" aria-describedby="ref-script"></video>
     </div>
-    <details id="ref-script"><summary>Read the transcript</summary>
+    <details id="ref-script"><summary>read the whole fight</summary>
       <dl>
         <div><dt>Player</dt><dd>My pinky has an alibi!</dd></div>
         <div><dt>Ref</dt><dd>The call stands.</dd></div>
@@ -169,22 +169,22 @@
 
 <section class="more" aria-labelledby="more-h">
   <div class="wrap">
-    <h2 id="more-h">Also in the gym</h2>
+    <h2 id="more-h">Other stuff</h2>
     <ul class="modes">
-      <li><h3>Play Together</h3><p>Up to six a side on the same Wi-Fi, each on your own phone. Same team or across the net.</p></li>
-      <li><h3>Skills Camp</h3><p>Fifteen drills with a 3D coach: passing, serving, setting, hitting and blocking, from Basic to Pro.</p></li>
-      <li><h3>Three speeds</h3><p>Fast, Faster and Stupid Fast. That last one is the real name of the setting.</p></li>
-      <li><h3>Controllers</h3><p>Pair a gamepad and time every touch with A or the right trigger.</p></li>
+      <li><h3>Play Together</h3><p>get your whole team on the same wifi, everybody on their own phone, up to 6v6. or play against your friends and ruin some friendships</p></li>
+      <li><h3>Skills Camp</h3><p>15 drills with a coach. passing, serving, setting, hitting, blocking. zero conditioning</p></li>
+      <li><h3>Three speeds</h3><p>fast, faster and stupid fast. that's really what it's called</p></li>
+      <li><h3>Controllers</h3><p>yeah you can use one. hit A or right trigger instead of tapping</p></li>
     </ul>
   </div>
 </section>
 
 <section class="source" aria-labelledby="source-h">
   <div class="wrap source-grid">
-    <h2 id="source-h">Don't like a call? Change the code.</h2>
+    <h2 id="source-h">Ref is blind? Go fix it</h2>
     <div>
-      <p>Spike Jam is open source under the MIT license. It's Swift and RealityKit, with the rules, the rotations and the AI in a core that also builds on Linux. Nearly every sound is synthesized in code. The sneaker squeaks are real.</p>
-      <a class="btn btn-navy" href="https://github.com/jdconley/spike-jam">See it on GitHub</a>
+      <p>all the code is on GitHub and you can change whatever you want (it's open source, MIT license). it's made with Swift and RealityKit if you're into that. almost every sound is made out of code too, except the shoe squeaks. those are real shoes</p>
+      <a class="btn btn-navy" href="https://github.com/jdconley/spike-jam">See the code</a>
     </div>
   </div>
 </section>
@@ -192,14 +192,14 @@
 <section class="join" id="join" aria-labelledby="join-h">
   <div class="wrap join-grid">
     <div>
-      <h2 id="join-h">Your serve.</h2>
-      <p>Spike Jam is in free beta through Apple's TestFlight app. You need an iPhone or iPad on iOS 26 or later.</p>
+      <h2 id="join-h">Ok your turn</h2>
+      <p>it's free. it's still a beta so you get it through TestFlight, that's Apple's app for trying stuff before it's out. you need an iPhone or iPad with iOS 26 or newer</p>
       <div class="actions">
-        <a class="btn" href="https://testflight.apple.com/join/Z5pf5jM3">Join on TestFlight</a>
+        <a class="btn" href="https://testflight.apple.com/join/Z5pf5jM3">Get it on TestFlight</a>
         <a class="btn btn-ghost" href="https://github.com/jdconley/spike-jam">Star it on GitHub</a>
       </div>
     </div>
-    <a class="qr" href="https://testflight.apple.com/join/Z5pf5jM3"><img src="/img/testflight-qr.svg" width="220" height="220" loading="lazy" alt="QR code for the Spike Jam TestFlight beta"><span>Point your phone here</span></a>
+    <a class="qr" href="https://testflight.apple.com/join/Z5pf5jM3"><img src="/img/testflight-qr.svg" width="220" height="220" loading="lazy" alt="QR code for the Spike Jam TestFlight beta"><span>scan this</span></a>
   </div>
 </section>
 
@@ -208,7 +208,7 @@
 <footer>
   <div class="wrap">
     <p>Made by Conley Chaos LLC.</p>
-    <p><a href="https://github.com/jdconley/spike-jam">Source</a> <a href="https://github.com/jdconley/spike-jam/blob/main/CREDITS.md">Credits</a> <a href="https://github.com/jdconley/spike-jam/issues">Report a bug</a></p>
+    <p><a href="https://github.com/jdconley/spike-jam">Source</a> <a href="https://github.com/jdconley/spike-jam/blob/main/CREDITS.md">Credits</a> <a href="https://github.com/jdconley/spike-jam/issues">Something broke?</a></p>
   </div>
 </footer>
 </body>

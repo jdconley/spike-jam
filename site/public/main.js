@@ -107,7 +107,7 @@ function tick(t) {
     closing.style.opacity = age < 0 ? 0 : 1;
     ring.classList.toggle('hot', Math.abs(off) <= GOOD);
     if (off > GOOD + 60) {
-      if (swung && streak) { say('Late', '#fff'); streak = 0; label('It got past you. Again.'); }
+      if (swung && streak) { say('Late', '#fff'); streak = 0; label('bro you just watched it drop'); }
       start = t + REST;
     }
   }
@@ -126,7 +126,7 @@ function swing() {
     streak = 0;
     const early = off < 0;
     say(early ? 'Early' : 'Late', '#fff');
-    label(early ? 'Too soon. Wait for green.' : 'Too late. Tap as it turns green.');
+    label(early ? 'too early, wait for green' : 'late. were you asleep');
     start = performance.now() + REST + 250;
     return;
   }
@@ -134,7 +134,7 @@ function swing() {
   busy = true; streak++; best = Math.max(best, streak);
   stage.classList.add('hit');
   say(perfect ? 'Perfect' : 'Good', perfect ? '#3bff61' : '#7afae6');
-  label(streak >= 5 ? 'Okay, you belong on a real court.' : streak >= 3 ? 'You are wasted on a website. Get the beta.' : perfect ? 'Right on the green.' : 'Good. Perfect is tighter.');
+  label(streak >= 5 ? 'ok stop playing on the website and go get it' : streak >= 3 ? 'wait you\'re kinda nasty' : perfect ? 'ok that was clean' : 'good but not like, perfect good');
   word.textContent = c.text;
   c.v.muted = muted;
   c.v.currentTime = c.hit - LEAD;
@@ -160,7 +160,7 @@ stage.addEventListener('keydown', e => {
 });
 sound.addEventListener('click', () => {
   muted = !muted;
-  sound.textContent = muted ? 'Turn sound on' : 'Turn sound off';
+  sound.textContent = muted ? 'turn sound on' : 'turn sound off';
   sound.setAttribute('aria-pressed', !muted);
   // Loading inside this tap is what lets iOS play them aloud later.
   clips.forEach((c, i) => { c.v.muted = muted; if (!muted && !(busy && i === now)) c.v.load(); });
