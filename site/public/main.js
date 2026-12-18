@@ -82,7 +82,7 @@ const stage = $('#stage'), box = $('.stage-clips'), ring = $('.ring'), closing =
 const grade = $('.grade'), word = $('.shout', stage), combo = $('#combo'), msg = $('#tap-msg'), sound = $('#sound');
 const clips = CLIPS.map(([name, hit, text]) => {
   const v = document.createElement('video');
-  Object.assign(v, { src: `/video/${name}.mp4`, poster: `/img/windup-${name}.webp`, muted: true, playsInline: true, preload: 'none' });
+  Object.assign(v, { src: `/video/${name}.mp4?v=2`, poster: `/img/windup-${name}.webp?v=2`, muted: true, playsInline: true, preload: 'none' });
   // Wait on the wind-up, half a second before the hit.
   v.addEventListener('loadedmetadata', () => { v.currentTime = hit - LEAD; });
   box.append(v);
