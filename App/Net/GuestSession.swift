@@ -46,6 +46,8 @@ final class GuestSession {
     static let gone: Double = 45
 
     let identity: NetIdentity
+    /// The protocol version it plays with; tests pass another.
+    private let version: Int
     let host: NearbyHost
     /// This phone's side, picked in the lobby (teammates or opponents of the host).
     var team: TeamSide
@@ -86,8 +88,9 @@ final class GuestSession {
     @ObservationIgnored private var rejoining = false
 
     /// Joins `host` (from `LocalBrowser`, or an address for tests) on `team`, from `now`.
-    init(identity: NetIdentity, host: NearbyHost, team: TeamSide = .away, now: Double) {
+    init(identity: NetIdentity, host: NearbyHost, team: TeamSide = .away, now: Double, version: Int = Wire.version) {
         self.identity = identity
+        self.version = version
         self.host = host
         self.team = team
         lastHeard = now
@@ -169,7 +172,7 @@ final class GuestSession {
     private func take(_ r: Room) {
         room = r
         if let why = r.refused {
-            phase = .refused(why)
+            phase = .refused(VersionMismatch.reworded(why, host: r.host))
         } else if phase == .connecting {
             phase = .lobby
         }
@@ -193,12 +196,12 @@ final class GuestSession {
     }
 
     private func sendJoin() {
-        let m = LobbyMessage.join(nickname: identity.nickname, token: identity.token, team: team, version: Wire.version)
+        let m = LobbyMessage.join(nickname: identity.nickname, token: identity.token, team: team, version: version)
         connection.transport.send(m.encoded(), to: LocalTransport.hostPeer)
     }
 
     private func sendHello() {
-        guard let d = try? Wire.encode(.hello(nickname: identity.nickname, version: Wire.version)) else { return }
+        guard let d = try? Wire.encode(.hello(nickname: identity.nickname, version: version)) else { return }
         connection.transport.send(d, to: LocalTransport.hostPeer)
     }
 

@@ -149,6 +149,9 @@ outside the repo). `ExportOptions.plist` selects `app-store-connect`, destinatio
 `B222J9J7B8`, automatic signing. The Info.plist sets `ITSAppUsesNonExemptEncryption` to false, so
 TestFlight asks no export compliance question.
 
+Once a version is on the App Store, App Store Connect takes no more builds of it: raise `MARKETING_VERSION` in
+`project.yml` first. The first build of a new version waits for a full beta app review.
+
 CI does this for you. `.github/workflows/ios.yml` builds the app unsigned on every pull request and
 push to `main` and, once `Packages/SpikeCore` exists, runs its tests on macOS and in the official
 `swift` Docker image on Linux. On each push to `main` it runs `scripts/testflight.sh` with an App Store

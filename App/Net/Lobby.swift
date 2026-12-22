@@ -65,6 +65,26 @@ struct Room: Codable, Equatable, Sendable {
     }
 }
 
+/// What a guest reads when it and the host have different versions (`Wire.version`): whose is older, and
+/// where to update it. Phones on the App Store and on TestFlight play together, so it names both.
+enum VersionMismatch {
+    /// Every build up to 1.0 sent this, whichever phone was behind.
+    static let before1_1 = "That phone has another version of Spike Jam. Update both from TestFlight."
+
+    /// For a guest on version `guest` of the host called `host`, which is on another version, `version`.
+    static func message(guest: Int, host: String, version: Int) -> String {
+        guest < version
+            ? "Your Spike Jam is older than \(host)'s. Update yours in the App Store, or in TestFlight if you're a tester. Then join again."
+            : "\(host)'s Spike Jam is older than yours. They can update it in the App Store, or in TestFlight if they're a tester. Then join again."
+    }
+
+    /// Why `host` refused this phone, in today's words. A host that still says `before1_1` is on an older
+    /// build than this one, so it's the one behind.
+    static func reworded(_ why: String, host: String) -> String {
+        why == before1_1 ? message(guest: 1, host: host, version: 0) : why
+    }
+}
+
 extension Room {
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
