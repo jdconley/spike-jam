@@ -519,6 +519,8 @@ final class StoryHost {
         let dt = min(max(clock - (lastFrame ?? clock), 0), 0.1)
         lastFrame = clock
         now += dt
+        sounds.keepUp()
+        music.keepUp()
         guard let stage, let view else { return }
         if view.bounds.size != size { size = view.bounds.size }
         if !later.isEmpty {

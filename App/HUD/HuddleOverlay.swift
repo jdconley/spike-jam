@@ -23,7 +23,8 @@ struct HuddleOverlay: View {
                 .allowsHitTesting(false)
             ForEach(huddle.players) { p in
                 PlayerTag(player: p, open: huddle.ring?.athlete == p.id)
-                    .position(x: p.tagAt.x, y: p.tagAt.y - (p.me || p.takenBy != nil ? 11 : 0))
+                    .scaleEffect(layout.scale)
+                    .position(x: p.tagAt.x, y: p.tagAt.y - (p.me || p.takenBy != nil ? 11 : 0) * layout.scale)
                     .onTapGesture { model.tapCourt(at: p.body) }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
@@ -43,8 +44,7 @@ struct HuddleOverlay: View {
                 .position(x: layout.countdownRect.midX, y: layout.countdownRect.midY)
                 .allowsHitTesting(false)
             ReadyPill(ready: huddle.ready, action: model.tapReady)
-                .frame(width: layout.readyRect.width, height: layout.readyRect.height)
-                .position(x: layout.readyRect.midX, y: layout.readyRect.midY)
+                .placed(in: layout.readyRect, scale: layout.scale)
         }
         .frame(width: layout.size.width, height: layout.size.height)
         .animation(.spring(response: 0.28, dampingFraction: 0.62), value: huddle.ring?.athlete)
@@ -60,8 +60,7 @@ struct HuddleOverlay: View {
             .foregroundStyle(.white.opacity(huddle.meaning == nil ? 0.85 : 1))
             .padding(.horizontal, 14).padding(.vertical, 6)
             .background(HUDStyle.ink, in: SlashPanel())
-            .frame(maxWidth: max(x1 - x0, 0))
-            .position(x: (x0 + x1) / 2, y: HUDLayout.topBand / 2)
+            .placed(in: CGRect(x: x0, y: 0, width: max(x1 - x0, 0), height: layout.topBand), scale: layout.scale)
             .allowsHitTesting(false)
             .accessibilityIdentifier("huddle-hint")
     }

@@ -277,7 +277,7 @@ extension HUDModel {
     /// Where the ring may go: the safe area below the top bar.
     var ringBounds: CGRect {
         let l = layout.size.width > 0 ? layout : HUDLayout(size: viewSize)
-        let top = HUDLayout.topBand + 4
+        let top = l.topBand + 4
         let bottom = l.size.height - max(l.insets.bottom, HUDLayout.edge)
         return CGRect(x: l.leading, y: top, width: max(l.size.width - l.leading - l.trailing, 0), height: max(bottom - top, 0))
     }

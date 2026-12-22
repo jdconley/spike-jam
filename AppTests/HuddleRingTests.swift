@@ -296,7 +296,7 @@ import Testing
     /// below the top bar, and no two overlap.
     @Test func ringStaysOnScreen() {
         for layout in phoneLayouts {
-            let top = HUDLayout.topBand + 4
+            let top = layout.topBand + 4
             let bottom = layout.size.height - max(layout.insets.bottom, HUDLayout.edge)
             let bounds = CGRect(x: layout.leading, y: top, width: layout.size.width - layout.leading - layout.trailing,
                                 height: bottom - top)

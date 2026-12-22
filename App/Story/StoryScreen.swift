@@ -27,7 +27,7 @@ struct StoryScreen: View {
                     .accessibilityHidden(true)
                 Gloom(host: host)
                     .allowsHitTesting(false)
-                overlay(geo.size)
+                overlay(geo.size).phoneSized()
                 if host.flash > 0 {
                     Color.white.opacity(host.flash).allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -113,7 +113,8 @@ struct StoryScreen: View {
                 let again = progress.losses(selected) > 0
                 curtain.pass(again ? Curtain.Title(mission: Mission(selected)) : nil) { journey.play(selected) }
             }, freePlay: freePlay, camp: camp, together: together,
-            locker: { curtain.pass { journey.changeJersey() } }, settings: { showSettings = true }, size: size)
+            locker: { curtain.pass { journey.changeJersey() } }, settings: { showSettings = true },
+            size: CGSize(width: size.width / HUDLayout.scale(for: size), height: size.height / HUDLayout.scale(for: size)))
         case .match:
             EmptyView()
         }
@@ -400,6 +401,7 @@ private struct CardView: View {
 /// The ring, the word by it, and how it went.
 private struct SwingOverlay: View {
     let host: StoryHost
+    @Environment(\.phoneScale) private var scale
 
     var body: some View {
         ZStack {
@@ -407,7 +409,9 @@ private struct SwingOverlay: View {
                 guard let ring = host.ring else { return }
                 let inner: CGFloat = 34
                 let d = HUDModel.RingState.easedDiameter(progress: ring.progress, inner: inner, span: 120)
-                func circle(_ s: CGFloat) -> Path { Path(ellipseIn: CGRect(x: ring.center.x - s / 2, y: ring.center.y - s / 2, width: s, height: s)) }
+                // The stage's point, in here.
+                let x = ring.center.x / scale, y = ring.center.y / scale
+                func circle(_ s: CGFloat) -> Path { Path(ellipseIn: CGRect(x: x - s / 2, y: y - s / 2, width: s, height: s)) }
                 var c = ctx
                 c.opacity = ring.opacity
                 c.fill(circle(inner), with: .color(ring.perfect ? HUDStyle.perfect.opacity(0.4) : .white.opacity(0.24)))

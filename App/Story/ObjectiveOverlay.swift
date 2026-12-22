@@ -11,15 +11,16 @@ struct ObjectiveOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        let k = layout.scale, width = layout.size.width / k
+        return ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(tracker.mission.goals) { goal in
                     let stamped = tracker.stamped?.goal == goal
                     if (tracker.isResting && !quiet) || stamped { row(goal, stamped: stamped) }
                 }
             }
-            .padding(.leading, layout.leading)
-            .padding(.top, HUDLayout.topBand + HUDLayout.tipBand + 12)
+            .padding(.leading, layout.leading / k)
+            .padding(.top, (layout.topBand + layout.tipBand) / k + 12)
             if let c = tracker.callout {
                 HStack(spacing: 10) {
                     Text(c.speaker.name)
@@ -32,15 +33,15 @@ struct ObjectiveOverlay: View {
                 }
                 .padding(.leading, 6).padding(.trailing, 18).padding(.vertical, 6)
                 .background(HUDStyle.ink, in: SlashPanel())
-                .frame(maxWidth: layout.size.width * 0.66)
-                .frame(width: layout.size.width)
-                .padding(.top, HUDLayout.topBand + 4)
+                .frame(maxWidth: width * 0.66)
+                .frame(width: width)
+                .padding(.top, layout.topBand / k + 4)
                 .id(c.serial)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .accessibilityElement(children: .combine)
             }
         }
-        .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+        .placed(in: CGRect(origin: .zero, size: layout.size), scale: k, alignment: .topLeading)
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: tracker.isResting && !quiet)
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.6), value: tracker.stamped?.serial)
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: tracker.callout)

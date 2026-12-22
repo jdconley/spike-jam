@@ -609,7 +609,7 @@ final class HUDModel {
             guard let at = head(id, lift: 0.7) else { continue }
             serial += 1
             flashes.append(Flash(id: serial, text: BigPlayWords.dime, perfect: false, dime: true,
-                                 at: CGPoint(x: at.x, y: max(at.y, HUDLayout.topBand + 18)), until: f.time + Self.dimeSeconds))
+                                 at: CGPoint(x: at.x, y: max(at.y, layout.topBand + 18 * layout.scale)), until: f.time + Self.dimeSeconds))
         }
         for i in flashes.indices { flashes[i].opacity = min(1, (flashes[i].until - f.time) / (Self.flashSeconds / 2)) }
         set(\.flashes, flashes)
@@ -742,22 +742,22 @@ final class HUDModel {
     /// Where a grade stays on screen while a big play is on: where it came up, but off the word and the
     /// ball, wherever the camera has gone.
     private func clearFlashes(of ball: CGPoint?) {
-        let size = layout.size
+        let size = layout.size, k = layout.scale, half = Self.flashHalf * k
         guard size.height > 0 else { return }
         var moved = flashes
         for i in moved.indices {
             var at = moved[i].at
-            at.x = min(max(at.x, Self.flashHalf), size.width - Self.flashHalf)
-            at.y = min(max(at.y, HUDLayout.topBand + 16), size.height * Self.flashBottom)
+            at.x = min(max(at.x, half), size.width - half)
+            at.y = min(max(at.y, layout.topBand + 16 * k), size.height * Self.flashBottom)
             if let w = bigWord {
-                let box = Self.wordRect(w, size).insetBy(dx: -Self.flashHalf, dy: -14)
+                let box = Self.wordRect(w, size).insetBy(dx: -half, dy: -14 * k)
                 if box.contains(at) { at.y = w.high ? box.maxY : box.minY }
             }
-            if let ball, hypot(at.x - ball.x, at.y - ball.y) < 60 {
-                at.x = ball.x + (ball.x < size.width / 2 ? 1 : -1) * Self.flashOffset * 1.3
+            if let ball, hypot(at.x - ball.x, at.y - ball.y) < 60 * k {
+                at.x = ball.x + (ball.x < size.width / 2 ? 1 : -1) * Self.flashOffset * 1.3 * k
             }
-            at.x = min(max(at.x, Self.flashHalf), size.width - Self.flashHalf)
-            at.y = max(at.y, HUDLayout.topBand + 16)
+            at.x = min(max(at.x, half), size.width - half)
+            at.y = max(at.y, layout.topBand + 16 * k)
             moved[i].at = at
         }
         set(\.flashes, moved)
@@ -791,10 +791,12 @@ final class HUDModel {
     /// Where a grade for a touch at `p` goes: beside it, away from the middle, or on the inside when
     /// there's no room; a little lower, and below the top band.
     static func beside(_ p: CGPoint, in size: CGSize) -> CGPoint {
+        let layout = HUDLayout(size: size), k = layout.scale
+        let flashHalf = flashHalf * k, flashOffset = flashOffset * k
         let out: CGFloat = p.x < size.width / 2 ? -1 : 1
         var x = p.x + out * flashOffset
         if x < flashHalf || x > size.width - flashHalf { x = p.x - out * flashOffset }
-        return CGPoint(x: x, y: min(max(p.y + flashDrop, HUDLayout.topBand + 16), size.height * flashBottom))
+        return CGPoint(x: x, y: min(max(p.y + flashDrop * k, layout.topBand + 16 * k), size.height * flashBottom))
     }
 
     /// The active shot pill beside the top prompt, while a serve, attack, or setter dump is live.

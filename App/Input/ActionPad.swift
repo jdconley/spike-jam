@@ -79,6 +79,15 @@ final class ActionPad {
     /// A push picked a new direction (the haptic tick).
     var onDirection: (() -> Void)?
 
+    /// A tap that isn't a touch of the ball, which has its own haptic and sound.
+    enum Answer: Equatable, Sendable {
+        /// It tossed the ball up to serve.
+        case toss
+        /// One-tap play, with nothing to hit yet: the tap was felt, and that's all.
+        case early
+    }
+    var onAnswer: ((Answer) -> Void)?
+
     /// The match is paused, here or by the host: the thumbs let go without acting, and none come
     /// down until it's on again.
     var isFrozen = false {
@@ -116,14 +125,20 @@ final class ActionPad {
         cancel(t)
         guard !isFrozen else { return }
         if arcade {
-            guard let w = window(at: matchTime(time)) else { return }
+            guard let w = window(at: matchTime(time)) else {
+                onAnswer?(.early)
+                return
+            }
             if w.kind == .serve && !isTossed(w) {
                 tossed[w.id] = matchTime(time)
                 send(.press(contact: w.id), time)
+                onAnswer?(.toss)
             } else if isClose(w, time) {
                 // Buffer the leading edge of green into GOOD. PERFECT still takes precise timing.
                 let wait = max(0, actTime(w) - matchTime(time) - Tuning.goodWindow)
                 act(w, choice(w, aim: nil, action: nil, actionDown: true), at: time + wait)
+            } else {
+                onAnswer?(.early)
             }
             return
         }
@@ -142,6 +157,7 @@ final class ActionPad {
             tossed[w.id] = matchTime(time)
             tossHoldContact = w.id
             send(.press(contact: w.id), time)
+            onAnswer?(.toss)
         case .receive, .dig, .set, .block:
             if isClose(w, time) {
                 act(w, choice(w, aim: aimDirection(at: time), action: nil, actionDown: true), at: time)

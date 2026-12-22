@@ -220,15 +220,20 @@ struct RootView: View {
                     back: { curtain.pass { place = .story } },
                     startDrill: { id, gameType in start(.drill(id, gameType)) }
                 )
+                .buttonStyle(Press())
+                .phoneSized()
             case .together:
                 PlayTogetherScreen(back: { curtain.pass { place = .story } },
                                    hosted: { match = Match(mode: .network(NetMatch(host: $0, robot: launch.robot))) },
                                    joined: { match = Match(mode: .network(NetMatch(guest: $0, robot: launch.robot))) },
                                    startTab: launch.together, auto: launch.auto, loopbackPort: launch.port)
+                    .buttonStyle(Press())
+                    .phoneSized()
             case .freePlay:
                 StartScreen(play: { start($0) }, watch: { start(.autoplay) }, together: { curtain.pass { place = .together } },
                             camp: { curtain.pass { place = .camp } }, classicUnlocked: progress.classicUnlocked,
                             back: { curtain.pass { place = .story } })
+                    .phoneSized()
             }
         }
     }
