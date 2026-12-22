@@ -34,9 +34,9 @@ import Testing
             }
         }
         // A great dig's effect lays them out, and not before they've played it.
-        #expect(bigPlays == .off || m.contacts.contains { $0.isBig })
+        #expect(bigPlays == .off || (m.contacts.contains { $0.isBig } && m.dives > 30))
         // Nor does the ball skip ahead as it's played.
-        #expect(m.leap < 0.6, "\(m.leap)")
+        #expect(m.leap < 0.15, "\(m.leap)")
         // And nobody jumps there. A frame here is 1/120 s.
         #expect(m.fastest <= Reach.fastest / 120 + 0.001)
     }
@@ -51,7 +51,8 @@ import Testing
         m.play(seconds: 150)
         #expect(m.waits.count > 40)
         for gap in m.waits { #expect(gap > -0.1 && gap < 0.1) }
-        #expect(m.leap < 0.5, "\(m.leap)")
+        #expect(m.leap < 0.15, "\(m.leap)")
+        #expect(m.back < 0.05, "\(m.back)")
         #expect(m.fastest <= Reach.fastest / 120 + 0.001)
     }
 

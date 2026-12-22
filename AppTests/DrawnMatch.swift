@@ -19,7 +19,7 @@ final class DrawnMatch {
         /// How far the player is drawn from where the match has them.
         var step: Float
         var lowest: Float
-        /// It's a great dig, with its effect on.
+        /// It's a great dig, with its effect waiting to lay them out.
         var isBig = false
     }
 
@@ -40,8 +40,12 @@ final class DrawnMatch {
     private(set) var tosses: [(rise: Float, jump: Float)] = []
     /// While a ball waits for a human who's late: from its skin to the nearest palm.
     private(set) var waits: [Float] = []
-    /// The furthest a ball in play moves from one frame to the next.
+    /// The most a ball in play moves from one frame to the next beyond what its speed takes it.
     private(set) var leap: Float = 0
+    /// The furthest any ball goes back on its way from a pass, a dig or a set, on the floor.
+    private(set) var back: Float = 0
+    /// Frames a digger's laid out in.
+    private(set) var dives = 0
     private var offs: [AthleteID: SIMD3<Float>] = [:]
     let scene: CourtScene
     private let client: LocalClientLoop
@@ -69,7 +73,9 @@ final class DrawnMatch {
         var waiting: [(kind: Reach.Kind, id: AthleteID, tick: Int)] = []
         var flight: Flight?
         var toss: [SIMD3<Float>] = []
-        var last: SIMD3<Float>?
+        var last: (at: SIMD3<Float>, drawn: Double)?
+        var prior: Flight?
+        var way: (start: Double, from: SIMD3<Float>, far: Float)?
         for _ in 0..<Int(seconds * hz) where client.current.phase != .matchOver {
             let before = client.current.ball
             now += 1 / hz
@@ -103,8 +109,26 @@ final class DrawnMatch {
             }
             let drawn = SceneMapping.renderTime(prev: client.previous, cur: s, alpha: client.alpha) / Tuning.dt
             if s.phase == .rally, s.ball != nil, before != nil, let b = scene.ballPosition {
-                if let last { leap = max(leap, simd_distance(b, last)) }
-                last = b
+                let f = s.ball!, time = drawn * Tuning.dt
+                if before!.startTime != f.startTime { prior = before }
+                // The last of one that's coming down gets ahead (`BallFall`).
+                if let last, s.pending?.kind != nil || time < f.endTime - 4 * Tuning.dt {
+                    // The drawing's a tick behind: just after a touch it's still on the flight before.
+                    let old = time < f.startTime + Tuning.dt ? prior : nil
+                    let speed = max(f.velocity(at: time).length, old.map { $0.velocity(at: min(time, $0.endTime)).length } ?? 0)
+                    leap = max(leap, simd_distance(b, last.at) - speed * Float((drawn - last.drawn) * Tuning.dt))
+                }
+                last = (b, drawn)
+                if time >= f.startTime, let id = s.lastTouch, let kind = scene.reaches[id]?.kind ?? (way?.start == f.startTime ? .pass : nil),
+                   kind == .pass || kind == .set {
+                    if way?.start != f.startTime { way = (f.startTime, b, 0) }
+                    let end = f.position(at: f.endTime), to = SIMD3(end.x - way!.from.x, 0, end.z - way!.from.z)
+                    if simd_length(to) > 0.5 {
+                        let far = simd_dot(b - way!.from, simd_normalize(to))
+                        back = max(back, way!.far - far)
+                        way!.far = max(way!.far, far)
+                    }
+                }
                 if let p = s.pending, p.owner != nil, let k = p.kind, k == .receive || k == .dig || k == .set || k == .attack,
                    drawn >= Double(p.tick), let id = p.athlete, let rig = scene.rigs[id] {
                     waits.append(Reach.Kind(k)!.hands.map { simd_distance(rig.handPosition($0), b) - SceneMapping.ballRadius }.min()!)
@@ -112,6 +136,7 @@ final class DrawnMatch {
             } else {
                 last = nil
             }
+            dives += scene.rigs.values.count { $0.entity.isEnabled && $0.currentPose == .dive }
             if let b = scene.ballPosition {
                 if case .preServe = s.phase {
                     toss.append(b)
@@ -126,7 +151,7 @@ final class DrawnMatch {
                                             gaps: w.kind.hands.map { simd_distance(rig.handPosition($0), b) - SceneMapping.ballRadius },
                                             step: hypot(rig.entity.position.x - m.pos.x, rig.entity.position.z - m.pos.z),
                                             lowest: rig.entity.position.y,
-                                            isBig: w.kind == .pass && s.bigPlay.map { $0.athlete == w.id && ($0.kind == .dig || $0.kind == .pancake) } ?? false))
+                                            isBig: scene.held[w.id]?.pose == .dive && rig.currentPose != .dive))
                 }
                 waiting.removeAll { drawn >= Double($0.tick) - 0.26 }
                 if landing != nil {
