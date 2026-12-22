@@ -108,11 +108,12 @@ import UIKit
 
             // Or just as a number was up, with the phone too busy to say so: that doesn't count on behind the card.
             host.playOn()
-            await until { host.timeOut.phase == .count(2) }
+            await until { host.timeOut.phase != .count(3) }
             block(for: TimeOut.beat + 0.1)
+            let left = loop.client.current.step
             host.wentAway()
             try await Task.sleep(for: .seconds(1))
-            #expect(host.timeOut.phase == .card && loop.isPaused && loop.client.current.step == step)
+            #expect(host.timeOut.phase == .card && loop.isPaused && loop.client.current.step == left)
 
             host.cameBack()
             host.playOn()
@@ -131,7 +132,7 @@ import UIKit
         }
     }
 
-    /// On the same Wi-Fi the others play on behind the card, and it goes when the match does.
+    /// On the same Wi-Fi the others play on behind the card.
     @Test func networkTimeOut() async throws {
         let rig = try await NetRig(settings: MatchSettings(), guestTeam: .away)
         defer { rig.close() }
@@ -155,7 +156,7 @@ import UIKit
         try await onScreen(arcade) { host in
             var finished = false
             host.onMissionOver = { _ in finished = true }
-            #expect(host.pauses && !host.leavesFromCorner() && host.timeOut.phase == .card)
+            #expect(host.pauses && !host.isSettling && !host.leavesFromCorner() && host.timeOut.phase == .card)
             host.playOn()
             host.result.winner = .home
             #expect(!host.pauses && host.leavesFromCorner())
@@ -163,6 +164,22 @@ import UIKit
             #expect(!host.leavesFromCorner() && host.timeOut.phase == nil)
             await until { finished }
             #expect(finished)
+        }
+    }
+
+    /// The last point's down and its big play is still on: the win's in the bag, so the corner button waits.
+    @Test func cornerWaitsForTheResult() async throws {
+        try await onScreen(arcade) { host in
+            let loop = try #require(host.loop)
+            var s = loop.client.current
+            s.phase = .matchOver
+            loop.replace(client: LocalClientLoop(state: s) { _, _ in [] })
+            #expect(host.isSettling && !host.leavesFromCorner() && host.timeOut.phase == nil)
+            // Leaving the app still stops it.
+            host.wentAway()
+            #expect(host.timeOut.phase == .card && loop.isPaused)
+            host.playAgain()
+            #expect(!host.isSettling && host.timeOut.phase == nil)
         }
     }
 

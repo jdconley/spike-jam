@@ -728,10 +728,13 @@ final class MatchHost {
         hasTimeOuts && mode.network == nil && result.winner == nil && camp?.status.isComplete != true
     }
 
+    /// The last point's down, but the replay or big play it earned is still on, so nobody's been told.
+    var isSettling: Bool { loop?.client.current.phase == .matchOver && result.winner == nil && !net.state.over && camp == nil }
+
     /// The button in the corner was tapped: true to leave. With a match on it calls a time-out instead, and in
     /// the moment between a chapter's last point and the story it does nothing, or the chapter wouldn't count.
     func leavesFromCorner() -> Bool {
-        guard missionOver == nil else { return false }
+        guard missionOver == nil, !isSettling else { return false }
         guard canCallTimeOut else { return true }
         callTimeOut()
         return false
@@ -801,7 +804,7 @@ final class MatchHost {
     /// A gamepad's Menu button. In the huddle it's READY.
     private func menuPressed() -> Bool {
         if timeOut.phase == .card { return playOn() }
-        guard canCallTimeOut, timeOut.phase != nil || mode.isArcade || hud.huddle == nil else { return false }
+        guard canCallTimeOut, timeOut.phase != nil || !isSettling, timeOut.phase != nil || mode.isArcade || hud.huddle == nil else { return false }
         callTimeOut()
         return true
     }
@@ -872,6 +875,7 @@ final class MatchHost {
         drill.session.continuePracticing()
         camp.status = drill.session.status
         loop?.resume()
+        if loop?.isRunning == true { UIApplication.shared.isIdleTimerDisabled = true }
         freeze()
     }
 
