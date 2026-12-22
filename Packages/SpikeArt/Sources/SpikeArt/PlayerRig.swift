@@ -520,9 +520,38 @@ public final class PlayerRig {
         }
     }
 
+    /// Puts a palm `weight` of the way from where the pose has it to `target`, in the world, as far as the arm
+    /// goes: the shoulder and the elbow turn, the elbow staying out on its side. Setting a pose undoes it.
+    public func reach(_ side: Int, to target: SIMD3<Float>, weight: Float) {
+        guard weight > 0, armWobble == 0 else { return }
+        let upper = Dim.upperArm, lower = Dim.forearm + Self.palm
+        let root = shoulder[side].position
+        let now = spine.convert(position: [0, -lower, 0], from: elbow[side])
+        let bend = spine.convert(position: .zero, from: elbow[side]) - root
+        let to = simd_mix(now, spine.convert(position: target, from: nil), SIMD3(repeating: min(weight, 1))) - root
+        let length = simd_length(to)
+        guard length > 1e-3 else { return }
+        let way = to / length
+        let far = min(max(length, abs(upper - lower) + 0.06), upper + lower - 0.002)
+        // The elbow is off the line to the palm, on the side it was.
+        var out = bend - way * simd_dot(bend, way)
+        if simd_length(out) < 0.01 {
+            let aside = SIMD3<Float>(side == 0 ? 1 : -1, -0.4, 0)
+            out = aside - way * simd_dot(aside, way)
+        }
+        let along = (upper * upper - lower * lower + far * far) / (2 * far)
+        let joint = way * along + simd_normalize(out) * max(upper * upper - along * along, 0).squareRoot()
+        let turn = Self.aim(joint)
+        shoulder[side].orientation = turn
+        elbow[side].orientation = turn.inverse * Self.aim(way * far - joint)
+    }
+
+    /// The middle of the palm, down from the wrist.
+    static let palm: Float = 0.04
+
     /// Where a hand is (0 the left, 1 the right), in the world.
     public func handPosition(_ side: Int) -> SIMD3<Float> {
-        hands[side].convert(position: [0, -0.04, 0], to: nil)
+        hands[side].convert(position: [0, -Self.palm, 0], to: nil)
     }
 
     /// The top of the head, in the world.

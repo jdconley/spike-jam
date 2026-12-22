@@ -165,12 +165,12 @@ enum PoseLibrary {
             s.toePoint = 0.3 * p
 
         case .passPlatform:
-            // Low and wide, arms straight together in a platform.
-            let sink = 0.85 + 0.2 * p
-            s.spineLean = 0.5
-            s.legL = LimbSpec(upper: [0.38, -0.55 / sink, 0.75], lower: [0.16, -1, -0.12])
+            // Low and wide, arms straight together in a platform, sinking until they're under a ball at the knees.
+            s.spineLean = 0.5 + 0.25 * p
+            s.legL = LimbSpec(upper: [0.38, -0.65 + 0.4 * p, 0.75], lower: [0.16, -1, -0.12])
             s.legR = s.legL.mirrored
-            s.armL = LimbSpec(upper: [-0.4, -0.6 + 0.3 * p, 0.75], lower: [-0.4, -0.6 + 0.3 * p, 0.75])
+            // The lean tips them down too.
+            s.armL = LimbSpec(upper: [-0.4, -0.6 + 0.55 * p, 0.75], lower: [-0.4, -0.6 + 0.55 * p, 0.75])
             s.armR = s.armL.mirrored
             s.headPitch = 0.45
 

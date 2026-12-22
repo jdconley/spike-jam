@@ -37,6 +37,16 @@ final class CourtScene {
     private var strides: [AthleteID: Float] = [:]
     /// A pass or set pose held a moment after the contact, so the touch reads.
     private var holds: [AthleteID: (choice: SceneMapping.PoseChoice, until: Double)] = [:]
+    /// The touch each player is making, and the step drawn for it (`Reach`).
+    private var reaches: [AthleteID: Reach] = [:]
+    private var steps: [AthleteID: SIMD3<Float>] = [:]
+    /// How far off their place in the match each player's drawn.
+    private var offsets: [AthleteID: SIMD3<Float>] = [:]
+    /// Where each player's hands are, from their feet, as they make each touch.
+    private var touching: [AthleteID: [Reach.Kind: SIMD3<Float>]] = [:]
+    private var reaching: Set<AthleteID> = []
+    /// When a bot's serve is struck, for its toss: the line-ups' deadline it was worked out for, and the play tick.
+    private var botServe: (until: Int, tick: Int?)?
     private var lastRenderTime: Double?
     private var lastBall: SIMD3<Float>?
     private var tossOrigin: SIMD3<Float>?
@@ -189,6 +199,8 @@ final class CourtScene {
         let server = cur.lineups[cur.score.serving.rawValue].server()
         let waiting = Self.isServeWaiting(cur)
         let drawClock = (realTime ?? cur.realTime) - Tuning.dt
+        let botToss = botToss(cur, at: t)
+        updateReaches(cur, at: t)
         for (id, rig) in rigs {
             if let visible = drillCast?.visibleAthletes, !visible.contains(id) {
                 rig.entity.isEnabled = false
@@ -206,7 +218,11 @@ final class CourtScene {
             if id == server {
                 // The simulation supplies the contact height, but no jump track for a serve.
                 let since = cur.serveToss.map { drawClock - $0.toss.contactTime }
-                    ?? (cur.lastTouch == id ? cur.ball.map { t - $0.startTime } : nil)
+                    ?? (cur.lastTouch == id && !waiting ? cur.ball.map { t - $0.startTime } : nil) ?? botToss
+                if let since, since > -Tuning.tossSeconds, cur.serveToss != nil || botToss != nil {
+                    let hit = cur.ball == nil || waiting ? SceneMapping.tossContact(pos, team: id.team, game: cur.settings.gameType) : reaches[id]?.ball
+                    if let hit { expect(Reach(kind: .serve, ball: hit, time: t - since), from: id, at: t) }
+                }
                 if waiting || (rig.currentPose == .serve && (since ?? 1) < 0.32) {
                     let dt = Float(since ?? -Tuning.tossSeconds)
                     servePhase = max(0, 0.5 + dt * (dt < 0 ? 0.5 : 0.95))
@@ -227,8 +243,10 @@ final class CourtScene {
             }
 
             let override = overrides[id].flatMap { SceneMapping.lerp(before.vel, m.vel, a).length < 0.8 ? $0 : nil }
-            let target = override == nil ? SceneMapping.facingYaw(team: id.team, gait: m.gait, velocity: m.vel)
-                : SceneMapping.yaw(facing: Vec2(x: -pos.x, z: Officiating.standZ - pos.z))
+            let reach = override == nil && held[id] == nil ? reaches[id] : nil
+            let toBall = reach.flatMap { r in t - r.time > -SceneMapping.contactLead ? r.facing(id.team) : nil }
+            let target = override != nil ? SceneMapping.yaw(facing: Vec2(x: -pos.x, z: Officiating.standZ - pos.z))
+                : toBall.map(SceneMapping.yaw(facing:)) ?? SceneMapping.facingYaw(team: id.team, gait: m.gait, velocity: m.vel)
             let yaw = SceneMapping.lerpAngle(yaws[id] ?? target, target, min(1, frameDt * 12))
             yaws[id] = yaw
             rig.entity.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0])
@@ -271,15 +289,128 @@ final class CourtScene {
                 strides[id] = phase
                 choice.phase = phase
             }
-            if rig.currentPose != choice.pose || rig.currentPhase != choice.phase {
+            // Arms that were off reaching start from the pose again.
+            if rig.currentPose != choice.pose || rig.currentPhase != choice.phase || reaching.contains(id) {
                 rig.pose(choice.pose, phase: choice.phase)
             }
+            meet(reach, rig, id, at: t, lift: max(lift, 0), frameDt: frameDt)
             if rig.isOnFire != onFire.contains(id) { rig.setOnFire(onFire.contains(id)) }
             rig.flickerFire(Float(t.truncatingRemainder(dividingBy: 1000)))
         }
         // A step behind the clock, like everything drawn.
         drawBall(cur, at: t, realTime: (realTime ?? cur.realTime) - Tuning.dt, reduceMotion: reduceMotion)
         updateCoach(cur, at: t, frameDt: frameDt)
+    }
+
+    /// Who's making a touch, and where: the contact coming, corrected by where the ball left from once it's played.
+    private func updateReaches(_ cur: GameState, at t: Double) {
+        reaches = reaches.filter { !$0.value.isOver(at: t) }
+        if let r = Reach.coming(in: cur), let p = cur.pending {
+            if r.kind == .block {
+                // Whoever's up at the net may be the one to touch it.
+                for (id, m) in cur.motion where id.team == p.team && abs(m.pos.x) < 1.4 && abs(m.pos.z - r.ball.z) < 2
+                    && m.jump?.isAirborne(atTick: p.tick) == true { expect(r, from: id, at: t) }
+            } else if let id = p.athlete {
+                expect(r, from: id, at: t)
+            }
+        }
+        guard let id = cur.lastTouch, let f = cur.ball, abs(t - f.startTime) < 0.5 else { return }
+        let from = SIMD3<Float>(f.p0.x, f.p0.y, f.p0.z)
+        if var r = reaches[id], abs(r.time - f.startTime) < 0.2 {
+            if r.kind != .serve { r.ball = from }
+            r.time = f.startTime
+            r.isSure = true
+            reaches[id] = r
+        } else if serveOffset(cur) != nil {
+            expect(Reach(kind: .serve, ball: from + serveOffset(cur)!, time: f.startTime), from: id, at: t)
+        } else if let m = cur.motion[id], abs(m.pos.x) < 1.4, from.y > 1.8, abs(from.x) < 1 {
+            expect(Reach(kind: .block, ball: from, time: f.startTime), from: id, at: t)
+        }
+    }
+
+    /// One already under way only has its place and time put right. One that's news too late, as on a phone
+    /// catching up, isn't drawn: the player would jump to it.
+    private func expect(_ reach: Reach, from id: AthleteID, at t: Double) {
+        var r = reach
+        if let now = reaches[id], now.kind == r.kind, abs(now.time - r.time) < 0.5 {
+            r.known = now.known
+            r.isSure = r.isSure || now.isSure
+        } else {
+            guard t <= r.time + Tuning.dt else { return }
+            r.known = t
+        }
+        reaches[id] = r
+    }
+
+    /// The player's step to the ball and their hands on it, for `reach`; without one, back to their place.
+    private func meet(_ reach: Reach?, _ rig: PlayerRig, _ id: AthleteID, at t: Double, lift: Float, frameDt: Float) {
+        let was = offsets[id] ?? .zero
+        var offset = was * expf(-frameDt / 0.08)
+        if let reach, !reach.isOver(at: t) {
+            // Once it's played they only go back: the feet don't follow the ball, or the arms through.
+            if t <= reach.time || steps[id] == nil {
+                let turn = simd_quatf(angle: SceneMapping.yaw(facing: reach.facing(id.team)), axis: [0, 1, 0]), at = rig.entity.position
+                let palms = reach.kind.hands.map { reach.palm($0, forward: turn.act([0, 0, 1])) }
+                let hands = at + turn.act(hands(of: rig, id, touching: reach.kind))
+                steps[id] = reach.step(from: hands, to: palms.reduce(.zero, +) / Float(palms.count), at: at, lift: lift, side: id.team)
+            }
+            offset = steps[id]! * reach.weight(at: t, reach.kind.step)
+        } else {
+            steps[id] = nil
+        }
+        // Whatever comes up, nobody's drawn jumping to it.
+        let move = offset - was, most = Reach.fastest * frameDt
+        if simd_length(move) > most { offset = was + move * (most / simd_length(move)) }
+        offsets[id] = simd_length(offset) < 0.005 ? nil : offset
+        rig.entity.position += offset
+        // Its shadow stays on the floor.
+        playerShadows[id]?.position.y = (0.012 - rig.entity.position.y) / rig.scale
+
+        guard let reach, reach.isSure, !reach.isOver(at: t), reach.weight(at: t, reach.kind.arms) > 0 else {
+            reaching.remove(id)
+            return
+        }
+        let f = rig.entity.orientation.act([0, 0, 1])
+        for side in reach.kind.hands { rig.reach(side, to: reach.palm(side, forward: f), weight: reach.weight(at: t, reach.kind.arms)) }
+        reaching.insert(id)
+    }
+
+    private func hands(of rig: PlayerRig, _ id: AthleteID, touching kind: Reach.Kind) -> SIMD3<Float> {
+        if let known = touching[id]?[kind] { return known }
+        let now = (rig.currentPose, rig.currentPhase)
+        rig.pose(kind.pose.pose, phase: kind.pose.phase)
+        let hands = kind.hands.map(rig.handPosition).reduce(.zero, +) / Float(kind.hands.count)
+        rig.pose(now.0, phase: now.1)
+        let from = rig.entity.orientation.inverse.act(hands - rig.entity.position)
+        touching[id, default: [:]][kind] = from
+        return from
+    }
+
+    /// The play time since a bot's serve is struck (negative before), once it's on. The match has no toss for
+    /// it, so its tick is found by playing the line-ups forward: nothing anyone does changes it by then.
+    private func botToss(_ cur: GameState, at t: Double) -> Double? {
+        guard case .preServe(let until) = cur.phase else { return nil }
+        if botServe?.until != until {
+            var s = cur
+            var tick: Int?
+            for _ in 0..<600 {
+                _ = step(&s, inputs: [])
+                if case .preServe = s.phase { continue }
+                if s.ball != nil { tick = s.tick }
+                break
+            }
+            botServe = (until, tick)
+        }
+        guard let tick = botServe?.tick else { return nil }
+        return min(t - Double(tick) * Tuning.dt, 0)
+    }
+
+    /// How far in front of where the match has it a serve is struck, if `s`'s ball is one: where the toss was.
+    private func serveOffset(_ s: GameState) -> SIMD3<Float>? {
+        guard let f = s.ball, let id = s.lastTouch, abs(f.p0.x) > Court.halfLength - 0.5,
+              abs(f.p0.y - Tuning.serveContactHeight(s.settings.gameType)) < 1e-3 else { return nil }
+        let at = Vec2(x: f.p0.x, z: f.p0.z), toss = SceneMapping.tossSpot(at, team: id.team)
+        return [toss.x - at.x, 0, toss.z - at.z]
     }
 
     /// Renders and poses the Skills Camp Coach + optional passing target ring during isolated drills.
@@ -352,12 +483,21 @@ final class CourtScene {
             let top = SceneMapping.tossContact(m.pos, team: toss.server.team, game: cur.settings.gameType)
             let start = SIMD3(top.x, SceneMapping.handHeight(heightM), top.z)
             p = at + ((tossOrigin ?? start) - start) * (1 - u)
+        } else if let since = botToss(cur, at: t), since > -SceneMapping.botTossSeconds,
+                  let m = cur.motion[cur.lineups[cur.score.serving.rawValue].server()] {
+            let team = cur.score.serving, server = cur.lineups[team.rawValue].server()
+            p = SceneMapping.tossBall(m.pos, team: team, heightM: cur.rosters[team.rawValue][server].heightM, game: cur.settings.gameType,
+                                      pressTime: -SceneMapping.botTossSeconds, contactTime: 0, at: since)
+            let u = Float(-since / SceneMapping.botTossSeconds)
+            if let held = tossOrigin { p! += (held - SIMD3(p!.x, SceneMapping.handHeight(cur.rosters[team.rawValue][server].heightM), p!.z)) * u }
         } else if Self.isServeWaiting(cur), let rig = rigs[cur.lineups[cur.score.serving.rawValue].server()], rig.entity.isEnabled {
             // In the server's hand, waiting (for a human, until the toss).
             p = rig.handPosition(0) + [0, SceneMapping.ballRadius, 0]
             tossOrigin = p
         } else if let flight = cur.ball, let at = fall?.position(at: t) ?? SceneMapping.ballPosition(flight, at: t) {
-            p = at
+            // A serve leaves the hand where it was tossed.
+            let k = Float(1 - Curve.smooth(t, flight.startTime, flight.startTime + 0.2))
+            p = at + (k > 0 ? (serveOffset(cur) ?? .zero) * k : .zero)
             flying = t < flight.endTime
         } else if let slam {
             slamTime = t
@@ -501,6 +641,12 @@ final class CourtScene {
         yaws = [:]
         strides = [:]
         holds = [:]
+        reaches = [:]
+        steps = [:]
+        offsets = [:]
+        touching = [:]
+        reaching = []
+        botServe = nil
         lastBall = nil
         tossOrigin = nil
         lastFlight = nil

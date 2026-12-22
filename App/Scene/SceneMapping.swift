@@ -227,6 +227,9 @@ enum SceneMapping {
         Vec2(x: server.x + team.dir * 0.35, z: server.z)
     }
 
+    /// How long a bot's toss is up, in play seconds.
+    static let botTossSeconds: Double = 0.7
+
     /// The ball in a server's hand: about waist high on an athlete of `heightM`.
     static func handHeight(_ heightM: Float) -> Float { heightM * 0.58 }
 

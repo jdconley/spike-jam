@@ -11,6 +11,16 @@ import Testing
 /// a phone draws, a 120 Hz frame at a time.
 @MainActor
 final class DrawnMatch {
+    struct Contact {
+        var kind: Reach.Kind
+        var side: TeamSide
+        /// From the ball's skin to each palm that plays it, on the frame nearest the touch.
+        var gaps: [Float]
+        /// How far the player is drawn from where the match has them.
+        var step: Float
+        var lowest: Float
+    }
+
     struct Landing {
         var reason: PointReason
         var judged: SIMD3<Float>
@@ -20,7 +30,13 @@ final class DrawnMatch {
         var slammed = false
     }
 
+    private(set) var contacts: [Contact] = []
     private(set) var landings: [Landing] = []
+    /// The furthest anyone's place, against where the match has them, moves from one frame to the next.
+    private(set) var fastest: Float = 0
+    /// Each bot's serve: how far the ball goes up from the hand before it's struck, and the most it moves in a frame.
+    private(set) var tosses: [(rise: Float, jump: Float)] = []
+    private var offs: [AthleteID: SIMD3<Float>] = [:]
     let scene: CourtScene
     private let client: LocalClientLoop
 
@@ -34,7 +50,9 @@ final class DrawnMatch {
         var now = 1000.0
         _ = client.advance(to: now)
         var landing: Landing?
+        var waiting: [(kind: Reach.Kind, id: AthleteID, tick: Int)] = []
         var flight: Flight?
+        var toss: [SIMD3<Float>] = []
         for _ in 0..<Int(seconds * hz) where client.current.phase != .matchOver {
             let before = client.current.ball
             now += 1 / hz
@@ -42,6 +60,8 @@ final class DrawnMatch {
             let s = client.current
             for e in events {
                 switch e {
+                case .served(let id): waiting.append((.serve, id, s.tick))
+                case .touched(let k, let id, _): waiting.append((Reach.Kind(k)!, id, s.tick))
                 case .point(_, let reason):
                     if let f = flight ?? before {
                         let p = f.position(at: f.endTime)
@@ -52,7 +72,30 @@ final class DrawnMatch {
             }
             if s.ball != nil { flight = s.ball }
             scene.update(prev: client.previous, cur: s, alpha: client.alpha, realTime: client.realTime)
+            for (id, rig) in scene.rigs {
+                guard let m = s.motion[id], let b = client.previous.motion[id], rig.entity.isEnabled else { continue }
+                let at = SceneMapping.lerp(b.pos, m.pos, Float(client.alpha))
+                let off = rig.entity.position - [at.x, rig.entity.position.y, at.z]
+                fastest = max(fastest, simd_distance(off, offs[id] ?? off))
+                offs[id] = off
+            }
+            let drawn = SceneMapping.renderTime(prev: client.previous, cur: s, alpha: client.alpha) / Tuning.dt
             if let b = scene.ballPosition {
+                if case .preServe = s.phase {
+                    toss.append(b)
+                } else if !toss.isEmpty {
+                    let up = toss.suffix(80) + [b]
+                    tosses.append((up.map(\.y).max()! - up.map(\.y).min()!, zip(up, up.dropFirst()).map(simd_distance).max()!))
+                    toss = []
+                }
+                for w in waiting where drawn >= Double(w.tick) - 0.26 {
+                    let rig = scene.rigs[w.id]!, m = s.motion[w.id]!
+                    contacts.append(Contact(kind: w.kind, side: w.id.team,
+                                            gaps: w.kind.hands.map { simd_distance(rig.handPosition($0), b) - SceneMapping.ballRadius },
+                                            step: hypot(rig.entity.position.x - m.pos.x, rig.entity.position.z - m.pos.z),
+                                            lowest: rig.entity.position.y))
+                }
+                waiting.removeAll { drawn >= Double($0.tick) - 0.26 }
                 if landing != nil {
                     if landing!.touch == nil, b.y <= SceneMapping.ballRadius + 0.005 { landing!.touch = b }
                     if case .deadBall = s.phase { landing!.rest = b }
