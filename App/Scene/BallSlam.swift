@@ -93,8 +93,9 @@ struct BallFall: Equatable {
     /// The play time drawn as the play began, from which it gets ahead.
     let from: Double
 
-    /// How long before the landing one that doesn't slam gets ahead, in play seconds.
-    static let lead = 0.25
+    /// How long before the landing one that doesn't slam gets ahead, in play seconds: short, so that in slow
+    /// time an effect has the ball where its flight is until the last of it.
+    static let lead = 2 * Tuning.dt
 
     /// The play time drawn as tick `tick` is taken, or the first at or after `f`'s end.
     static func landTime(tick: Int?, _ f: Flight) -> Double {
