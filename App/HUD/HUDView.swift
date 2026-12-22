@@ -117,7 +117,7 @@ struct HUDView: View {
             }
             if let c = model.call {
                 CallText(text: c.text)
-                    .position(x: layout.size.width / 2, y: HUDModel.callY(under: model.bigWord, layout.size))
+                    .position(x: layout.size.width / 2, y: HUDModel.callY(under: c.word, layout.size))
                     .id(c.serial)
                     .transition(.opacity)
                     .allowsHitTesting(false)

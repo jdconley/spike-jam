@@ -190,6 +190,8 @@ final class HUDModel {
         var text: String
         var serial: Int
         var until: Double
+        /// The big play's word it's under. It stays there once the word has gone.
+        var word: BigWord?
     }
 
     /// Where the call goes in a view of `size`: under the word that's up, or where a banner's would be.
@@ -625,7 +627,9 @@ final class HUDModel {
             banner = Banner(text: held.text, hot: held.hot, serial: serial, until: f.time + 1.4)
         }
         set(\.banner, banner)
-        set(\.call, pointCall(f) ?? call.flatMap { $0.until > f.time ? $0 : nil })
+        var said = pointCall(f) ?? call.flatMap { $0.until > f.time ? $0 : nil }
+        if let bigWord { said?.word = bigWord }
+        set(\.call, said)
 
         // Where your six stand on screen, for the huddle's tags and ring.
         var spots: [AthleteID: PlayerSpot] = [:]
