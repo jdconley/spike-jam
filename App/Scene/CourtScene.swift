@@ -51,8 +51,8 @@ final class CourtScene {
     private var meeting: (athlete: AthleteID, time: Double, at: SIMD3<Float>)?
     /// The last one they made: a phone put right about when they did still has where it waited.
     private var met: (athlete: AthleteID, time: Double, at: SIMD3<Float>)?
-    /// How far a human's toss has dropped past the hand, struck late.
-    private var tossDrop: Float = 0
+    /// How far off the contact point a human's toss is, struck early or late.
+    private var tossOff = SIMD3<Float>.zero
     /// The flight on now and the one before it, each with when the ball's to be played: the drawing's a tick behind,
     /// so the ball's still on the last one as the next starts.
     private var flights: (now: (flight: Flight, until: Double?), before: (flight: Flight, until: Double?)?)?
@@ -361,7 +361,7 @@ final class CourtScene {
         guard let id = cur.lastTouch, let f = cur.ball, abs(t - f.startTime) < 0.5 else { return }
         let from = SIMD3<Float>(f.p0.x, max(f.p0.y, SceneMapping.ballRadius), f.p0.z) + struckOff(cur)
         if var r = reaches[id], abs(r.end - f.startTime) < 0.2 {
-            if r.kind != .serve { r.ball = from }
+            r.ball = from
             r.played(at: f.startTime)
             reaches[id] = r
         } else if serveOffset(cur) != nil {
@@ -464,7 +464,7 @@ final class CourtScene {
     /// How far from where the match has it `s`'s ball is struck: a serve's where it was tossed, and one played
     /// late's where it waited. The match has that one flying on until it's played, so it'd leave from past the player.
     private func struckOff(_ s: GameState) -> SIMD3<Float> {
-        if let by = serveOffset(s) { return by + [0, tossDrop, 0] }
+        if let by = serveOffset(s) { return by + tossOff }
         guard let late, let f = s.ball, late.start == f.startTime else { return .zero }
         return late.by
     }
@@ -492,16 +492,22 @@ final class CourtScene {
         guard let f = s.ball else { return nil }
         if t < f.startTime, let last = flights?.before { return SceneMapping.ballPosition(last.flight, at: t, until: last.until) }
         guard let at = fall?.position(at: t) ?? SceneMapping.ballPosition(f, at: t, until: flights?.now.until) else { return nil }
+        return at + astray(s, f, at: t)
+    }
+
+    /// How far from where the match has it on `f`, `s`'s flight, the ball's drawn at `t`.
+    func astray(_ s: GameState, _ f: Flight, at t: Double) -> SIMD3<Float> {
         // A serve's soon on its way. One played late evens out over the whole flight, short of where it's played or
         // lands: that's a throw from the hands to there, where any sooner it could go back before it goes.
         let k: Double
         if serveOffset(s) != nil {
             k = 1 - Double(Curve.smooth(t, f.startTime, f.startTime + min(0.2, f.duration * 0.6)))
         } else {
-            let end = min(f.endTime, flights?.now.until ?? f.endTime) - 3 * Tuning.dt
+            // A block may miss it.
+            let end = min(f.endTime, s.pending?.kind == .block ? f.endTime : flights?.now.until ?? f.endTime) - 3 * Tuning.dt
             k = 1 - min(max((t - f.startTime) / max(end - f.startTime, Tuning.dt), 0), 1)
         }
-        return at + struckOff(s) * Float(k)
+        return struckOff(s) * Float(k)
     }
 
     /// Off the court: back later, they start afresh.
@@ -584,19 +590,20 @@ final class CourtScene {
             let top = SceneMapping.tossContact(m.pos, team: toss.server.team, game: cur.settings.gameType)
             let start = SIMD3(top.x, SceneMapping.handHeight(heightM), top.z)
             p = at + ((tossOrigin ?? start) - start) * (1 - u)
-            tossDrop = realTime > toss.toss.contactTime ? at.y - top.y : 0
+            tossOff = p! - top
         } else if let since = botToss(cur, at: t), since > -SceneMapping.botTossSeconds,
                   let m = cur.motion[cur.lineups[cur.score.serving.rawValue].server()] {
             let team = cur.score.serving, server = cur.lineups[team.rawValue].server()
             p = SceneMapping.tossBall(m.pos, team: team, heightM: cur.rosters[team.rawValue][server].heightM, game: cur.settings.gameType,
                                       pressTime: -SceneMapping.botTossSeconds, contactTime: 0, at: since)
             let u = Float(-since / SceneMapping.botTossSeconds)
-            tossDrop = 0
+            tossOff = .zero
             if let held = tossOrigin { p! += (held - SIMD3(p!.x, SceneMapping.handHeight(cur.rosters[team.rawValue][server].heightM), p!.z)) * u }
         } else if Self.isServeWaiting(cur), let rig = rigs[cur.lineups[cur.score.serving.rawValue].server()], rig.entity.isEnabled {
             // In the server's hand, waiting (for a human, until the toss).
             p = rig.handPosition(0) + [0, SceneMapping.ballRadius, 0]
             tossOrigin = p
+            tossOff = .zero
         } else if let flight = cur.ball, let at = ballInPlay(cur, fall, at: t) {
             p = at
             flying = t < flight.endTime
@@ -751,7 +758,7 @@ final class CourtScene {
         botServe = nil
         meeting = nil
         met = nil
-        tossDrop = 0
+        tossOff = .zero
         flights = nil
         late = nil
         letGo = [:]

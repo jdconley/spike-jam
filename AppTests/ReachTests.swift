@@ -53,6 +53,9 @@ import Testing
         for gap in m.waits { #expect(gap > -0.1 && gap < 0.1) }
         #expect(m.leap < 0.15, "\(m.leap)")
         #expect(m.back < 0.05, "\(m.back)")
+        // Nor does their serve jump as it's struck, early or late.
+        #expect(m.struck.count > 3)
+        for d in m.struck { #expect(d < 0.1, "\(d)") }
         #expect(m.fastest <= Reach.fastest / 120 + 0.001)
     }
 

@@ -44,6 +44,8 @@ final class DrawnMatch {
     private(set) var leap: Float = 0
     /// The furthest any ball goes back on its way from a pass, a dig or a set, on the floor.
     private(set) var back: Float = 0
+    /// How far the ball moves on the frame each human's serve is struck.
+    private(set) var struck: [Float] = []
     /// Frames a digger's laid out in.
     private(set) var dives = 0
     private var offs: [AthleteID: SIMD3<Float>] = [:]
@@ -75,6 +77,7 @@ final class DrawnMatch {
         var toss: [SIMD3<Float>] = []
         var last: (at: SIMD3<Float>, drawn: Double)?
         var prior: Flight?
+        var tossed: SIMD3<Float>?
         var way: (start: Double, from: SIMD3<Float>, far: Float)?
         for _ in 0..<Int(seconds * hz) where client.current.phase != .matchOver {
             let before = client.current.ball
@@ -136,6 +139,8 @@ final class DrawnMatch {
             } else {
                 last = nil
             }
+            if s.ball != nil, let from = tossed, let b = scene.ballPosition { struck.append(simd_distance(from, b)) }
+            tossed = s.serveToss == nil ? nil : scene.ballPosition
             dives += scene.rigs.values.count { $0.entity.isEnabled && $0.currentPose == .dive }
             if let b = scene.ballPosition {
                 if case .preServe = s.phase {

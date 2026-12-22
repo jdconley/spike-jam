@@ -71,7 +71,7 @@ final class EffectStage {
         eye = ball
         landsAt = 0
         update(play, state)
-        touch = state.ball.map { [$0.p0.x, $0.p0.y, $0.p0.z] } ?? ball
+        touch = state.ball.map { [$0.p0.x, $0.p0.y, $0.p0.z] + scene.astray(state, $0, at: $0.startTime) } ?? ball
         landsAt = Self.landing(play, state)
     }
 
@@ -126,14 +126,15 @@ final class EffectStage {
         guard let f = flight else { return ball }
         // Found from the ball as drawn, so that it's smooth.
         let now = f.startTime + share * f.duration
-        let p = f.position(at: max(now - seconds, f.startTime))
-        return [p.x, max(p.y, SceneMapping.ballRadius), p.z]
+        let then = max(now - seconds, f.startTime), p = f.position(at: then)
+        let off = state.ball == nil ? .zero : scene?.astray(state, f, at: then) ?? .zero
+        return [p.x + off.x, max(p.y + off.y, SceneMapping.ballRadius), p.z + off.z]
     }
 
     /// How much of its flight the ball has flown.
     var share: Double {
         guard let f = flight, state.ball != nil else { return 1 }
-        let a = SIMD3<Float>(f.p0.x, f.p0.y, f.p0.z), e = f.position(at: f.endTime)
+        let a = SIMD3<Float>(f.p0.x, f.p0.y, f.p0.z) + (scene?.astray(state, f, at: f.startTime) ?? .zero), e = f.position(at: f.endTime)
         let across = SIMD2<Float>(e.x - a.x, e.z - a.z), length = simd_length_squared(across)
         guard length > 0.01 else { return min(max((state.time - f.startTime) / max(f.duration, 1e-3), 0), 1) }
         return Double(min(max(simd_dot(SIMD2<Float>(ball.x - a.x, ball.z - a.z), across) / length, 0), 1))
@@ -142,8 +143,8 @@ final class EffectStage {
     /// A point of the ball's flight, 0...1 along it.
     func along(_ share: Double) -> SIMD3<Float> {
         guard let f = flight else { return ball }
-        let p = f.position(at: f.startTime + share * f.duration)
-        return [p.x, max(p.y, SceneMapping.ballRadius), p.z]
+        let then = f.startTime + share * f.duration, p = f.position(at: then), off = scene?.astray(state, f, at: then) ?? .zero
+        return [p.x + off.x, max(p.y + off.y, SceneMapping.ballRadius), p.z + off.z]
     }
 
     func rig(_ id: AthleteID) -> PlayerRig? { scene?.rigs[id].flatMap { $0.entity.isEnabled ? $0 : nil } }
