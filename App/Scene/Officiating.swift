@@ -195,12 +195,12 @@ struct Officiating {
             case .receive: "OFF THE PASS AND OUT"
             default: "TOUCHED AND OUT"
             }
-        case .ballOut: return "OUT"
+        case .ballOut: return spot.map(Court.isIn) == true ? nil : "OUT"
         case .doubleContact: return "DOUBLE CONTACT"
         case .net: return "INTO THE NET"
         case .ballIn:
-            if error?.error == .net { return "INTO THE NET" }
-            guard let spot, Court.isIn(spot) else { return nil }
+            if error?.error == .net, reason == .attackError { return "INTO THE NET" }
+            guard let spot, Court.isIn(spot), reason == .kill || reason == .ace else { return nil }
             let inside = min(Court.halfLength - abs(spot.x), Court.halfWidth - abs(spot.z))
             return inside <= Disputes.closeToLine ? "JUST IN" : nil
         default: return nil

@@ -17,6 +17,7 @@ final class DrawnMatch {
         /// Where the ball is first drawn on the floor, and where it lies once the point is over.
         var touch: SIMD3<Float>?
         var rest: SIMD3<Float>?
+        var slammed = false
     }
 
     private(set) var landings: [Landing] = []
@@ -55,6 +56,7 @@ final class DrawnMatch {
                 if landing != nil {
                     if landing!.touch == nil, b.y <= SceneMapping.ballRadius + 0.005 { landing!.touch = b }
                     if case .deadBall = s.phase { landing!.rest = b }
+                    if scene.slam != nil { landing!.slammed = true }
                 } else if s.pending?.kind == nil, s.phase == .rally, b.y <= SceneMapping.ballRadius + 0.005 {
                     landing = Landing(reason: .kill, judged: .zero, touch: b)
                 }

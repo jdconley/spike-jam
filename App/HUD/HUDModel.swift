@@ -196,7 +196,7 @@ final class HUDModel {
 
     /// Where the call goes in a view of `size`: under the word that's up, or where a banner's would be.
     static func callY(under word: BigWord?, _ size: CGSize) -> CGFloat {
-        word.map { wordRect($0, size).maxY + 10 } ?? size.height * 0.42 + 52
+        word.map { wordRect($0, size).maxY + 22 } ?? size.height * 0.42 + 52
     }
 
     /// A big play's word, as big as it gets.
@@ -629,6 +629,11 @@ final class HUDModel {
         set(\.banner, banner)
         var said = pointCall(f) ?? call.flatMap { $0.until > f.time ? $0 : nil }
         if let bigWord { said?.word = bigWord }
+        // The huddle and an argument have the screen to themselves.
+        switch s.phase {
+        case .huddle, .dispute, .preServe: said = nil
+        default: break
+        }
         set(\.call, said)
 
         // Where your six stand on screen, for the huddle's tags and ring.
@@ -1013,7 +1018,7 @@ final class HUDModel {
             case .served, .touched: lastError = nil
             case .erred(let kind, let id, let error): lastError = (kind, id.team, error)
             case .point(let winner, let reason):
-                let landing = (lastFlight ?? f.previous.ball).map { $0.position(at: $0.endTime) }
+                let landing = (f.previous.ball ?? lastFlight).map { $0.position(at: $0.endTime) }
                 if let text = Officiating.words(winner: winner, reason: reason, error: lastError, landing: landing) {
                     serial += 1
                     out = PointCall(text: text, serial: serial, until: f.time + Self.callSeconds)
@@ -1027,7 +1032,7 @@ final class HUDModel {
     }
 
     /// How long the call stays up.
-    static let callSeconds = 1.8
+    static let callSeconds = 1.4
 
     /// KILL, ROOF, ACE and ON FIRE.
     static func banner(for e: GameEvent) -> (String, Bool)? {

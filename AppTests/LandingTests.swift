@@ -33,16 +33,22 @@ import Testing
 
     /// Whole matches, frame by frame: every ball that lands is first seen on the floor where it was judged, and
     /// is left there.
-    @Test(arguments: [(GameType.mens, Tempo.fast), (.womens, .faster), (.mens, .stupidFast)])
-    func matchesLandWhereJudged(game: GameType, tempo: Tempo) {
+    @Test(arguments: [(GameType.mens, Tempo.fast, BigPlayMode.off), (.womens, .faster, .off), (.mens, .stupidFast, .off), (.womens, .faster, .all)])
+    func matchesLandWhereJudged(game: GameType, tempo: Tempo, bigPlays: BigPlayMode) {
         var settings = MatchSettings()
         settings.gameType = game
         settings.tempo = tempo
         settings.seed = 3
+        settings.bigPlays = bigPlays
         let m = DrawnMatch(settings)
         m.play(seconds: 150)
         #expect(m.landings.count > 8)
         for l in m.landings {
+            if l.slammed {
+                // That one leaves the arena.
+                #expect(l.touch.map { simd_distance(flat($0), flat(l.judged)) < 0.05 } == true, "\(l)")
+                continue
+            }
             guard let rest = l.rest, let touch = l.touch else { Issue.record("not drawn: \(l)"); continue }
             #expect(simd_distance(flat(rest), flat(l.judged)) < 0.01, "\(l)")
             #expect(rest.y == SceneMapping.ballRadius)
@@ -109,6 +115,46 @@ import Testing
         #expect(words(.attackError, (.attack, .net), inside) == "INTO THE NET")
         #expect(words(.kill, nil, inside) == nil)
         #expect(words(.kill, nil, close) == "JUST IN")
+        #expect(words(.ace, nil, close) == "JUST IN")
+        #expect(words(.block, (.attack, .blockedStuff), close) == nil)
+        #expect(words(.handlingError, nil, close) == nil)
+        #expect(words(.handlingError, (.set, .doubleContact), inside) == "DOUBLE CONTACT")
+        // A guess at an error that a correction took back.
+        #expect(words(.kill, (.attack, .out), inside) == nil && words(.kill, (.attack, .net), inside) == nil)
+    }
+
+    /// The call goes with its time, with the huddle and with the match, and stays put under a big play's word.
+    @Test func theCallComesAndGoes() {
+        let rig = WindowRig()
+        let hud = HUDModel(human: soloHuman, ownership: rig.ownership)
+        func point() {
+            rig.s.phase = .deadBall(untilTick: 9000)
+            var before = rig.s
+            before.ball = Flight.make(from: Vec3(x: 0, y: 2, z: 0), to: Vec3(x: 5, y: 0, z: 6), duration: 0.5, startTime: rig.s.time)
+            var f = HUDModel.Frame(live: rig.s, view: rig.view)
+            f.previous = before
+            f.events = [.erred(.dig, rig.home(.z6), .shank), .point(.away, .kill)]
+            hud.update(f)
+            #expect(hud.call?.text == "OFF THE DIG AND OUT")
+        }
+        func now(_ after: Double = 0) { hud.update(.init(live: rig.s, time: rig.s.realTime + after, view: rig.view)) }
+        point()
+        now(1.3)
+        #expect(hud.call != nil)
+        now(1.5)
+        #expect(hud.call == nil)
+        for phase in [SpikeCore.Phase.huddle(untilTick: 9000), .dispute(untilTick: 9000), .preServe(untilTick: 9000)] {
+            point()
+            rig.s.phase = phase
+            now(0.1)
+            #expect(hud.call == nil, "\(phase)")
+        }
+        point()
+        hud.startOver()
+        #expect(hud.call == nil)
+        let size = CGSize(width: 667, height: 375)
+        let word = HUDModel.BigWord(text: "TOOL!", pool: .butter, tilt: 7, high: true, serial: 1)
+        #expect(HUDModel.callY(under: word, size) - 13 > HUDModel.wordRect(word, size).maxY)
     }
 
     /// Every point of real matches whose ball landed out says so on screen, and nothing that landed in does.
