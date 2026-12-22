@@ -1,6 +1,6 @@
 # App Store listing
 
-What the App Store page for Spike Jam says and shows, as entered in App Store Connect for 1.0.
+What the [App Store page for Spike Jam](https://apps.apple.com/app/id6839752535) says and shows, as entered in App Store Connect for 1.0 (released December 19, 2026).
 
 | File | Where it goes | Limit |
 | --- | --- | --- |
