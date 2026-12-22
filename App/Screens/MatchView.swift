@@ -133,7 +133,7 @@ struct MatchView: View {
                 CampOverlay(camp: camp, layout: layout)
             }
             HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, isDrill: host.mode.isDrill,
-                    pauses: host.hasTimeOuts && host.mode.network == nil, menu: menu)
+                    pauses: host.pauses, menu: { if host.leavesFromCorner() { leave() } })
             if let mission = host.mission, !host.mode.isDrill {
                 ObjectiveOverlay(tracker: mission, layout: layout,
                                  quiet: hud.bigWord != nil || (!host.mode.isArcade && hud.huddle != nil))
@@ -195,10 +195,6 @@ struct MatchView: View {
 
     nonisolated static let space = "match"
 
-    /// The button in the corner: a time-out when there's a match to lose, else straight out.
-    private func menu() {
-        if host.canCallTimeOut { host.callTimeOut() } else { leave() }
-    }
 
     private func leave() {
         host.stop()
@@ -299,6 +295,7 @@ private struct TimeOutOverlay: View {
         .padding(28)
         .background(HUDStyle.navy.opacity(0.96), in: RoundedRectangle(cornerRadius: 5))
         .overlay(alignment: .top) { Rectangle().fill(HUDStyle.pink).frame(height: 4) }
+        .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
     }
 }
@@ -726,6 +723,20 @@ final class MatchHost {
             && camp?.status.isComplete != true
     }
 
+    /// The button in the corner is a pause button, until the match is over.
+    var pauses: Bool {
+        hasTimeOuts && mode.network == nil && result.winner == nil && camp?.status.isComplete != true
+    }
+
+    /// The button in the corner was tapped: true to leave. With a match on it calls a time-out instead, and in
+    /// the moment between a chapter's last point and the story it does nothing, or the chapter wouldn't count.
+    func leavesFromCorner() -> Bool {
+        guard missionOver == nil else { return false }
+        guard canCallTimeOut else { return true }
+        callTimeOut()
+        return false
+    }
+
     /// What leaving means.
     var timeOutNote: String? {
         if let n = mode.network {
@@ -761,7 +772,9 @@ final class MatchHost {
         count(3)
         counting = Task { [weak self] in
             for n in [2, 1, 0] {
-                do { try await Task.sleep(for: .seconds(TimeOut.beat)) } catch { return }
+                try? await Task.sleep(for: .seconds(TimeOut.beat))
+                // Cancelled after it woke counts too.
+                guard !Task.isCancelled else { return }
                 self?.count(n)
             }
         }
@@ -793,8 +806,15 @@ final class MatchHost {
         return true
     }
 
+    /// The match is over, or another's on: nothing to come back to.
+    private func endTimeOut() {
+        counting?.cancel()
+        if timeOut.phase != nil { timeOut.phase = nil }
+    }
+
     /// The app left the screen.
     func wentAway() {
+        counting?.cancel()
         pause()
         if mode.network == nil { callTimeOut() }
     }
@@ -814,11 +834,16 @@ final class MatchHost {
     func pause() {
         loop?.pause()
         sounds.stop()
+        // A phone left on the bench can go to sleep.
+        if loop?.isRunning == true { UIApplication.shared.isIdleTimerDisabled = false }
         freeze()
     }
 
     func resume() {
-        if loop?.isRunning == true { sounds.start() }
+        if loop?.isRunning == true {
+            sounds.start()
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
         // What the controller did meanwhile, before its presses count again.
         controller?.sync()
         loop?.resume()
@@ -879,6 +904,7 @@ final class MatchHost {
         overSince = nil
         reportedOver = false
         result.winner = nil
+        endTimeOut()
         presentation.reset()
         bigPlays.startOver()
         hapticOnce = PlayLatch()
@@ -932,6 +958,7 @@ final class MatchHost {
         guard let scene else { return }
         if let n = mode.network {
             net.set(n.status(now: CACurrentMediaTime()))
+            if net.state.over { endTimeOut() }
             freeze()
             // The host played again: a guest's loop has the new match.
             if let g = client as? GuestClientLoop, g.matchNumber != guestMatch {
@@ -1096,6 +1123,7 @@ final class MatchHost {
             if !reportedOver, let w = s.score.winner {
                 reportedOver = true
                 result.winner = w
+                endTimeOut()
                 if let mission {
                     endMission(mission.finish(won: w == .home), after: 0.9)
                 } else if w == mode.localSide, !mode.robotPlays {
@@ -1118,7 +1146,7 @@ final class MatchHost {
 
 extension MatchHost {
     /// A breath after the last point, then on with the story.
-    private func endMission(_ o: Outcome, after seconds: Double) {
+    func endMission(_ o: Outcome, after seconds: Double) {
         missionOver = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             self?.onMissionOver(o)

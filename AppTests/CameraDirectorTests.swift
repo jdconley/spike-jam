@@ -595,7 +595,7 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
         #expect(rig.ownership.window(ContactID(raw: 77)) == nil)
     }
 
-    @Test func soundCues() {
+    @Test func soundCues() async {
         let s = GameState(settings: MatchSettings())
         let id = s.lineups[0].server()
         let cues = Sounds.cues(for: [
@@ -605,8 +605,10 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
             FeltEvent(event: .point(.home, .kill)),
         ])
         #expect(cues == [.set, .net, .floor, .whistle(.rallyEnd), .crowd(level: 0.45), .floor, .whistle(.rallyEnd), .crowd(level: 1)])
-        // The synthesized buffers build without trouble.
-        _ = Sounds()
+        // The synthesized buffers build without trouble, a moment after the first one's made.
+        let sounds = Sounds()
+        for _ in 0..<200 where !sounds.isReady { try? await Task.sleep(for: .milliseconds(50)) }
+        #expect(sounds.isReady)
     }
 
     @Test func startChoicesMakeTheSettings() {

@@ -181,6 +181,9 @@ final class Sounds {
         }
     }
 
+    /// Its cues are made.
+    var isReady: Bool { Sounds.synthesized.keys.allSatisfy { buffers[$0] != nil } }
+
     private static func make(_ samples: [String: [Float]]) {
         for (name, x) in samples { made[name] = buffer(x) }
         for name in squeakFiles { made[name] = recording(name) }
