@@ -501,9 +501,13 @@ public final class PlayerRig {
         body.position.y = -minY
     }
 
+    /// How far `compressLanding` has them down.
+    public private(set) var compression: Float = 0
+
     /// Compress around the soles on landing. Scale the grounding offset with the body
     /// so a held pose stays planted even on frames where its joints do not change.
     public func compressLanding(_ amount: Float) {
+        compression = amount
         let y = 1 - 0.14 * amount
         guard body.scale.y != y else { return }
         body.position.y *= y / body.scale.y

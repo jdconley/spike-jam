@@ -7,7 +7,7 @@ import SpikeCore
 import Testing
 @testable import SpikeJam
 
-/// What's drawn against what the match says: real matches, bot against bot, through the client loop and the scene
+/// What's drawn against what the match says: real matches, bots or a human who's often late, through the client loop and the scene
 /// a phone draws, a 120 Hz frame at a time.
 @MainActor
 final class DrawnMatch {
@@ -19,6 +19,8 @@ final class DrawnMatch {
         /// How far the player is drawn from where the match has them.
         var step: Float
         var lowest: Float
+        /// It's a great dig, with its effect on.
+        var isBig = false
     }
 
     struct Landing {
@@ -36,14 +38,28 @@ final class DrawnMatch {
     private(set) var fastest: Float = 0
     /// Each bot's serve: how far the ball goes up from the hand before it's struck, and the most it moves in a frame.
     private(set) var tosses: [(rise: Float, jump: Float)] = []
+    /// While a ball waits for a human who's late: from its skin to the nearest palm.
+    private(set) var waits: [Float] = []
+    /// The furthest a ball in play moves from one frame to the next.
+    private(set) var leap: Float = 0
     private var offs: [AthleteID: SIMD3<Float>] = [:]
     let scene: CourtScene
     private let client: LocalClientLoop
+    private let plays: BigPlayDirector?
+    private let cameras: CameraDirector
 
-    init(_ settings: MatchSettings) {
+    /// With `skill`, a human that good plays for the home side.
+    init(_ settings: MatchSettings, skill: Float? = nil) {
         let view = ARView(frame: CGRect(x: 0, y: 0, width: 400, height: 200), cameraMode: .nonAR, automaticallyConfigureSession: false)
         scene = CourtScene(arView: view)
-        client = LocalClientLoop(state: GameState(settings: settings))
+        var human = skill.map { SimHuman(id: soloHuman, team: .home, skill: $0, seed: settings.seed) }
+        client = LocalClientLoop(state: GameState(settings: settings, humans: human.map { [$0.slot] } ?? [])) { s, _ in
+            step(&s, inputs: human?.inputs(for: s) ?? [])
+        }
+        cameras = CameraDirector(ownership: HumanOwnership(human: soloHuman, side: .home))
+        plays = settings.bigPlays == .off ? nil : BigPlayDirector(pool: EffectPool())
+        plays?.attach(to: scene.root)
+        cameras.reset(to: client.current)
     }
 
     func play(seconds: Double, hz: Double = 120) {
@@ -53,6 +69,7 @@ final class DrawnMatch {
         var waiting: [(kind: Reach.Kind, id: AthleteID, tick: Int)] = []
         var flight: Flight?
         var toss: [SIMD3<Float>] = []
+        var last: SIMD3<Float>?
         for _ in 0..<Int(seconds * hz) where client.current.phase != .matchOver {
             let before = client.current.ball
             now += 1 / hz
@@ -72,6 +89,11 @@ final class DrawnMatch {
             }
             if s.ball != nil { flight = s.ball }
             scene.update(prev: client.previous, cur: s, alpha: client.alpha, realTime: client.realTime)
+            if let plays {
+                _ = cameras.frame(for: s, events: events, dt: 1 / hz) { base in
+                    plays.frame(s, realTime: client.realTime, scene: scene, base: base, localSide: .home, size: CGSize(width: 400, height: 200))
+                }
+            }
             for (id, rig) in scene.rigs {
                 guard let m = s.motion[id], let b = client.previous.motion[id], rig.entity.isEnabled else { continue }
                 let at = SceneMapping.lerp(b.pos, m.pos, Float(client.alpha))
@@ -80,6 +102,16 @@ final class DrawnMatch {
                 offs[id] = off
             }
             let drawn = SceneMapping.renderTime(prev: client.previous, cur: s, alpha: client.alpha) / Tuning.dt
+            if s.phase == .rally, s.ball != nil, before != nil, let b = scene.ballPosition {
+                if let last { leap = max(leap, simd_distance(b, last)) }
+                last = b
+                if let p = s.pending, p.owner != nil, let k = p.kind, k == .receive || k == .dig || k == .set || k == .attack,
+                   drawn >= Double(p.tick), let id = p.athlete, let rig = scene.rigs[id] {
+                    waits.append(Reach.Kind(k)!.hands.map { simd_distance(rig.handPosition($0), b) - SceneMapping.ballRadius }.min()!)
+                }
+            } else {
+                last = nil
+            }
             if let b = scene.ballPosition {
                 if case .preServe = s.phase {
                     toss.append(b)
@@ -93,7 +125,8 @@ final class DrawnMatch {
                     contacts.append(Contact(kind: w.kind, side: w.id.team,
                                             gaps: w.kind.hands.map { simd_distance(rig.handPosition($0), b) - SceneMapping.ballRadius },
                                             step: hypot(rig.entity.position.x - m.pos.x, rig.entity.position.z - m.pos.z),
-                                            lowest: rig.entity.position.y))
+                                            lowest: rig.entity.position.y,
+                                            isBig: w.kind == .pass && s.bigPlay.map { $0.athlete == w.id && ($0.kind == .dig || $0.kind == .pancake) } ?? false))
                 }
                 waiting.removeAll { drawn >= Double($0.tick) - 0.26 }
                 if landing != nil {

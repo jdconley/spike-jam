@@ -776,6 +776,7 @@ final class MatchHost {
         frame.rate = rate
         frame.confirmed = confirmed
         frame.ball = scene.isFlung ? scene.slam?.ball.spot : scene.ballPosition
+        frame.offsets = scene.offsets
         frame.wordBelow = bigPlays.effect?.wordBelow ?? false
         frame.framing = bigPlays.own.map { ScreenProjector(shot: $0, size: viewSize) }
         frame.sticks = sticks?.sticks ?? [:]

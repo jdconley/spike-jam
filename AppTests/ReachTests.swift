@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import RealityKit
 import simd
 import SpikeArt
 import SpikeCore
@@ -31,8 +33,74 @@ import Testing
                 #expect(c.step <= Reach.longest + 0.01, "\(c)")
             }
         }
+        // A great dig's effect lays them out, and not before they've played it.
+        #expect(bigPlays == .off || m.contacts.contains { $0.isBig })
+        // Nor does the ball skip ahead as it's played.
+        #expect(m.leap < 0.6, "\(m.leap)")
         // And nobody jumps there. A frame here is 1/120 s.
         #expect(m.fastest <= Reach.fastest / 120 + 0.001)
+    }
+
+    /// A human's touch that comes late: the ball waits on their hands, and leaves from there.
+    @Test(arguments: [Tempo.fast, .stupidFast]) func waitsForALateTouch(tempo: Tempo) {
+        var settings = MatchSettings()
+        settings.tempo = tempo
+        settings.seed = 5
+        settings.bigPlays = .off
+        let m = DrawnMatch(settings, skill: 0.4)
+        m.play(seconds: 150)
+        #expect(m.waits.count > 40)
+        for gap in m.waits { #expect(gap > -0.1 && gap < 0.1) }
+        #expect(m.leap < 0.5, "\(m.leap)")
+        #expect(m.fastest <= Reach.fastest / 120 + 0.001)
+    }
+
+    /// The Coach's serve isn't the passer's, though they had the ball last.
+    @Test func coachServesTheirOwn() {
+        var session = DrillSession(id: DrillID(.passing, .club), human: soloHuman, seed: 42)
+        let client = LocalClientLoop(state: session.state) { s, _ in
+            var inputs: [PlayerInput] = []
+            if let p = s.pending, p.kind == .receive, p.owner != nil, s.step == s.contactStep(p) {
+                inputs = [PlayerInput(human: soloHuman, tick: s.step, action: .tap(contact: p.id))]
+            }
+            let events = session.step(inputs: inputs)
+            s = session.state
+            return events
+        }
+        let scene = CourtScene(arView: ARView(frame: CGRect(x: 0, y: 0, width: 400, height: 200), cameraMode: .nonAR, automaticallyConfigureSession: false))
+        var now = 1000.0, after = 0
+        _ = client.advance(to: now)
+        for _ in 0..<(120 * 40) {
+            now += 1.0 / 120
+            _ = client.advance(to: now)
+            let s = client.current
+            scene.drillCast = session.status.cast
+            scene.update(prev: client.previous, cur: s, alpha: client.alpha, realTime: client.realTime)
+            guard let f = s.ball, f.p0.x > Court.halfLength - 0.5, let last = s.lastTouch, last.team == .home, let b = scene.ballPosition else { continue }
+            after += 1
+            let t = SceneMapping.renderTime(prev: client.previous, cur: s, alpha: client.alpha)
+            let place = SceneMapping.ballPosition(f, at: min(t, f.endTime))!
+            #expect(simd_distance(b, place) < 0.3)
+            #expect(scene.reaches[last]?.kind != .serve)
+        }
+        #expect(after > 60)
+    }
+
+    /// A phone that had the wrong player down for a ball, and is put right: they don't go on reaching for it.
+    @Test func correctedReachIsOff() {
+        var settings = MatchSettings()
+        settings.seed = 3
+        var s = GameState(settings: settings)
+        while !(s.pending?.kind == .set && s.pending!.tick - s.tick < 8) { _ = step(&s, inputs: []) }
+        let right = s.pending!.athlete!
+        let wrong = s.motion.keys.first { $0.team == right.team && $0 != right }!
+        var mistaken = s
+        mistaken.pending!.athlete = wrong
+        let scene = CourtScene(arView: ARView(frame: CGRect(x: 0, y: 0, width: 400, height: 200), cameraMode: .nonAR, automaticallyConfigureSession: false))
+        scene.update(prev: mistaken, cur: mistaken, alpha: 1)
+        #expect(scene.reaches[wrong] != nil && scene.reaches[right] == nil)
+        scene.update(prev: s, cur: s, alpha: 1)
+        #expect(scene.reaches[wrong] == nil && scene.reaches[right] != nil)
     }
 
     /// A pass is played from behind the ball, facing it; the rest facing the net.

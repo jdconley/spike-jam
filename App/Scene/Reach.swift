@@ -59,6 +59,9 @@ struct Reach: Equatable {
     /// The ball's middle as it's played, and when, in play time.
     var ball: SIMD3<Float>
     var time: Double
+    /// How long the ball waits on their hands: a human's touch may come late, and the ball's drawn where it
+    /// should have been played until it does.
+    var wait: Double = 0
     /// The way the ball comes in, on the floor.
     var incoming = SIMD2<Float>.zero
     /// When the touch was first known about: a player sets off for it no sooner.
@@ -74,13 +77,23 @@ struct Reach: Equatable {
     /// The fastest anyone's drawn off their place in the match, in metres a play second.
     static let fastest: Float = 14
 
+    /// When the ball leaves their hands.
+    var end: Double { time + wait }
+
     /// 0 before and after, 1 on the touch.
     func weight(at t: Double, _ over: (to: Double, from: Double)) -> Float {
-        t < time ? Float(Curve.smooth(t, max(time - over.to, known), time)) : Float(1 - Curve.smooth(t, time, time + over.from))
+        t < time ? Float(Curve.smooth(t, max(time - over.to, known), time)) : Float(1 - Curve.smooth(t, end, end + over.from))
+    }
+
+    /// It's played at `t`, sooner or later than it was to be.
+    mutating func played(at t: Double) {
+        time = min(time, t)
+        wait = t - time
+        isSure = true
     }
 
     /// Over, back in the pose.
-    func isOver(at t: Double) -> Bool { t - time > max(kind.arms.from, kind.step.from) }
+    func isOver(at t: Double) -> Bool { t - end > max(kind.arms.from, kind.step.from) }
 
     /// Where hand `side`'s palm goes for a player facing along `forward`.
     func palm(_ side: Int, forward f: SIMD3<Float>) -> SIMD3<Float> {
@@ -130,6 +143,7 @@ struct Reach: Equatable {
         // Played on a tick, by when a fast ball is a few centimetres on.
         let time = Double(p.tick) * Tuning.dt
         let at = f.position(at: time), v = f.velocity(at: time)
-        return Reach(kind: kind, ball: [at.x, at.y, at.z], time: time, incoming: [v.x, v.z], isSure: k != .block)
+        let wait = s.tick < p.tick ? 0 : Double(s.tick + 1 - p.tick) * Tuning.dt
+        return Reach(kind: kind, ball: [at.x, at.y, at.z], time: time, wait: wait, incoming: [v.x, v.z], isSure: k != .block)
     }
 }

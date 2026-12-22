@@ -404,6 +404,8 @@ final class HUDModel {
         var confirmed = true
         /// Where the ball is drawn.
         var ball: SIMD3<Float>?
+        /// How far off their place players are drawn, to reach a ball.
+        var offsets: [AthleteID: SIMD3<Float>] = [:]
         /// The big play's own view, which the camera is in or going in to: where its word is placed by.
         var framing: ScreenProjector?
         /// The big play's effect wants its word under the ball.
@@ -453,7 +455,8 @@ final class HUDModel {
             let before = f.previous.motion[id] ?? m
             let p = SceneMapping.lerp(before.pos, m.pos, a)
             let h = s.rosters[id.team.rawValue][id].heightM
-            return view.point(p, height: h + lift)
+            let off = f.offsets[id] ?? .zero
+            return view.point(Vec2(x: p.x + off.x, z: p.z + off.z), height: h + lift)
         }
         func floor(_ id: AthleteID) -> CGPoint? {
             guard let view = f.view, let m = s.motion[id] else { return nil }
