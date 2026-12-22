@@ -68,7 +68,7 @@ final class CourtScene {
 
     init(arView: ARView, style: ArtStyle = .placeholder) {
         self.style = style
-        court = CourtModel(netHeight: CourtModel.menNetHeight, style: style)
+        court = CourtModel(size: SceneMapping.courtSize, netHeight: CourtModel.menNetHeight, style: style)
         root.name = "CourtScene"
         root.addChild(court.entity)
 
@@ -368,6 +368,10 @@ final class CourtScene {
                 p = drawn.position
                 shape = drawn
             }
+        } else if let fall {
+            // The rest of the way down (the drawing is a tick behind the match), and then where it was judged.
+            p = fall.position(at: t)
+            flying = t < fall.landTime
         } else if let last = lastBall {
             // Dead ball: it lies where it came down.
             p = [last.x, SceneMapping.ballRadius, last.z]
@@ -460,10 +464,14 @@ final class CourtScene {
         slam = (p, BallSlam(spot: spot, incoming: incoming, landTime: at, high: p.kind == .bounce))
     }
 
-    /// How the ball comes down, if it's to slam.
+    /// How the ball comes down, if it's to land.
     private func fall(_ s: GameState) -> BallFall? {
-        guard let f = lastFlight, let p = s.bigPlays.newest, p.slams, s.step >= p.startStep, s.ball == nil ? slam != nil : landTick != nil else { return nil }
-        return BallFall(flight: f, landTime: BallFall.landTime(tick: landTick, f), from: s.slow.playTime(atStep: Double(p.startStep)) - Tuning.dt)
+        guard let f = lastFlight else { return nil }
+        let land = BallFall.landTime(tick: landTick, f)
+        if let p = s.bigPlays.newest, p.slams, s.step >= p.startStep, s.ball == nil ? slam != nil : landTick != nil {
+            return BallFall(flight: f, landTime: land, from: s.slow.playTime(atStep: Double(p.startStep)) - Tuning.dt)
+        }
+        return landTick == nil ? nil : BallFall(flight: f, landTime: land, from: land - BallFall.lead)
     }
 
     /// The slam's ball is drawn on the floor, or has been.

@@ -81,16 +81,20 @@ struct BallSlam: Equatable {
     }
 }
 
-/// How a ball that's about to slam is drawn coming down. What's drawn is a play tick behind the match, and as
+/// How a ball that's about to land is drawn coming down, and where it's left. What's drawn is a play tick behind the match, and as
 /// slow as time is then that's several frames, and it's a little bigger than the real ball. So it's drawn a
 /// shade ahead of its flight, and higher, by the landing: it touches the floor on the very step the match says
-/// it has, whatever part of a tick the flight ends on, and not before, and it never slides along the floor.
+/// it has, whatever part of a tick the flight ends on, and not before, and it never slides along the floor. So
+/// where it's seen to come down is where it was called in or out.
 struct BallFall: Equatable {
     let flight: Flight
     /// The play time it's drawn landing at.
     let landTime: Double
     /// The play time drawn as the play began, from which it gets ahead.
     let from: Double
+
+    /// How long before the landing one that doesn't slam gets ahead, in play seconds.
+    static let lead = 0.25
 
     /// The play time drawn as tick `tick` is taken, or the first at or after `f`'s end.
     static func landTime(tick: Int?, _ f: Flight) -> Double {
@@ -102,6 +106,9 @@ struct BallFall: Equatable {
         let k = Curve.smooth(t, max(from, flight.startTime), landTime)
         let at = min(max(t + (flight.endTime - landTime) * Double(k), flight.startTime), flight.endTime)
         let p = flight.position(at: at), floor = flight.position(at: flight.endTime).y
-        return [p.x, max(p.y + max(SceneMapping.ballRadius - floor, 0) * k, SceneMapping.ballRadius), p.z]
+        // One stopped by the net drops from there.
+        let dropped = max(0, Float(t - landTime))
+        let y = p.y + max(SceneMapping.ballRadius - floor, 0) * k + Tuning.gravity / 2 * dropped * dropped
+        return [p.x, max(y, SceneMapping.ballRadius), p.z]
     }
 }

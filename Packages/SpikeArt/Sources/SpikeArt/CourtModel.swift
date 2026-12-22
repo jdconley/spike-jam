@@ -8,8 +8,11 @@ import simd
 /// Same frame as SpikeCore: the net on x = 0, home at negative x, sidelines at z = ±4.5, y up.
 @MainActor
 public final class CourtModel {
-    public static let length: Float = 18
-    public static let width: Float = 9
+    /// Regulation size. The app passes the match's own, so the lines are where the ball is judged.
+    public static let regulation = SIMD2<Float>(18, 9)
+    /// The court's outer edges, along x and along z.
+    public let length: Float
+    public let width: Float
     /// Net heights: men 2.43 m, women 2.24 m.
     public static let menNetHeight: Float = 2.43
     public static let womenNetHeight: Float = 2.24
@@ -25,7 +28,9 @@ public final class CourtModel {
     }
     public private(set) var net = Entity()
 
-    public init(netHeight: Float = CourtModel.menNetHeight, style: ArtStyle = .placeholder) {
+    public init(size: SIMD2<Float> = CourtModel.regulation, netHeight: Float = CourtModel.menNetHeight, style: ArtStyle = .placeholder) {
+        length = size.x
+        width = size.y
         self.netHeight = netHeight
         self.style = style
         entity.name = "CourtModel"
@@ -48,13 +53,13 @@ public final class CourtModel {
 
     private func buildFloor() {
         slab([44, 0.1, 30], top: -0.012, color: style.arenaFloorColor, name: "arena")
-        if let floor = ArenaFloor.make(style: style) {
+        if let floor = ArenaFloor.make(style: style, length: length, width: width) {
             floor.name = "courtPrint"
             floor.position.y = 0.001
             entity.addChild(floor)
         }
         slab([26, 0.02, 15], top: -0.006, color: style.freeZoneColor, name: "freeZone")
-        slab([Self.length, 0.02, Self.width], top: 0, color: style.courtColor, name: "court")
+        slab([length, 0.02, width], top: 0, color: style.courtColor, name: "court")
     }
 
     private func line(_ w: Float, _ d: Float, _ x: Float, _ z: Float) {
@@ -66,16 +71,16 @@ public final class CourtModel {
 
     private func buildLines() {
         let lw = Self.lineWidth
-        let hl = Self.length / 2, hw = Self.width / 2
+        let hl = length / 2, hw = width / 2
         // Lines lie inside the court they bound.
-        line(Self.length, lw, 0, hw - lw / 2)
-        line(Self.length, lw, 0, -(hw - lw / 2))
-        line(lw, Self.width, hl - lw / 2, 0)
-        line(lw, Self.width, -(hl - lw / 2), 0)
-        line(lw, Self.width, 0, 0) // center line, under the net
+        line(length, lw, 0, hw - lw / 2)
+        line(length, lw, 0, -(hw - lw / 2))
+        line(lw, width, hl - lw / 2, 0)
+        line(lw, width, -(hl - lw / 2), 0)
+        line(lw, width, 0, 0) // center line, under the net
         for sx: Float in [-1, 1] {
             let x = sx * (Self.attackLineDistance - lw / 2)
-            line(lw, Self.width, x, 0)
+            line(lw, width, x, 0)
             // Dashed extensions beyond the sidelines: five 15 cm dashes, 20 cm apart.
             for sz: Float in [-1, 1] {
                 for i in 0..<5 { line(lw, 0.15, x, sz * (hw + 0.2 + 0.075 + Float(i) * 0.35)) }
@@ -191,7 +196,7 @@ public final class CourtModel {
         for sz: Float in [-1, 1] {
             let post = ToonModel.make(.frustum(y0: 0, y1: top + 0.1, r0: 0.06, r1: 0.06, sides: 8), color: [0.75, 0.78, 0.85],
                                       outlineWidth: style.propOutlineWidth, style: style, name: "post")
-            post.position = [0, 0, sz * (Self.width / 2 + 1)]
+            post.position = [0, 0, sz * (width / 2 + 1)]
             net.addChild(post)
             let pad = ToonModel.make(.frustum(y0: 0, y1: 1.8, r0: 0.13, r1: 0.13, sides: 8), color: Palette.cobalt,
                                      outlineWidth: style.propOutlineWidth, style: style, name: "postPad")
@@ -199,7 +204,7 @@ public final class CourtModel {
             net.addChild(pad)
             let antenna = Entity()
             antenna.name = "antenna"
-            antenna.position = [0, top - 1, sz * Self.width / 2]
+            antenna.position = [0, top - 1, sz * width / 2]
             for i in 0..<18 {
                 let red = i % 2 == 0
                 let seg = ToonModel.make(.frustum(y0: Float(i) * 0.1, y1: Float(i + 1) * 0.1, r0: 0.018, r1: 0.018, sides: 6),

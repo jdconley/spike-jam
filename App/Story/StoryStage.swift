@@ -54,7 +54,7 @@ final class StoryStage {
     init(arView: ARView, hero: Hero) {
         self.arView = arView
         let style = ArtStyle.placeholder
-        court = CourtModel(style: style)
+        court = CourtModel(size: SceneMapping.courtSize, style: style)
         ball = MatchBall.make(radius: SceneMapping.ballRadius, style: style)
         var dark = ToonMaterial.flat(Palette.navy)
         dark.blending = .transparent(opacity: .init(floatLiteral: 0.4))

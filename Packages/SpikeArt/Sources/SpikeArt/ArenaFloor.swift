@@ -7,7 +7,9 @@ import RealityKit
 /// geometry so they stay crisp at the long end of the court.
 @MainActor
 enum ArenaFloor {
-    static func make(style: ArtStyle) -> ModelEntity? {
+    /// `length` and `width` are the court's, as its lines are drawn.
+    static func make(style: ArtStyle, length: Float, width: Float) -> ModelEntity? {
+        let hl = CGFloat(length / 2), hw = CGFloat(width / 2)
         let ppm = 80
         let w = 26 * ppm, h = 15 * ppm
         guard let g = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
@@ -32,7 +34,7 @@ enum ArenaFloor {
             // The cover ribbon sweeps through each service zone, clear of the boundary.
             let accent = end == 0 ? Palette.mint : Palette.pink
             g.saveGState()
-            g.clip(to: CGRect(x: 9.05, y: -7.5, width: 3.95, height: 15))
+            g.clip(to: CGRect(x: hl + 0.05, y: -7.5, width: 13 - hl - 0.05, height: 15))
             paint(Palette.cobalt, 0.74)
             g.move(to: CGPoint(x: 13, y: -7.5))
             g.addQuadCurve(to: CGPoint(x: 9.1, y: 7.5), control: CGPoint(x: 9, y: -4))
@@ -52,8 +54,6 @@ enum ArenaFloor {
             g.restoreGState()
             paint(accent, 0.91)
             rect(-13, 7.37, 26, 0.06)
-            paint(paper, 0.65)
-            rect(-9, 4.7, 18, 0.025)
             let font = CTFontCreateWithName("AvenirNextCondensed-HeavyItalic" as CFString, 1.02, nil)
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: "SPIKE JAM", attributes: [
                 NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): Palette.cgColor(paper, alpha: 0.78)
@@ -73,9 +73,9 @@ enum ArenaFloor {
         }
 
         g.saveGState()
-        g.clip(to: CGRect(x: -9, y: -4.5, width: 18, height: 9))
+        g.clip(to: CGRect(x: -hl, y: -hw, width: 2 * hl, height: 2 * hw))
         paint(style.courtColor)
-        rect(-9, -4.5, 18, 9)
+        rect(-hl, -hw, 2 * hl, 2 * hw)
         // The crossing arcs sit below the value of every gameplay signal.
         for _ in 0..<2 {
             paint(style.freeZoneColor, 0.16)
@@ -92,7 +92,7 @@ enum ArenaFloor {
             g.rotate(by: .pi)
         }
         paint(paper, 0.075)
-        rect(-3, -4.5, 6, 9)
+        rect(-3, -hw, 6, 2 * hw)
         // Three swept seams echo the white ball on the cover and launcher icon.
         g.setStrokeColor(Palette.cgColor(paper, alpha: 0.16))
         g.setLineWidth(0.075)

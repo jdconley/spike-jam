@@ -115,6 +115,13 @@ struct HUDView: View {
                     .transition(.scale(scale: 2.2).combined(with: .opacity))
                     .allowsHitTesting(false)
             }
+            if let c = model.call {
+                CallText(text: c.text)
+                    .position(x: layout.size.width / 2, y: HUDModel.callY(under: model.bigWord, layout.size))
+                    .id(c.serial)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
             if model.warmsWords {
                 // Unseen, so that the first play's isn't the first one drawn.
                 BigWordText(word: .init(text: "BUTTER!", pool: .butter, tilt: 4, high: true, serial: 0), width: layout.size.width * 0.9)
@@ -134,6 +141,7 @@ struct HUDView: View {
         }
         .frame(width: layout.size.width, height: layout.size.height)
         .animation(.spring(response: 0.25, dampingFraction: 0.55), value: model.banner?.serial)
+        .animation(.easeOut(duration: 0.15), value: model.call?.serial)
         .animation(.spring(response: 0.26, dampingFraction: 0.5), value: model.bigWord?.serial)
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.7), value: model.bigWord?.high)
     }
@@ -299,6 +307,22 @@ private struct BannerText: View {
             .shadow(color: HUDStyle.navy, radius: 0, x: 3, y: 4)
             .shadow(color: HUDStyle.pink, radius: 0, x: 2, y: 3)
             .rotationEffect(.degrees(-6))
+    }
+}
+
+/// The referee's call, in the HUD's ink: why the point was one.
+private struct CallText: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(HUDStyle.font(17))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(HUDStyle.ink, in: Capsule())
+            .fixedSize()
+            .accessibilityIdentifier("pointCall")
     }
 }
 

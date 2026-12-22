@@ -4,6 +4,11 @@ public enum Court {
     public static let halfLength: Float = 9
     public static let halfWidth: Float = 4.5
 
+    /// Whether a ball that came down at `spot` is in. The lines are part of the court, so on one is in.
+    public static func isIn(_ spot: Vec2) -> Bool {
+        abs(spot.x) <= halfLength && abs(spot.z) <= halfWidth
+    }
+
     /// Mirrors a home-side point for `team`.
     static func mirror(_ v: Vec2, _ team: TeamSide) -> Vec2 {
         team == .home ? v : Vec2(x: -v.x, z: -v.z)
