@@ -75,7 +75,7 @@ final class GuestSession {
     }
 
     @ObservationIgnored private let inbox: PacketQueue<Int>
-    @ObservationIgnored private var connection: Connection
+    @ObservationIgnored private(set) var connection: Connection
     @ObservationIgnored private var generation = 1
     /// The connection the current predicting client is on.
     @ObservationIgnored private var loopGeneration: Int?

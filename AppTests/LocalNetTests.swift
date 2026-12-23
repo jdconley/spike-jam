@@ -13,7 +13,8 @@ final class SimBox {
 
 /// A hosting phone and a guest phone in one process, over real `LocalTransport`s on 127.0.0.1.
 /// Time is virtual, a display frame (1/120 s) at a step, with a moment of real time between
-/// frames for the packets to cross the loopback; so a minute of play takes seconds.
+/// frames for the packets to cross the loopback; so a minute of play takes seconds. When packets
+/// are held up (a busy Mac), virtual time slows down for them.
 @MainActor
 final class NetRig {
     static let frame = 1.0 / 120
@@ -25,6 +26,8 @@ final class NetRig {
     var hostPaused = false
     var hostSim: SimBox?
     var guestSims: [HumanID: SimBox] = [:]
+    /// Packets each phone had received, and when it last had one.
+    private var hostHeard = (count: -1, at: 0.0), guestHeard = (count: -1, at: 0.0)
 
     init(settings: MatchSettings, guestTeam: TeamSide, hostTeam: TeamSide = .home, guestPick: Pick = .ball,
          versions: (guest: Int, host: Int) = (Wire.version, Wire.version)) async throws {
@@ -64,7 +67,18 @@ final class NetRig {
             if let hostLoop { _ = hostLoop.advance(to: now) } else { host.pump(now: now) }
         }
         _ = guest.loop.advance(to: now)
-        try? await Task.sleep(for: .microseconds(400))
+        try? await Task.sleep(for: packetsAreLate ? .milliseconds(25) : .microseconds(400))
+    }
+
+    /// The phones send to each other at least every 0.25 s, so one that has heard nothing for 0.4 s is
+    /// owed a packet. A second of play is about 0.2 s here: at that speed a short hold-up on the loopback
+    /// would look like a phone that went away.
+    private var packetsAreLate: Bool {
+        let phone = guest.connection.transport, h = host.local.received, g = phone.received
+        let apart = hostPaused || phone.state == .closed
+        if apart || h != hostHeard.count { hostHeard = (h, now) }
+        if apart || g != guestHeard.count { guestHeard = (g, now) }
+        return now - min(hostHeard.at, guestHeard.at) > 0.4
     }
 
     func run(seconds: Double) async {
@@ -141,7 +155,8 @@ final class Locked: @unchecked Sendable {
     /// Review Focus 4: the guest's Wi-Fi drops for 2 s. The host's AI takes over within a second;
     /// on a new connection the guest is the same human on the same team, its pick back to the
     /// ball, and it picks again at the next huddle.
-    @Test func rejoin() async throws {
+    /// The same when the host's network stalls as the guest comes back.
+    @Test(arguments: [0, 0.7]) func rejoin(stall: Double) async throws {
         var settings = MatchSettings()
         settings.seed = 4
         let pick = Pick.athlete(AthleteID(team: .home, index: 2))
@@ -164,6 +179,13 @@ final class Locked: @unchecked Sendable {
         await rig.run(seconds: 0.8)
 
         rig.guest.reconnect(now: rig.now)
+        if stall > 0 {
+            let receive = rig.host.local.onReceive, stalled = Locked(0)
+            rig.host.local.onReceive = { d, peer in
+                if stalled.value == 0 { stalled.add(); Thread.sleep(forTimeInterval: stall) }
+                receive?(d, peer)
+            }
+        }
         #expect(await rig.run(until: 3) { rig.guestClient !== firstClient && rig.guestClient?.snapshotStep != nil })
         #expect(rig.guestClient?.human == h)
         let slot = try #require(rig.server.state.human(h))
