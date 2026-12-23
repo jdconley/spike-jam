@@ -185,6 +185,20 @@ final class HUDModel {
         var until: Double
     }
 
+    /// The referee's call, small under the point's word.
+    struct PointCall: Equatable {
+        var text: String
+        var serial: Int
+        var until: Double
+        /// The big play's word it's under. It stays there once the word has gone.
+        var word: BigWord?
+    }
+
+    /// Where the call goes in a view of `size`: under the word that's up, or where a banner's would be.
+    static func callY(under word: BigWord?, _ size: CGSize) -> CGFloat {
+        word.map { wordRect($0, size).maxY + 22 } ?? size.height * 0.42 + 52
+    }
+
     /// A big play's word, as big as it gets.
     struct BigWord: Equatable {
         var text: String
@@ -314,6 +328,8 @@ final class HUDModel {
     var followsBall = false
     var score = ScoreLine()
     var banner: Banner?
+    /// Why the last point was one, when the ball's landing alone doesn't say (`Officiating.words`).
+    var call: PointCall?
     var bigWord: BigWord?
     /// The first frames of a match.
     private(set) var warmsWords = true
@@ -348,6 +364,9 @@ final class HUDModel {
     @ObservationIgnored private var frames = 0
     /// A banner waiting for the word to go.
     @ObservationIgnored private var heldBanner: (text: String, hot: Bool)?
+    /// The newest flight and the rally's last error, for the call.
+    @ObservationIgnored private var lastFlight: Flight?
+    @ObservationIgnored private var lastError: (kind: TouchKind, team: TeamSide, error: TouchError)?
     /// Calls and picks tapped but not yet in the state, so the ring shows them at once.
     @ObservationIgnored var pendingCalls: [AthleteID: PlayCall] = [:]
     @ObservationIgnored var pendingPick: Pick?
@@ -608,6 +627,14 @@ final class HUDModel {
             banner = Banner(text: held.text, hot: held.hot, serial: serial, until: f.time + 1.4)
         }
         set(\.banner, banner)
+        var said = pointCall(f) ?? call.flatMap { $0.until > f.time ? $0 : nil }
+        if let bigWord { said?.word = bigWord }
+        // The huddle and an argument have the screen to themselves.
+        switch s.phase {
+        case .huddle, .dispute, .preServe: said = nil
+        default: break
+        }
+        set(\.call, said)
 
         // Where your six stand on screen, for the huddle's tags and ring.
         var spots: [AthleteID: PlayerSpot] = [:]
@@ -635,6 +662,9 @@ final class HUDModel {
         tapNow = false
         readyTapped = false
         set(\.banner, nil)
+        set(\.call, nil)
+        lastFlight = nil
+        lastError = nil
         set(\.bigWord, nil)
         wordPlay = nil
         heldBanner = nil
@@ -979,6 +1009,30 @@ final class HUDModel {
         case .miss: "MISS"
         }
     }
+
+    /// The call for a point of this frame.
+    private func pointCall(_ f: Frame) -> PointCall? {
+        var out: PointCall?
+        for e in f.events {
+            switch e {
+            case .served, .touched: lastError = nil
+            case .erred(let kind, let id, let error): lastError = (kind, id.team, error)
+            case .point(let winner, let reason):
+                let landing = (f.previous.ball ?? lastFlight).map { $0.position(at: $0.endTime) }
+                if let text = Officiating.words(winner: winner, reason: reason, error: lastError, landing: landing) {
+                    serial += 1
+                    out = PointCall(text: text, serial: serial, until: f.time + Self.callSeconds)
+                }
+                lastError = nil
+            default: break
+            }
+        }
+        if let b = f.live.ball { lastFlight = b }
+        return out
+    }
+
+    /// How long the call stays up.
+    static let callSeconds = 1.4
 
     /// KILL, ROOF, ACE and ON FIRE.
     static func banner(for e: GameEvent) -> (String, Bool)? {

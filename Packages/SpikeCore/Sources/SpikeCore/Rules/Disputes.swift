@@ -86,7 +86,7 @@ public struct Disputes: Codable, Equatable, Sendable {
         if intoNet { return .net }
         guard let l = landing, l.y < 0.5 else { return nil }
         let outLong = abs(l.x) - Court.halfLength, outWide = abs(l.z) - Court.halfWidth
-        let out = outLong > 0 || outWide > 0
+        let out = !Court.isIn(l.xz)
         // A kill or an ace that lands out came off a player (a tool, a shank).
         if out && (reason == .kill || reason == .ace) { return .touched }
         let nearest = out ? max(outLong, outWide) : min(-outLong, -outWide)

@@ -34,6 +34,9 @@ enum SceneMapping {
         }
     }
 
+    /// The court's length and width: the ones the match judges by.
+    static let courtSize = SIMD2<Float>(2 * Court.halfLength, 2 * Court.halfWidth)
+
     /// The net height for the match's game type.
     static func netHeight(_ settings: MatchSettings) -> Float { settings.gameType.netHeight }
 

@@ -181,6 +181,32 @@ struct Officiating {
         return Call(winner: winner, fault: .ballIn(side(winner.other)), bySecond: false, verdict: .in)
     }
 
+    /// The call in words, for the screen: what the ball came off when it landed out and still scored, which error
+    /// it was, or that a close one was in. nil when the ball coming down in the court says it all.
+    static func words(winner: TeamSide, reason: PointReason, error: (kind: TouchKind, team: TeamSide, error: TouchError)?,
+                      landing: Vec3?) -> String? {
+        let spot = landing?.xz
+        switch call(winner: winner, reason: reason, error: error, landing: spot).fault {
+        case .ballTouched:
+            guard let spot, !Court.isIn(spot) else { return nil }
+            return switch error?.kind {
+            case .block: "OFF THE BLOCK AND OUT"
+            case .dig: "OFF THE DIG AND OUT"
+            case .receive: "OFF THE PASS AND OUT"
+            default: "TOUCHED AND OUT"
+            }
+        case .ballOut: return spot.map(Court.isIn) == true ? nil : "OUT"
+        case .doubleContact: return "DOUBLE CONTACT"
+        case .net: return "INTO THE NET"
+        case .ballIn:
+            if error?.error == .net, reason == .attackError { return "INTO THE NET" }
+            guard let spot, Court.isIn(spot), reason == .kill || reason == .ace else { return nil }
+            let inside = min(Court.halfLength - abs(spot.x), Court.halfWidth - abs(spot.z))
+            return inside <= Disputes.closeToLine ? "JUST IN" : nil
+        default: return nil
+        }
+    }
+
     /// A line judge's flag for a ball coming down at `landing`, or nil when it isn't theirs: in,
     /// within a metre inside their end line or sideline; out or touched, past one of them.
     static func lineSignal(_ judge: Official, verdict: Verdict, landing: Vec2) -> Signal? {

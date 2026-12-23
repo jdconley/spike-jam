@@ -120,3 +120,41 @@ func flightsClearTheNet(game: GameType) {
     #expect(Court.attackPoint(.z2, team: .home) == Vec3(x: -1.1, y: 3.15, z: 3.5))
     #expect(Court.attackPoint(.z4, team: .away) == Vec3(x: 1.1, y: 3.15, z: 3.5))
 }
+
+@Suite struct LandingTests {
+    /// The lines are in.
+    @Test func linesAreIn() {
+        for (x, z) in [(Float(9), Float(0)), (-9, 0), (0, 4.5), (0, -4.5), (9, 4.5)] { #expect(Court.isIn(Vec2(x: x, z: z))) }
+        for (x, z) in [(Float(9.01), Float(0)), (-9.01, 0), (0, 4.51), (0, -4.51)] { #expect(!Court.isIn(Vec2(x: x, z: z))) }
+    }
+
+    /// Whole matches: who gets the point is what the ball did. One that lands out goes against whoever touched it
+    /// last, one that lands in against the side it landed on.
+    @Test(arguments: [GameType.mens, .womens]) func pointsFollowTheBall(game: GameType) {
+        var outs = 0, ins = 0
+        for seed in UInt64(1)...12 {
+            var settings = MatchSettings()
+            settings.seed = seed
+            settings.gameType = game
+            var s = GameState(settings: settings)
+            var ball: Flight?
+            for _ in 0..<120_000 where s.phase != .matchOver {
+                if s.ball != nil { ball = s.ball }
+                let last = s.lastTouch
+                for case .point(let winner, _) in step(&s, inputs: []) {
+                    let end = ball!.position(at: ball!.endTime)
+                    // Into the net isn't a landing.
+                    guard end.y < 0.5 else { continue }
+                    if Court.isIn(end.xz) {
+                        ins += 1
+                        #expect(end.x * winner.dir > 0, "seed \(seed): in at \(end), won by \(winner)")
+                    } else {
+                        outs += 1
+                        #expect(last?.team == winner.other, "seed \(seed): out at \(end), won by \(winner)")
+                    }
+                }
+            }
+        }
+        #expect(outs > 50 && ins > 50)
+    }
+}
