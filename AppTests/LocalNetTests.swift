@@ -26,15 +26,17 @@ final class NetRig {
     var hostSim: SimBox?
     var guestSims: [HumanID: SimBox] = [:]
 
-    init(settings: MatchSettings, guestTeam: TeamSide, hostTeam: TeamSide = .home, guestPick: Pick = .ball) async throws {
-        host = HostSession(identity: NetIdentity(nickname: "Pancake Otter", token: 1), settings: settings, advertise: false)
+    init(settings: MatchSettings, guestTeam: TeamSide, hostTeam: TeamSide = .home, guestPick: Pick = .ball,
+         versions: (guest: Int, host: Int) = (Wire.version, Wire.version)) async throws {
+        host = HostSession(identity: NetIdentity(nickname: "Pancake Otter", token: 1), settings: settings, advertise: false,
+                           version: versions.host)
         host.hostTeam = hostTeam
         let deadline = Date().addingTimeInterval(5)
         while host.port == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
         let port = try #require(host.port.flatMap { NWEndpoint.Port(rawValue: $0) })
         guest = GuestSession(identity: NetIdentity(nickname: "Kong Koala", token: 2),
                              host: NearbyHost(name: "Pancake Otter", endpoint: .hostPort(host: "127.0.0.1", port: port)),
-                             team: guestTeam, now: now)
+                             team: guestTeam, now: now, version: versions.guest)
         guest.onLoop = { [unowned self] loop in
             let sim = self.guestSims[loop.human] ?? SimBox(SimHuman(id: loop.human, team: guestTeam, skill: 0.85, pick: guestPick, seed: 7))
             self.guestSims[loop.human] = sim
@@ -195,6 +197,43 @@ final class Locked: @unchecked Sendable {
             }
         }
         #expect(count.value == 200_000)
+    }
+
+    /// Two phones on different versions, over real UDP: the guest hears whose is older and where to update
+    /// it, in words that are right on the App Store and on TestFlight.
+    @Test(arguments: [(5, 6), (6, 5)]) func versionsDiffer(guestVersion: Int, hostVersion: Int) async throws {
+        let rig = try await NetRig(settings: MatchSettings(), guestTeam: .away, versions: (guestVersion, hostVersion))
+        defer { rig.close() }
+        #expect(await rig.run(until: 5) { if case .refused = rig.guest.phase { true } else { false } })
+        guard case .refused(let why) = rig.guest.phase else { return }
+        #expect(why.hasPrefix(guestVersion < hostVersion ? "Your Spike Jam is older than Pancake Otter's."
+                                                         : "Pancake Otter's Spike Jam is older than yours."))
+        #expect(why.contains("App Store") && why.contains("TestFlight if") && !why.contains("Update both"))
+        #expect(rig.host.present.isEmpty)
+    }
+
+    /// A host on 1.0 or before refuses in the old words, for TestFlight alone. The guest puts them right.
+    @Test func olderHostRefuses() async throws {
+        let old = LocalTransport(hosting: nil)
+        defer { old.close() }
+        let deadline = Date().addingTimeInterval(5)
+        while old.port == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        let port = try #require(old.port.flatMap { NWEndpoint.Port(rawValue: $0) })
+        let room = Room(host: "Pancake Otter", gameType: .mens, tempo: .fast, difficulty: .easy, bigPlays: .all, players: [],
+                        started: false, refused: "That phone has another version of Spike Jam. Update both from TestFlight.")
+        old.onReceive = { [weak old] _, peer in old?.send(LobbyMessage.room(room).encoded(), to: peer) }
+        let guest = GuestSession(identity: NetIdentity(nickname: "Kong Koala", token: 2),
+                                 host: NearbyHost(name: "Pancake Otter", endpoint: .hostPort(host: "127.0.0.1", port: port)), now: 0)
+        defer { guest.leave() }
+        for i in 0..<500 {
+            guest.pump(now: Double(i) * 0.01)
+            if case .refused = guest.phase { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(guest.phase == .refused("Pancake Otter's Spike Jam is older than yours. They can update it in the App Store, "
+                                        + "or in TestFlight if they're a tester. Then join again."))
+        // Anything else a host says is shown as it is.
+        #expect(VersionMismatch.reworded("This match is full.", host: "Pancake Otter") == "This match is full.")
     }
 
     /// Nicknames come from the list (spec §5.6): nothing typed, nothing from the device.

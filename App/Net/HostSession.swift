@@ -45,6 +45,8 @@ final class HostSession {
     static let roomEvery: Double = 0.25
 
     let identity: NetIdentity
+    /// The protocol version it plays with; tests pass another.
+    private let version: Int
     /// The match's settings: the host's men's or women's, tempo and level.
     private(set) var settings: MatchSettings
     /// The host's own side.
@@ -70,8 +72,9 @@ final class HostSession {
     @ObservationIgnored private var lastSweep = -Double.infinity
 
     /// Hosts with `settings`. `advertise` false skips Bonjour (tests connect to `port`).
-    init(identity: NetIdentity, settings: MatchSettings, advertise: Bool = true, port: UInt16 = 0) {
+    init(identity: NetIdentity, settings: MatchSettings, advertise: Bool = true, port: UInt16 = 0, version: Int = Wire.version) {
         self.identity = identity
+        self.version = version
         var s = settings
         s.humanSides = []
         self.settings = s
@@ -144,8 +147,8 @@ final class HostSession {
     }
 
     private func join(_ peer: PeerID, nickname: String, token: UInt64, team: TeamSide, version: Int, now: Double) {
-        guard version == Wire.version else {
-            refuse(peer, "That phone has another version of Spike Jam. Update both from TestFlight.")
+        guard version == self.version else {
+            refuse(peer, VersionMismatch.message(guest: version, host: identity.nickname, version: self.version))
             return
         }
         guard Nicknames.all.contains(nickname) else { return }
@@ -254,7 +257,7 @@ final class HostSession {
     /// A guest the server doesn't have said hello: a rejoin, or a phone joining mid-match. Its
     /// `join` (with its token) comes first, on the same connection.
     private func hello(_ peer: PeerID, nickname: String, version: Int) {
-        guard let server, version == Wire.version, let i = guests.firstIndex(where: { $0.peer == peer }) else { return }
+        guard let server, version == self.version, let i = guests.firstIndex(where: { $0.peer == peer }) else { return }
         if let h = guests[i].human {
             if server.rejoin(peer, as: h) { dropped.removeAll { $0 == guests[i].nickname } }
         } else {
