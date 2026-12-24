@@ -24,6 +24,7 @@ final class NetRig {
     private(set) var hostLoop: HostClientLoop?
     /// The host's game loop is paused (its app left the screen): its frames don't run.
     var hostPaused = false
+    var lateFrames = 0, frames = 0, wasLate = false
     var hostSim: SimBox?
     var guestSims: [HumanID: SimBox] = [:]
     /// Packets each phone had received, and when it last had one.
@@ -67,7 +68,14 @@ final class NetRig {
             if let hostLoop { _ = hostLoop.advance(to: now) } else { host.pump(now: now) }
         }
         _ = guest.loop.advance(to: now)
-        try? await Task.sleep(for: packetsAreLate ? .milliseconds(25) : .microseconds(400))
+        let late = packetsAreLate
+        if late { lateFrames += 1 }
+        frames += 1
+        if frames % 120 == 0 || (late && !wasLate) {
+            print("NET", Date().timeIntervalSince1970, late ? "LATE" : "ok", "late frames", lateFrames, hostLoop == nil ? "lobby" : status.rawValue)
+        }
+        wasLate = late
+        try? await Task.sleep(for: late ? .milliseconds(25) : .microseconds(400))
     }
 
     /// The phones send to each other at least every 0.25 s, so one that has heard nothing for 0.4 s is
