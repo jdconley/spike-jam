@@ -75,7 +75,7 @@ final class NetRig {
     /// would look like a phone that went away.
     private var packetsAreLate: Bool {
         let phone = guest.connection.transport, h = host.local.received, g = phone.received
-        let apart = guest.hostPaused || phone.state == .closed
+        let apart = hostPaused && guest.hostPaused || phone.state == .closed
         if apart || h != hostHeard.count { hostHeard = (h, now) }
         if apart || g != guestHeard.count { guestHeard = (g, now) }
         return now - min(hostHeard.at, guestHeard.at) > 0.4
