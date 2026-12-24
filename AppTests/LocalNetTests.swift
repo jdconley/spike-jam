@@ -72,7 +72,7 @@ final class NetRig {
         if late { lateFrames += 1 }
         frames += 1
         if frames % 120 == 0 || (late && !wasLate) {
-            print("NET", Date().timeIntervalSince1970, late ? "LATE" : "ok", "late frames", lateFrames, hostLoop == nil ? "lobby" : status.rawValue)
+            print("NET", Date().timeIntervalSince1970, "MB", footprintMB(), late ? "LATE" : "ok", "late frames", lateFrames, hostLoop == nil ? "lobby" : status.rawValue)
         }
         wasLate = late
         try? await Task.sleep(for: late ? .milliseconds(25) : .microseconds(400))
@@ -310,4 +310,13 @@ final class Locked: @unchecked Sendable {
         #expect(NetIdentity.load(defaults) == me)
         #expect(NetIdentity.reroll(defaults).token == me.token)
     }
+}
+
+func footprintMB() -> Int {
+    var info = task_vm_info_data_t()
+    var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let r = withUnsafeMutablePointer(to: &info) { p in
+        p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) }
+    }
+    return r == KERN_SUCCESS ? Int(info.phys_footprint >> 20) : -1
 }

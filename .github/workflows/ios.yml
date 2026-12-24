@@ -36,50 +36,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  net:
+  full2:
     runs-on: xcode-27
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - name: Install XcodeGen
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
-          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-      - run: scripts/bootstrap.sh
-      - name: Pick a simulator
-        id: sim
-        run: |
-          id=$(xcrun simctl list devices available -j | python3 -c '
-          import json, re, sys
-          rts = json.load(sys.stdin)["devices"]
-          best = None
-          for rt, devs in rts.items():
-              if ".iOS-" not in rt: continue
-              # e.g. ...SimRuntime.iOS-27-0, or with a suffix on newer images.
-              m = re.search(r"\.iOS-(\d+)(?:-(\d+))?", rt)
-              if not m: continue
-              ver = tuple(int(x) for x in m.groups() if x)
-              if ver < (26,): continue
-              for d in devs:
-                  if d["name"].startswith("iPhone") and (best is None or ver > best[0]):
-                      best = (ver, d["udid"], d["name"])
-          print(best[1] if best else "")
-          ')
-          if [ -z "$id" ]; then echo "::error::no iOS 26+ iPhone simulator"; exit 1; fi
-          echo "id=$id" >> "$GITHUB_OUTPUT"
-      - name: Tests
-        run: |
-          for i in $(seq 1 4); do
-            echo "=== $i $(date)"
-            xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" -only-testing:SpikeJamTests/LocalNetTests > "$RUNNER_TEMP/t$i.log" 2>&1 || echo "FAILED $i"
-            LC_ALL=C grep -aE "NET |Suite .*(started|passed|failed)|LocalNet|rejoin|loopback|recorded an issue|Test run with|nw_.*(refused|fail)|error:" "$RUNNER_TEMP/t$i.log" | cut -c1-700 | head -1500
-          done
-
-  before:
-    runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Install XcodeGen
@@ -114,6 +73,47 @@ jobs:
         run: |
           for i in $(seq 1 1); do
             echo "=== $i $(date)"
-            xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" -only-testing:SpikeJamTests/BigPlayDrawingTests -only-testing:SpikeJamTests/LandingTests -only-testing:SpikeJamTests/LocalNetTests > "$RUNNER_TEMP/t$i.log" 2>&1 || echo "FAILED $i"
-            LC_ALL=C grep -aE "NET |Suite .*(started|passed|failed)|LocalNet|rejoin|loopback|recorded an issue|Test run with|nw_.*(refused|fail)|error:" "$RUNNER_TEMP/t$i.log" | cut -c1-700 | head -1500
+            xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" > "$RUNNER_TEMP/t$i.log" 2>&1 || echo "FAILED $i"
+            LC_ALL=C grep -aE "NET |MEM |Suite .*(started|passed|failed)|LocalNet|rejoin|loopback|recorded an issue|Test run with|nw_.*(refused|fail)|error:" "$RUNNER_TEMP/t$i.log" | cut -c1-700 | head -1500
+          done
+
+  full:
+    runs-on: xcode-27
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - run: scripts/bootstrap.sh
+      - name: Pick a simulator
+        id: sim
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          rts = json.load(sys.stdin)["devices"]
+          best = None
+          for rt, devs in rts.items():
+              if ".iOS-" not in rt: continue
+              # e.g. ...SimRuntime.iOS-27-0, or with a suffix on newer images.
+              m = re.search(r"\.iOS-(\d+)(?:-(\d+))?", rt)
+              if not m: continue
+              ver = tuple(int(x) for x in m.groups() if x)
+              if ver < (26,): continue
+              for d in devs:
+                  if d["name"].startswith("iPhone") and (best is None or ver > best[0]):
+                      best = (ver, d["udid"], d["name"])
+          print(best[1] if best else "")
+          ')
+          if [ -z "$id" ]; then echo "::error::no iOS 26+ iPhone simulator"; exit 1; fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Tests
+        run: |
+          for i in $(seq 1 1); do
+            echo "=== $i $(date)"
+            xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" > "$RUNNER_TEMP/t$i.log" 2>&1 || echo "FAILED $i"
+            LC_ALL=C grep -aE "NET |MEM |Suite .*(started|passed|failed)|LocalNet|rejoin|loopback|recorded an issue|Test run with|nw_.*(refused|fail)|error:" "$RUNNER_TEMP/t$i.log" | cut -c1-700 | head -1500
           done
