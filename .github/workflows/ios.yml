@@ -51,6 +51,12 @@ jobs:
           echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      # Copies 3 and 4 test what is on main, to see whether the hands change matters.
+      - if: matrix.copy > 2
+        run: |
+          git fetch --depth 1 origin 88681ec2b1af290219420b3d903ff26f4b950a43
+          git restore --source FETCH_HEAD --staged --worktree App AppTests Packages project.yml
+          git diff --cached --quiet FETCH_HEAD -- App AppTests Packages project.yml
       - run: scripts/bootstrap.sh
       - name: Pick a simulator
         id: sim

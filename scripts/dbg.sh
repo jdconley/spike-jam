@@ -16,7 +16,7 @@ app() { pgrep -f 'SpikeJam.app/SpikeJam' | head -1; }
   fi
 done) &
 echo "start $(date)"; python3 scripts/nodebugger.py
-xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam -destination "platform=iOS Simulator,id=$1" -resultBundlePath "$T/t.xcresult" > "$L" 2>&1; echo "xcodebuild exit $? $(date)"
+xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam -destination "platform=iOS Simulator,id=$1" -only-testing:SpikeJamTests/ControllerInputTests -test-iterations 40 -resultBundlePath "$T/t.xcresult" > "$L" 2>&1; echo "xcodebuild exit $? $(date)"
 sleep 20
 echo "##### quiet"; cat "$O/quiet.log" 2>/dev/null
 echo "##### heartbeat gaps"; awk 'p && $1-p > 25 {print p, $1-p} {p=$1}' "$O/heartbeat.log"
