@@ -155,9 +155,15 @@ jobs:
           if [ -z "$id" ]; then echo "::error::no iOS 26+ iPhone simulator"; exit 1; fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
       - name: SpikeJam tests
+        id: tests
         run: >
           xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam
-          -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" -quiet
+          -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}"
+          -resultBundlePath "$RUNNER_TEMP/tests.xcresult" -quiet
+      # -quiet names the tests that failed but not why.
+      - name: What failed
+        if: failure() && steps.tests.outcome == 'failure'
+        run: scripts/test-failures.sh "$RUNNER_TEMP/tests.xcresult"
 
   testflight:
     needs: build

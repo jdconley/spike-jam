@@ -106,6 +106,16 @@ final class NetRig {
         return true
     }
 
+    /// Where both phones are, for a failed check to say.
+    var status: Comment {
+        """
+        at \(now - 1000) s, step \(server.state.step), \(server.state.phase); guest \(guest.phase), reconnects \(guest.reconnects), \
+        transport \(guest.connection.transport.state), received \(guest.connection.transport.received), \
+        snapshot \(guestClient?.snapshotStep ?? -1); host received \(host.local.received), peers \(host.local.peers.count), \
+        drops \(host.drops), connected \(server.connected.count), pick \(String(describing: server.state.humans.map(\.pick)))
+        """
+    }
+
     var server: ServerLoop { host.server! }
     var guestClient: PredictingClientLoop? { guest.loop.inner }
 
@@ -174,19 +184,19 @@ final class Locked: @unchecked Sendable {
         defer { rig.close() }
         #expect(await rig.lobby())
         #expect(rig.start() != nil)
-        #expect(await rig.run(until: 3) { rig.guestClient?.snapshotStep != nil })
-        let h = try #require(rig.guestClient?.human)
+        #expect(await rig.run(until: 3) { rig.guestClient?.snapshotStep != nil }, rig.status)
+        let h = try #require(rig.guestClient?.human, rig.status)
         // Past the first huddle: the guest picked its athlete.
-        #expect(await rig.run(until: 15) { rig.server.state.human(h)?.pick == pick })
+        #expect(await rig.run(until: 15) { rig.server.state.human(h)?.pick == pick }, rig.status)
         await rig.run(seconds: 3)
         let firstClient = rig.guestClient
 
         rig.guest.disconnect()
         await rig.landed()
         await rig.run(seconds: 1.2)
-        #expect(rig.host.drops == 1)
-        #expect(rig.server.state.human(h) == nil)
-        #expect(rig.host.dropped == ["Kong Koala"])
+        #expect(rig.host.drops == 1, rig.status)
+        #expect(rig.server.state.human(h) == nil, rig.status)
+        #expect(rig.host.dropped == ["Kong Koala"], rig.status)
         await rig.run(seconds: 0.8)
 
         rig.guest.reconnect(now: rig.now)
@@ -197,15 +207,15 @@ final class Locked: @unchecked Sendable {
                 receive?(d, peer)
             }
         }
-        #expect(await rig.run(until: 3) { rig.guestClient !== firstClient && rig.guestClient?.snapshotStep != nil })
-        #expect(rig.guestClient?.human == h)
-        let slot = try #require(rig.server.state.human(h))
-        #expect(slot.team == .home)
-        #expect(slot.pick == .ball)
-        #expect(rig.host.dropped.isEmpty)
-        #expect(rig.server.connected.count == 2)
+        #expect(await rig.run(until: 3) { rig.guestClient !== firstClient && rig.guestClient?.snapshotStep != nil }, rig.status)
+        #expect(rig.guestClient?.human == h, rig.status)
+        let slot = try #require(rig.server.state.human(h), rig.status)
+        #expect(slot.team == .home, rig.status)
+        #expect(slot.pick == .ball, rig.status)
+        #expect(rig.host.dropped.isEmpty, rig.status)
+        #expect(rig.server.connected.count == 2, rig.status)
         // The next huddle, the guest picks again.
-        #expect(await rig.run(until: 90) { rig.server.state.human(h)?.pick == pick })
+        #expect(await rig.run(until: 90) { rig.server.state.human(h)?.pick == pick }, rig.status)
     }
 
     /// A match's worth of packets through the links on a network thread (its stack is small): a
