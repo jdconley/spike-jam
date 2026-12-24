@@ -147,7 +147,8 @@ final class Wifi: @unchecked Sendable {
         rig.guest.loop.pause()
         rig.now += 60
         rig.guest.loop.resume(at: rig.now)
-        #expect(await rig.run(until: 3) { rig.guest.reconnects > 0 && isIn(rig, h) }, rig.status)
+        // The old connection still looks fine until it has played on, so wait for the host to let it in.
+        #expect(await rig.run(until: 3) { rig.guest.standing(now: rig.now) == .back && isIn(rig, h) }, rig.status)
         #expect(rig.guest.phase == .playing)
     }
 
