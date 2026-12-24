@@ -41,23 +41,6 @@ import UIKit
         #expect(!music.engine.isRunning)
     }
 
-    /// A match on screen, in a window of its own.
-    private func onScreen(_ mode: MatchMode, _ act: (MatchHost) async throws -> Void) async throws {
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        let host = MatchHost(mode: mode)
-        window.rootViewController = UIHostingController(rootView: MatchView(host: host, exit: {}))
-        window.makeKeyAndVisible()
-        await until { host.loop?.isRunning == true }
-        try await act(host)
-        window.rootViewController = UIViewController()
-        await until { host.loop?.isRunning != true }
-    }
-
-    private func until(_ done: () -> Bool) async {
-        for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(50)) }
-    }
-
     /// The main thread, held up.
     private func block(for seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 

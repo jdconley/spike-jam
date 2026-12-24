@@ -60,7 +60,9 @@ final class HostSession {
     private(set) var loop: HostClientLoop?
     private(set) var hostHuman: HumanID?
     /// Guests the AI took over from, by nickname, for the host's banner.
-    private(set) var dropped: [String] = []
+    var dropped: [String] { away.map(\.nickname) }
+    /// By player, too: two guests can have the same nickname.
+    private var away: [(human: HumanID, nickname: String)] = []
     /// Times a guest was dropped this match.
     private(set) var drops = 0
 
@@ -70,6 +72,10 @@ final class HostSession {
     @ObservationIgnored private var match: HostLink?
     @ObservationIgnored private var lastRoom = -Double.infinity
     @ObservationIgnored private var lastSweep = -Double.infinity
+    /// The connections there were at the last sweep.
+    @ObservationIgnored private var known: Set<PeerID> = []
+    /// The latest guest to come back from a drop, and when.
+    @ObservationIgnored private var returned: (human: HumanID, nickname: String, at: Double)?
 
     /// Hosts with `settings`. `advertise` false skips Bonjour (tests connect to `port`).
     init(identity: NetIdentity, settings: MatchSettings, advertise: Bool = true, port: UInt16 = 0, version: Int = Wire.version) {
@@ -127,6 +133,7 @@ final class HostSession {
             }
         }
         if phase == .lobby { guests.removeAll { now - $0.heard > Self.lobbySilence } }
+        noteReturns(now)
         if now - lastRoom >= Self.roomEvery {
             lastRoom = now
             sendRooms()
@@ -196,13 +203,16 @@ final class HostSession {
         }
     }
 
-    /// Forgets connections nobody uses: a guest that came back on a new one leaves the old.
+    /// Forgets connections nobody uses: a guest that came back on a new one leaves the old. One it hasn't
+    /// seen before may be a guest coming back, whose `join` is still on its way, so it waits a sweep.
     private func sweep(_ now: Double) {
         let playing = server.map { Set($0.connected.keys) } ?? []
         let lobby = Set(guests.filter { now - $0.heard < 5 }.map(\.peer))
-        for p in local.peers where !playing.contains(p) && !lobby.contains(p) {
+        let peers = local.peers
+        for p in peers where known.contains(p) && !playing.contains(p) && !lobby.contains(p) {
             local.forget(p)
         }
+        known = Set(peers)
     }
 
     // MARK: - The match
@@ -246,7 +256,8 @@ final class HostSession {
         own.ignoresHostPause = true
         self.server = server
         hostHuman = me
-        dropped = []
+        away = []
+        returned = nil
         drops = 0
         phase = .playing
         let loop = HostClientLoop(session: self, own: own)
@@ -259,7 +270,7 @@ final class HostSession {
     private func hello(_ peer: PeerID, nickname: String, version: Int) {
         guard let server, version == self.version, let i = guests.firstIndex(where: { $0.peer == peer }) else { return }
         if let h = guests[i].human {
-            if server.rejoin(peer, as: h) { dropped.removeAll { $0 == guests[i].nickname } }
+            server.rejoin(peer, as: h)
         } else {
             guests[i].human = server.admit(peer, team: guests[i].team)
         }
@@ -268,7 +279,22 @@ final class HostSession {
     private func drop(_ h: HumanID) {
         drops += 1
         guard let g = guests.first(where: { $0.human == h }) else { return }
-        if !dropped.contains(g.nickname) { dropped.append(g.nickname) }
+        if !away.contains(where: { $0.human == h }) { away.append((h, g.nickname)) }
+        // Their phone may still hear this one: tell it now.
+        lastRoom = -.infinity
+    }
+
+    /// A dropped guest is back once it's playing. Its hello isn't enough: it may not hear this phone yet.
+    private func noteReturns(_ now: Double) {
+        guard let server, let i = away.firstIndex(where: { server.buffer(of: $0.human) != nil }) else { return }
+        let back = away.remove(at: i)
+        returned = (back.human, back.nickname, now)
+    }
+
+    /// The guest who just came back from a drop, for the host's banner.
+    func justBack(now: Double) -> String? {
+        guard let r = returned, now - r.at < GuestSession.backFor, !away.contains(where: { $0.human == r.human }) else { return nil }
+        return r.nickname
     }
 
     /// Ends the match or the lobby: every guest hears `bye`.

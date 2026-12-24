@@ -143,7 +143,9 @@ struct MatchView: View {
             if let banner = host.net.state.banner {
                 NetBanner(text: banner)
                     .scaleEffect(layout.scale)
-                    .position(x: layout.size.width / 2, y: layout.topBand + 34 * layout.scale)
+                    // Under the control hints while you play, and over the card at the end.
+                    .position(x: layout.size.width / 2, y: host.net.state.over || host.result.winner != nil
+                        ? layout.topBand + 34 * layout.scale : layout.tipRect.maxY + 24 * layout.scale)
                     .allowsHitTesting(false)
             }
         }
