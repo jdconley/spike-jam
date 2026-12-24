@@ -36,7 +36,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  full2:
+  full:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3, 4]
     runs-on: xcode-27
     timeout-minutes: 100
     steps:
@@ -78,68 +82,17 @@ jobs:
           done) > "$RUNNER_TEMP/mem.log" 2>&1 &
           for i in $(seq 1 1); do
             echo "=== $i $(date)"
-            xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" > "$RUNNER_TEMP/t$i.log" 2>&1 || echo "FAILED $i"
+            xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" -resultBundlePath "$RUNNER_TEMP/t$i.xcresult" > "$RUNNER_TEMP/t$i.log" 2>&1 || echo "FAILED $i"
             cat "$RUNNER_TEMP/mem.log"
+            echo "##### result bundle"; scripts/test-failures.sh "$RUNNER_TEMP/t$i.xcresult" | cut -c1-1500 || true
+            echo "##### exits"; log show --last 60m --style compact --predicate '(eventMessage CONTAINS[c] "spikejam" AND (eventMessage CONTAINS[c] "exited" OR eventMessage CONTAINS[c] "SIGKILL" OR eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "watchdog")) OR (process == "kernel" AND eventMessage CONTAINS "memorystatus")' 2>/dev/null | cut -c1-420 | tail -60 || true
             grep -anE "Restarting|unexpected|[Cc]rash|signal|Terminat|jetsam|Fatal|fatal" "$RUNNER_TEMP/t$i.log" | cut -c1-500 | head -40
             n=$(grep -anE -m1 "Restarting|unexpected exit" "$RUNNER_TEMP/t$i.log" | cut -d: -f1)
             [ -n "$n" ] && sed -n "$((n > 60 ? n - 60 : 1)),$((n + 10))p" "$RUNNER_TEMP/t$i.log" | cut -c1-400
             for f in $(find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name '*.ips' 2>/dev/null); do
-              echo "##### $f"; case $f in *SpikeJam*|*Jetsam*) head -c 14000 "$f";; esac
+              echo "##### $f"; case $f in *SpikeJam*-2026-12-2*|*Jetsam*-2026-12-2*) head -c 20000 "$f";; *-2026-12-2*) grep -aE -m3 '"(termination|exception|namespace)"' "$f" | cut -c1-300;; esac
             done
             log show --last 45m --style compact --predicate 'process == "kernel" AND eventMessage CONTAINS[c] "SpikeJam"' 2>/dev/null | tail -30 | cut -c1-300
             LC_ALL=C grep -aE "NET |MEM |Suite .*(started|passed|failed)|LocalNet|rejoin|loopback|recorded an issue|Test run with|nw_.*(refused|fail)|error:" "$RUNNER_TEMP/t$i.log" | cut -c1-700 | head -1500
           done
 
-  full:
-    runs-on: xcode-27
-    timeout-minutes: 100
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - name: Install XcodeGen
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
-          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-      - run: scripts/bootstrap.sh
-      - name: Pick a simulator
-        id: sim
-        run: |
-          id=$(xcrun simctl list devices available -j | python3 -c '
-          import json, re, sys
-          rts = json.load(sys.stdin)["devices"]
-          best = None
-          for rt, devs in rts.items():
-              if ".iOS-" not in rt: continue
-              # e.g. ...SimRuntime.iOS-27-0, or with a suffix on newer images.
-              m = re.search(r"\.iOS-(\d+)(?:-(\d+))?", rt)
-              if not m: continue
-              ver = tuple(int(x) for x in m.groups() if x)
-              if ver < (26,): continue
-              for d in devs:
-                  if d["name"].startswith("iPhone") and (best is None or ver > best[0]):
-                      best = (ver, d["udid"], d["name"])
-          print(best[1] if best else "")
-          ')
-          if [ -z "$id" ]; then echo "::error::no iOS 26+ iPhone simulator"; exit 1; fi
-          echo "id=$id" >> "$GITHUB_OUTPUT"
-      - name: Tests
-        run: |
-          sysctl -n hw.memsize hw.ncpu
-          (while sleep 20; do
-            p=$(pgrep -f 'SpikeJam.app/SpikeJam' | head -1)
-            [ -n "$p" ] && echo "$(date +%T) $(footprint -p $p 2>/dev/null | grep -m1 -i 'Footprint:' | grep -oE 'Footprint: .*') | $(sysctl -n vm.swapusage) | pressure $(sysctl -n kern.memorystatus_vm_pressure_level)"
-          done) > "$RUNNER_TEMP/mem.log" 2>&1 &
-          for i in $(seq 1 1); do
-            echo "=== $i $(date)"
-            xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" > "$RUNNER_TEMP/t$i.log" 2>&1 || echo "FAILED $i"
-            cat "$RUNNER_TEMP/mem.log"
-            grep -anE "Restarting|unexpected|[Cc]rash|signal|Terminat|jetsam|Fatal|fatal" "$RUNNER_TEMP/t$i.log" | cut -c1-500 | head -40
-            n=$(grep -anE -m1 "Restarting|unexpected exit" "$RUNNER_TEMP/t$i.log" | cut -d: -f1)
-            [ -n "$n" ] && sed -n "$((n > 60 ? n - 60 : 1)),$((n + 10))p" "$RUNNER_TEMP/t$i.log" | cut -c1-400
-            for f in $(find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name '*.ips' 2>/dev/null); do
-              echo "##### $f"; case $f in *SpikeJam*|*Jetsam*) head -c 14000 "$f";; esac
-            done
-            log show --last 45m --style compact --predicate 'process == "kernel" AND eventMessage CONTAINS[c] "SpikeJam"' 2>/dev/null | tail -30 | cut -c1-300
-            LC_ALL=C grep -aE "NET |MEM |Suite .*(started|passed|failed)|LocalNet|rejoin|loopback|recorded an issue|Test run with|nw_.*(refused|fail)|error:" "$RUNNER_TEMP/t$i.log" | cut -c1-700 | head -1500
-          done
