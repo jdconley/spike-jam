@@ -60,7 +60,9 @@ final class HostSession {
     private(set) var loop: HostClientLoop?
     private(set) var hostHuman: HumanID?
     /// Guests the AI took over from, by nickname, for the host's banner.
-    private(set) var dropped: [String] = []
+    var dropped: [String] { away.map(\.nickname) }
+    /// By player, too: two guests can have the same nickname.
+    private var away: [(human: HumanID, nickname: String)] = []
     /// Times a guest was dropped this match.
     private(set) var drops = 0
 
@@ -73,7 +75,7 @@ final class HostSession {
     /// The connections there were at the last sweep.
     @ObservationIgnored private var known: Set<PeerID> = []
     /// The latest guest to come back from a drop, and when.
-    @ObservationIgnored private var returned: (nickname: String, at: Double)?
+    @ObservationIgnored private var returned: (human: HumanID, nickname: String, at: Double)?
 
     /// Hosts with `settings`. `advertise` false skips Bonjour (tests connect to `port`).
     init(identity: NetIdentity, settings: MatchSettings, advertise: Bool = true, port: UInt16 = 0, version: Int = Wire.version) {
@@ -254,7 +256,7 @@ final class HostSession {
         own.ignoresHostPause = true
         self.server = server
         hostHuman = me
-        dropped = []
+        away = []
         returned = nil
         drops = 0
         phase = .playing
@@ -277,23 +279,21 @@ final class HostSession {
     private func drop(_ h: HumanID) {
         drops += 1
         guard let g = guests.first(where: { $0.human == h }) else { return }
-        if !dropped.contains(g.nickname) { dropped.append(g.nickname) }
+        if !away.contains(where: { $0.human == h }) { away.append((h, g.nickname)) }
         // Their phone may still hear this one: tell it now.
         lastRoom = -.infinity
     }
 
     /// A dropped guest is back once it's playing. Its hello isn't enough: it may not hear this phone yet.
     private func noteReturns(_ now: Double) {
-        guard let server, let back = dropped.first(where: { name in
-            guests.contains { g in g.nickname == name && g.human.flatMap(server.buffer(of:)) != nil }
-        }) else { return }
-        dropped.removeAll { $0 == back }
-        returned = (back, now)
+        guard let server, let i = away.firstIndex(where: { server.buffer(of: $0.human) != nil }) else { return }
+        let back = away.remove(at: i)
+        returned = (back.human, back.nickname, now)
     }
 
     /// The guest who just came back from a drop, for the host's banner.
     func justBack(now: Double) -> String? {
-        guard let r = returned, now - r.at < GuestSession.backFor, !dropped.contains(r.nickname) else { return nil }
+        guard let r = returned, now - r.at < GuestSession.backFor, !away.contains(where: { $0.human == r.human }) else { return nil }
         return r.nickname
     }
 

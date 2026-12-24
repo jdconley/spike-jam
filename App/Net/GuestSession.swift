@@ -62,6 +62,8 @@ final class GuestSession {
     static let reconnectEvery: Double = 3
     /// Nothing for this long and the host is gone.
     static let gone: Double = 45
+    /// The least it waits for the host once this phone's back from being off screen.
+    static let goneOnceBack: Double = 15
 
     let identity: NetIdentity
     /// The protocol version it plays with; tests pass another.
@@ -285,8 +287,8 @@ final class GuestSession {
     /// the host to have dropped it, it connects again.
     func cameBack(after seconds: Double, now: Double) {
         guard phase == .playing, seconds > 0.5 else { return }
-        // The silence was this phone's: the host hasn't gone.
-        lastHeard = now
+        // The silence was this phone's, so the host may well be there. Give it a while to answer.
+        lastHeard = max(lastHeard, now - Self.gone + Self.goneOnceBack)
         reconnect(now: now)
     }
 }

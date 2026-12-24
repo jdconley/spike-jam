@@ -140,6 +140,30 @@ final class Wifi: @unchecked Sendable {
         #expect(guestBanner(rig) == "YOU'RE BACK IN")
     }
 
+    /// Two guests have the same nickname, and one drops: the other playing on doesn't mean it's back.
+    @Test func namesakes() async throws {
+        let (rig, wifi, h) = try await rally()
+        defer { rig.close() }
+        let port = try #require(rig.host.port.flatMap { NWEndpoint.Port(rawValue: $0) })
+        let other = GuestSession(identity: NetIdentity(nickname: "Kong Koala", token: 3),
+                                 host: NearbyHost(name: "Pancake Otter", endpoint: .hostPort(host: "127.0.0.1", port: port)),
+                                 team: .away, now: rig.now)
+        defer { other.leave() }
+        func play() { _ = other.loop.advance(to: rig.now) }
+        #expect(await rig.run(until: 5) {
+            play()
+            return other.loop.inner.map { rig.server.buffer(of: $0.human) != nil } ?? false
+        }, rig.status)
+        wifi.lose(up: true, down: true)
+        #expect(await rig.run(until: 2) { play(); return rig.host.dropped == ["Kong Koala"] }, rig.status)
+        var told: Set<String?> = []
+        _ = await rig.run(until: 1) { play(); told.insert(hostBanner(rig)); return false }
+        #expect(told == ["KONG KOALA DROPPED · A BOT TOOK OVER"])
+        #expect(rig.server.state.human(h) == nil && other.phase == .playing)
+        wifi.lose(up: false, down: false)
+        #expect(await rig.run(until: 1.5) { play(); return hostBanner(rig) == "KONG KOALA IS BACK IN" }, rig.status)
+    }
+
     /// The guest's app was off screen for a minute: it comes back to the match, not to a host that left.
     @Test func awayForAMinute() async throws {
         let (rig, _, h) = try await rally()
