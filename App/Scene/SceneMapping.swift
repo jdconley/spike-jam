@@ -211,9 +211,9 @@ enum SceneMapping {
 
     /// Where the ball is drawn at `time`: on its flight, held at the landing once the flight is
     /// over; nil when there is no ball in play.
-    static func ballPosition(_ flight: Flight?, at time: Double) -> SIMD3<Float>? {
+    static func ballPosition(_ flight: Flight?, at time: Double, until end: Double? = nil) -> SIMD3<Float>? {
         guard let f = flight else { return nil }
-        let p = f.position(at: min(max(time, f.startTime), f.endTime))
+        let p = f.position(at: min(max(time, f.startTime), end ?? f.endTime))
         return [p.x, max(p.y, ballRadius), p.z]
     }
 
@@ -226,6 +226,9 @@ enum SceneMapping {
     static func tossSpot(_ server: Vec2, team: TeamSide) -> Vec2 {
         Vec2(x: server.x + team.dir * 0.35, z: server.z)
     }
+
+    /// How long a bot's toss is up, in play seconds.
+    static let botTossSeconds: Double = 0.7
 
     /// The ball in a server's hand: about waist high on an athlete of `heightM`.
     static func handHeight(_ heightM: Float) -> Float { heightM * 0.58 }

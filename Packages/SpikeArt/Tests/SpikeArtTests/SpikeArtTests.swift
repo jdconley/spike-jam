@@ -16,6 +16,27 @@ import Testing
         #expect(abs(bounds.max.y - 2.05) < 0.12)
     }
 
+    /// A palm goes to where it's put, whatever the pose, as far as the arm goes, and back with the pose.
+    @Test(arguments: [Pose.stand, .passPlatform, .setHands, .spikeSwing, .block]) func palmsReach(_ pose: Pose) {
+        let rig = PlayerRig(look: .init(skinTone: 3, number: 7, team: .home), heightM: 1.9)
+        rig.entity.position = [2, 0, -1]
+        for side in 0..<2 {
+            rig.pose(pose, phase: 0.5)
+            let was = rig.handPosition(side)
+            let chest = rig.entity.position + [0, 1.3, 0]
+            let near = was + (chest - was) * 0.3
+            rig.reach(side, to: near, weight: 1)
+            #expect(simd_distance(rig.handPosition(side), near) < 0.01)
+            rig.pose(pose, phase: 0.5)
+            #expect(simd_distance(rig.handPosition(side), was) < 0.001)
+            rig.reach(side, to: near, weight: 0)
+            #expect(simd_distance(rig.handPosition(side), was) < 0.001)
+            // Out of reach, the arm's straight at it and no longer than it is.
+            rig.reach(side, to: was + [0, 0, 5], weight: 1)
+            #expect(simd_distance(rig.handPosition(side), was) < 1.3 && rig.handPosition(side).z > was.z - 0.01)
+        }
+    }
+
     @Test(arguments: Pose.allCases) func everyPoseBuilds(_ pose: Pose) {
         for hair in PlayerLook.HairStyle.allCases {
             let look = PlayerLook(skinTone: hair.rawValue, number: 10 + hair.rawValue, team: .away,
