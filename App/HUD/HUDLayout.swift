@@ -18,14 +18,19 @@ struct HUDLayout: Equatable {
     /// The thumbs' room under the court you aim on.
     static let thumbRoom: CGFloat = 56
     /// Slim top-band strip for new-player control tips, safely above the court & thumbs.
-    static let tipBand: CGFloat = 24
+    var tipBand: CGFloat { 24 * scale }
     static let edge: CGFloat = 8
     /// The top band's height: the menu button, the prompt and the score.
-    static let topBand: CGFloat = 44
-    static let menuSize: CGFloat = 40
-    static let scoreWidth: CGFloat = 176
-    static let readyWidth: CGFloat = 138
-    static let readyHeight: CGFloat = 48
+    var topBand: CGFloat { 44 * scale }
+    var menuSize: CGFloat { 40 * scale }
+    var scoreWidth: CGFloat { 176 * scale }
+    var readyWidth: CGFloat { 138 * scale }
+    var readyHeight: CGFloat { 48 * scale }
+
+    /// How much bigger than a phone's everything with text is: an iPad is held, or stood up, farther away.
+    var scale: CGFloat { Self.scale(for: size) }
+
+    static func scale(for size: CGSize) -> CGFloat { min(max(min(size.width, size.height) / 620, 1), 1.6) }
 
     var leading: CGFloat { max(insets.leading, Self.edge + 4) }
     var trailing: CGFloat { max(insets.trailing, Self.edge + 4) }
@@ -55,30 +60,30 @@ struct HUDLayout: Equatable {
     }
 
     var menuRect: CGRect {
-        CGRect(x: leading, y: (Self.topBand - Self.menuSize) / 2, width: Self.menuSize, height: Self.menuSize)
+        CGRect(x: leading, y: (topBand - menuSize) / 2, width: menuSize, height: menuSize)
     }
 
     var scoreRect: CGRect {
-        CGRect(x: size.width - trailing - Self.scoreWidth, y: 6, width: Self.scoreWidth, height: Self.topBand - 12)
+        CGRect(x: size.width - trailing - scoreWidth, y: 6 * scale, width: scoreWidth, height: topBand - 12 * scale)
     }
 
     /// The prompt's place, between the menu button and the score.
     var promptRect: CGRect {
         let x0 = menuRect.maxX + 10, x1 = scoreRect.minX - 10
-        return CGRect(x: x0, y: 6, width: max(x1 - x0, 0), height: Self.topBand - 12)
+        return CGRect(x: x0, y: 6 * scale, width: max(x1 - x0, 0), height: topBand - 12 * scale)
     }
 
     /// New-player control tips strip: tucked right below the top bar, never under thumbs.
     var tipRect: CGRect {
         let x0 = leading, x1 = size.width - trailing
-        return CGRect(x: x0, y: Self.topBand + 4, width: max(x1 - x0, 0), height: Self.tipBand)
+        return CGRect(x: x0, y: topBand + 4, width: max(x1 - x0, 0), height: tipBand)
     }
 
     /// READY, in the huddle: floating cleanly in the open bottom-right corner at natural thumb reach.
     var readyRect: CGRect {
-        let x = size.width - trailing - Self.readyWidth - 4
-        let y = size.height - max(insets.bottom, Self.edge) - Self.readyHeight - 8
-        return CGRect(x: x, y: y, width: Self.readyWidth, height: Self.readyHeight)
+        let x = size.width - trailing - readyWidth - 4
+        let y = size.height - max(insets.bottom, Self.edge) - readyHeight - 8
+        return CGRect(x: x, y: y, width: readyWidth, height: readyHeight)
     }
 
     /// The huddle's countdown: a thin bar along the top edge.
@@ -95,7 +100,38 @@ struct HUDLayout: Equatable {
         guard size.height > 0 else { return CameraDirector.AimBands() }
         let h = Float(size.height)
         func up(_ y: CGFloat) -> Float { 1 - 2 * Float(y) / h }
-        return CameraDirector.AimBands(top: up(Self.topBand + 4), bottom: -up(courtBottom - 2),
+        return CameraDirector.AimBands(top: up(topBand + 4), bottom: -up(courtBottom - 2),
                                        thumbs: -up(courtBottom - 4))
     }
+}
+
+extension View {
+    /// Fills `rect`, with everything in it `scale` times as big as on a phone.
+    func placed(in rect: CGRect, scale: CGFloat, alignment: Alignment = .center) -> some View {
+        frame(width: rect.width / scale, height: rect.height / scale, alignment: alignment)
+            .scaleEffect(scale)
+            .position(x: rect.midX, y: rect.midY)
+    }
+
+    /// A whole screen laid out as on a phone and drawn bigger on an iPad.
+    func phoneSized() -> some View { modifier(PhoneSized()) }
+}
+
+private struct PhoneSized: ViewModifier {
+    func body(content: Content) -> some View {
+        GeometryReader { geo in
+            // The same views at every scale, so that resizing an iPad's window keeps what's in them.
+            let scale = HUDLayout.scale(for: geo.size)
+            content
+                .environment(\.phoneScale, scale)
+                .frame(width: geo.size.width / scale, height: geo.size.height / scale)
+                .scaleEffect(scale)
+                .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// How much bigger than laid out this is drawn (`phoneSized`).
+    @Entry var phoneScale: CGFloat = 1
 }

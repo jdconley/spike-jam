@@ -17,7 +17,7 @@ final class CampHUD {
 
 /// Thumb-safe in-drill coaching overlay:
 /// - Top-right replaces `ScoreChip` with star progress + streak flame.
-/// - Upper-center strip sits cleanly directly under `HUDLayout.topBand` (well above `thumbZones`)
+/// - Upper-center strip sits cleanly directly under the top band (well above `thumbZones`)
 ///   showing the drill title, coach cue / animated feedback, and checkable sub-goal pills.
 /// - Never renders text or controls in the lower thumb zones.
 struct CampOverlay: View {
@@ -28,14 +28,15 @@ struct CampOverlay: View {
     private var spec: DrillSpec { status.spec }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        let k = layout.scale, chip = max(layout.scoreRect.width, 186 * k)
+        return ZStack(alignment: .topLeading) {
             progressChip
-                .frame(width: max(layout.scoreRect.width, 186), height: layout.scoreRect.height)
-                .position(x: layout.size.width - layout.trailing - max(layout.scoreRect.width, 186) / 2,
-                          y: layout.scoreRect.midY)
+                .placed(in: CGRect(x: layout.size.width - layout.trailing - chip, y: layout.scoreRect.minY,
+                                   width: chip, height: layout.scoreRect.height), scale: k)
 
             coachStrip
-                .frame(maxWidth: max(layout.size.width - layout.leading - layout.trailing - 16, 200))
+                .frame(maxWidth: max((layout.size.width - layout.leading - layout.trailing) / k - 16, 200))
+                .scaleEffect(k)
                 .position(x: layout.size.width / 2, y: coachStripCenterY)
         }
         .frame(width: layout.size.width, height: layout.size.height)
@@ -47,7 +48,7 @@ struct CampOverlay: View {
     /// Safely tucked directly under the top band, well above `layout.thumbZoneTop`.
     private var coachStripCenterY: CGFloat {
         let hasSubs = !spec.subGoals.isEmpty
-        return HUDLayout.topBand + (hasSubs ? 31 : 20)
+        return layout.topBand + (hasSubs ? 31 : 20) * layout.scale
     }
 
     private var progressChip: some View {
@@ -261,6 +262,7 @@ struct CampMasteryCard: View {
                 }
                 .accessibilityIdentifier("campMenuAfterMastery")
             }
+            .buttonStyle(Press())
         }
         .padding(.horizontal, 26).padding(.vertical, 22)
         .background(HUDStyle.navy.opacity(0.82), in: RoundedRectangle(cornerRadius: 4, style: .continuous))

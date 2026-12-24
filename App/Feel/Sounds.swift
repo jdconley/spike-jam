@@ -1,4 +1,5 @@
 import AVFoundation
+import QuartzCore
 import SpikeCore
 
 /// Placeholder sound until plan 8's real audio: ball, net, floor and crowd cues and the referee's
@@ -146,7 +147,7 @@ final class Sounds {
     /// The recorded squeaks in the app bundle, picked at random so repeats differ.
     static let squeakFiles = ["squeak-1", "squeak-2", "squeak-3"]
 
-    private let engine = AVAudioEngine()
+    let engine = AVAudioEngine()
     private let format = AVAudioFormat(standardFormatWithSampleRate: Sounds.sampleRate, channels: 1)!
     private var voices: [AVAudioPlayerNode] = []
     private var nextVoice = 0
@@ -158,22 +159,45 @@ final class Sounds {
     private let bed = AVAudioPlayerNode()
     private var buffers: [String: AVAudioPCMBuffer] = [:]
     private var rng = SystemRandomNumberGenerator()
-    private(set) var isRunning = false
+    /// Started, and not stopped since: iOS may have stopped the engine meanwhile.
+    private var isWanted = false
+    var isRunning: Bool { isWanted && engine.isRunning }
+    private var triedAt = -Double.infinity
+
+    /// Every cue but the big plays', made ready once for the whole app, off the main thread: the first screen
+    /// doesn't wait for them.
+    private static let samples = Task.detached(priority: .userInitiated) { synthesized }
+    private static var made: [String: AVAudioPCMBuffer] = [:]
 
     init() {
-        for (name, samples) in Self.synthesized {
-            buffers[name] = Self.buffer(samples)
+        if Self.made.isEmpty {
+            Task { [weak self] in
+                let samples = await Self.samples.value
+                if Self.made.isEmpty { Self.make(samples) }
+                self?.takeMade()
+            }
+        } else {
+            takeMade()
         }
-        for name in Self.squeakFiles {
-            if let b = Self.recording(name) { buffers[name] = b }
-        }
+    }
+
+    /// Its cues are made.
+    var isReady: Bool { Sounds.synthesized.keys.allSatisfy { buffers[$0] != nil } }
+
+    private static func make(_ samples: [String: [Float]]) {
+        for (name, x) in samples { made[name] = buffer(x) }
+        for name in squeakFiles { made[name] = recording(name) }
+    }
+
+    private func takeMade() {
+        buffers.merge(Self.made) { $1 }
+        if isRunning { hum() }
     }
 
     /// Starts the engine and the crowd hum. Silent (and harmless) if audio isn't available.
     func start() {
-        guard !isRunning else { return }
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        guard !isWanted else { return }
+        isWanted = true
         if voices.isEmpty {
             engine.attach(dipMixer)
             engine.attach(dipPitch)
@@ -190,20 +214,39 @@ final class Sounds {
             engine.attach(bed)
             engine.connect(bed, to: dipMixer, format: format)
         }
+        run()
+    }
+
+    private func run() {
+        triedAt = CACurrentMediaTime()
+        try? AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
+        try? AVAudioSession.sharedInstance().setActive(true)
         engine.mainMixerNode.outputVolume = FeelSettings.effectiveVolume()
-        do {
-            try engine.start()
-        } catch {
-            return
-        }
-        isRunning = true
+        guard (try? engine.start()) != nil else { return }
         // A voice's first play takes a while: not in the middle of a rally.
         for v in voices + dipVoices { v.play() }
-        if let b = buffers["bed"] {
-            bed.volume = FeelSettings.isOn(.crowd) ? 0.35 : 0
-            bed.scheduleBuffer(b, at: nil, options: .loops)
-            bed.play()
-        }
+        hum()
+    }
+
+    /// The crowd between rallies, round and round.
+    private func hum() {
+        guard let b = buffers["bed"] else { return }
+        bed.stop()
+        bed.volume = FeelSettings.isOn(.crowd) ? 0.35 : 0
+        bed.scheduleBuffer(b, at: nil, options: .loops)
+        bed.play()
+    }
+
+    /// iOS stops the engine for a call, and when headphones come or go. Starts it again: true when there's
+    /// sound. It tries once a second at most, as a try holds up the frame.
+    @discardableResult
+    func keepUp() -> Bool {
+        guard isWanted else { return false }
+        guard !engine.isRunning else { return true }
+        guard CACurrentMediaTime() - triedAt >= 1 else { return false }
+        for v in voices + dipVoices { v.stop() }
+        run()
+        return engine.isRunning
     }
 
     /// The big plays' sounds, made once for every match, while the first one's first serve is on its way.
@@ -224,11 +267,11 @@ final class Sounds {
     }
 
     func stop() {
-        guard isRunning else { return }
+        guard isWanted else { return }
+        isWanted = false
         bed.stop()
         for v in voices + dipVoices { v.stop() }
         engine.stop()
-        isRunning = false
     }
 
     /// What the dipping sounds play at now.
@@ -237,7 +280,7 @@ final class Sounds {
     /// Plays `cues`, less the groups turned off in the settings (read now, so a change mid-match
     /// takes at once), at the master volume. Time runs at `rate`.
     func play(_ cues: [Cue], rate: Double = 1) {
-        guard isRunning else { return }
+        guard keepUp() else { return }
         let enabled = FeelSettings.enabled()
         let volume = FeelSettings.effectiveVolume()
         if engine.mainMixerNode.outputVolume != volume { engine.mainMixerNode.outputVolume = volume }

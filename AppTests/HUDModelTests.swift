@@ -370,7 +370,7 @@ import Testing
                 for y in stride(from: CGFloat(0), through: layout.size.height, by: 40) {
                     let p = HUDModel.beside(CGPoint(x: x, y: y), in: layout.size)
                     #expect(abs(p.x - x) >= HUDModel.flashHalf + 12)
-                    #expect(p.x >= HUDModel.flashHalf && p.x <= layout.size.width - HUDModel.flashHalf && p.y > HUDLayout.topBand)
+                    #expect(p.x >= HUDModel.flashHalf && p.x <= layout.size.width - HUDModel.flashHalf && p.y > layout.topBand)
                     #expect(p.y < layout.thumbZoneTop, "grade flash entered thumb zone")
                 }
             }
@@ -381,7 +381,7 @@ import Testing
             }
             // Huddle READY floats cleanly in the bottom-right safe area, well clear of the top bar & score.
             let ready = layout.readyRect
-            #expect(ready.minY > HUDLayout.topBand + 100)
+            #expect(ready.minY > layout.topBand + 100)
             #expect(ready.maxX <= layout.size.width - layout.trailing)
             #expect(ready.maxY <= layout.size.height - max(layout.insets.bottom, HUDLayout.edge))
             #expect(!ready.intersects(layout.scoreRect))

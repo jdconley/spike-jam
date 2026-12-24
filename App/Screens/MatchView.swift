@@ -106,9 +106,9 @@ struct MatchView: View {
         .background(Color.black)
         .animation(.easeOut(duration: 0.2), value: host.hud.huddle == nil)
         .onDisappear { host.stop() }
-        // A solo match pauses in the background and picks up without a burst of steps.
+        // A solo match pauses in the background, and waits for you with the time-out card up.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { host.resume() } else { host.pause() }
+            if phase == .active { host.cameBack() } else { host.wentAway() }
         }
     }
 
@@ -132,12 +132,28 @@ struct MatchView: View {
             if let camp = host.camp {
                 CampOverlay(camp: camp, layout: layout)
             }
-            HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, isDrill: host.mode.isDrill, menu: leave)
+            HUDView(model: hud, layout: layout, autoplay: host.mode == .autoplay, isDrill: host.mode.isDrill,
+                    pauses: host.pauses, menu: { if host.leavesFromCorner() { leave() } })
             if let mission = host.mission, !host.mode.isDrill {
                 ObjectiveOverlay(tracker: mission, layout: layout,
                                  quiet: hud.bigWord != nil || (!host.mode.isArcade && hud.huddle != nil))
             }
             ArgumentOverlay(model: host.argument, size: layout.size)
+            cards
+            if let banner = host.net.state.banner {
+                NetBanner(text: banner)
+                    .scaleEffect(layout.scale)
+                    .position(x: layout.size.width / 2, y: layout.topBand + 34 * layout.scale)
+                    .allowsHitTesting(false)
+            }
+        }
+        .coordinateSpace(.named(MatchView.space))
+    }
+
+    /// What comes up over the match, in the middle of it.
+    private var cards: some View {
+        let hud = host.hud
+        return ZStack {
             if host.mission == nil, let camp = host.camp, camp.status.isComplete {
                 CampMasteryCard(
                     status: camp.status,
@@ -155,29 +171,30 @@ struct MatchView: View {
                     practiceMore: { host.continueDrill() },
                     campMenu: leave
                 )
-                .frame(width: layout.size.width, height: layout.size.height)
-                .transition(.scale(scale: 0.9).combined(with: .opacity))
-            }
-            if let banner = host.net.state.banner {
-                NetBanner(text: banner)
-                    .position(x: layout.size.width / 2, y: HUDLayout.topBand + 34)
-                    .allowsHitTesting(false)
+                .modifier(Entrance())
             }
             if host.net.state.over {
                 HostLeftCard(menu: leave)
-                    .frame(width: layout.size.width, height: layout.size.height)
+                    .modifier(Entrance())
             } else if host.mission == nil, let winner = host.result.winner {
                 MatchOverCard(won: winner == host.mode.localSide, score: hud.score,
                               combo: host.mode.isArcade ? hud.combo : nil,
                               again: host.canPlayAgain ? { host.playAgain() } : nil,
                               waiting: host.mode.network.map { !$0.isHost } ?? false, menu: leave)
-                .frame(width: layout.size.width, height: layout.size.height)
+                    .modifier(Entrance())
+            } else if let phase = host.timeOut.phase {
+                TimeOutOverlay(phase: phase, note: host.timeOutNote, playOn: { host.playOn() }, leave: leave)
+                    .transition(.opacity)
             }
         }
-        .coordinateSpace(.named(MatchView.space))
+        .placed(in: CGRect(origin: .zero, size: hud.layout.size), scale: hud.layout.scale)
+        .animation(.easeOut(duration: 0.15), value: host.timeOut.phase == nil)
+        .animation(.spring(response: 0.32, dampingFraction: 0.75), value: host.result.winner)
+        .animation(.spring(response: 0.32, dampingFraction: 0.75), value: host.camp?.status.isComplete)
     }
 
     nonisolated static let space = "match"
+
 
     private func leave() {
         host.stop()
@@ -195,6 +212,91 @@ private struct SlowTimeVignette: View {
                            center: .center, startRadiusFraction: 0, endRadiusFraction: 0.72)
             .opacity(model.slow * SlowLook.opacity)
             .accessibilityHidden(true)
+    }
+}
+
+/// A card that comes up at the end: it pops in, and its buttons wait a moment, as the last tap at the ball
+/// may still be on its way down.
+private struct Entrance: ViewModifier {
+    @State private var isReady = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .allowsHitTesting(isReady)
+            .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
+            .task {
+                try? await Task.sleep(for: .seconds(0.6))
+                isReady = true
+            }
+    }
+}
+
+/// The match stands still, or on the same Wi-Fi goes on behind it: play on, or leave. Then the count back in.
+private struct TimeOutOverlay: View {
+    let phase: TimeOut.Phase
+    let note: String?
+    let playOn: () -> Void
+    let leave: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            // It takes the taps the card doesn't.
+            HUDStyle.navy.opacity(phase == .card ? 0.5 : 0.001)
+                .contentShape(Rectangle())
+                .accessibilityHidden(true)
+            switch phase {
+            case .card: card
+            case .count(let n):
+                Text("\(n)")
+                    .font(.system(size: 110, weight: .black).width(.condensed).italic()).monospacedDigit()
+                    .foregroundStyle(.white)
+                    .shadow(color: HUDStyle.navy, radius: 0, x: 4, y: 5)
+                    .shadow(color: HUDStyle.pink, radius: 0, x: 2, y: 3)
+                    .id(n)
+                    .transition(reduceMotion ? .opacity : .asymmetric(insertion: .scale(scale: 1.6).combined(with: .opacity), removal: .opacity))
+                    .accessibilityIdentifier("timeOutCount")
+            }
+        }
+        .animation(.snappy(duration: 0.18), value: phase)
+    }
+
+    private var card: some View {
+        VStack(spacing: 14) {
+            Text("TIME OUT")
+                .font(.system(size: 40, weight: .black).width(.condensed).italic())
+                .foregroundStyle(.white)
+            if let note {
+                Text(note)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            HStack(spacing: 12) {
+                Button(action: playOn) {
+                    Label("PLAY ON", systemImage: "play.fill")
+                        .font(.system(size: 18, weight: .black))
+                        .foregroundStyle(HUDStyle.navy)
+                        .padding(.horizontal, 22).frame(minHeight: 50)
+                        .background(HUDStyle.mint, in: SlashPanel())
+                }
+                .accessibilityIdentifier("playOn")
+                Button(action: leave) {
+                    Text("LEAVE")
+                        .font(.system(size: 18, weight: .black))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22).frame(minHeight: 50)
+                        .background(.white.opacity(0.15), in: SlashPanel())
+                }
+                .accessibilityIdentifier("leaveMatch")
+            }
+            .buttonStyle(Press())
+        }
+        .padding(28)
+        .background(HUDStyle.navy.opacity(0.96), in: RoundedRectangle(cornerRadius: 5))
+        .overlay(alignment: .top) { Rectangle().fill(HUDStyle.pink).frame(height: 4) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
     }
 }
 
@@ -246,6 +348,7 @@ private struct MatchOverCard: View {
                         .background(.white.opacity(0.15), in: SlashPanel())
                 }
             }
+            .buttonStyle(Press())
         }
         .padding(28)
         .background(HUDStyle.navy.opacity(0.96), in: RoundedRectangle(cornerRadius: 5))
@@ -283,6 +386,7 @@ private struct HostLeftCard: View {
                     .padding(.horizontal, 22).frame(minHeight: 50)
                     .background(HUDStyle.mint, in: SlashPanel())
             }
+            .buttonStyle(Press())
         }
         .padding(28)
         .background(HUDStyle.navy.opacity(0.96), in: RoundedRectangle(cornerRadius: 5))
@@ -295,6 +399,22 @@ private struct HostLeftCard: View {
 @Observable
 final class MatchResult {
     var winner: TeamSide?
+}
+
+/// The player's own pause.
+@MainActor
+@Observable
+final class TimeOut {
+    enum Phase: Equatable {
+        /// PLAY ON or LEAVE.
+        case card
+        /// Three, two, one, back into the rally.
+        case count(Int)
+    }
+    fileprivate(set) var phase: Phase?
+
+    /// Between two numbers of the count.
+    static let beat = 0.5
 }
 
 /// Owns a match: its client loop, scene, camera, ownership, touches, HUD, haptics and sound.
@@ -342,6 +462,9 @@ final class MatchHost {
     let result = MatchResult()
     /// The network banner, for a match on the same Wi-Fi.
     let net = NetStatus()
+    /// The time-out on now.
+    let timeOut = TimeOut()
+    private var counting: Task<Void, Never>?
     /// Live Skills Camp drill state, when in `.drill` mode.
     let camp: CampHUD?
 
@@ -443,6 +566,7 @@ final class MatchHost {
             self?.send(action, at: time)
         }
         pad?.onDirection = { [weak self] in self?.haptics?.play([Haptics.tick]) }
+        pad?.onAnswer = { [weak self] in self?.answer($0) }
         hud.send = { [weak self] action in self?.send(action, at: CACurrentMediaTime()) }
         // A robot's thumbs learn nothing for this phone's player.
         if human != nil, !mode.robotPlays, !mode.isArcade { hud.defaults = .standard }
@@ -553,6 +677,8 @@ final class MatchHost {
             let controller = ControllerInput(pad: pad, hud: hud)
             controller.isPaused = { [weak loop] in loop?.isPaused == true }
             controller.skipArgument = { [weak self] in self?.skipArgument(.began) == true }
+            controller.timeOut = { [weak self] in self?.menuPressed() == true }
+            controller.playOn = { [weak self] in self?.playOn() == true }
             controller.start()
             self.controller = controller
             if mode.robotPlays { demo = DemoThumbs(sticks: sticks, ownership: ownership) }
@@ -568,19 +694,159 @@ final class MatchHost {
         // Leaving and disappearing both stop it; only a match that ran gives the timer back.
         if loop?.isRunning == true { UIApplication.shared.isIdleTimerDisabled = false }
         missionOver?.cancel()
+        counting?.cancel()
         loop?.stop()
         controller?.stop()
         sounds.stop()
         bigPlays.detach()
     }
 
-    /// The app left the screen: the match freezes (solo) and the thumbs let go.
+    /// A tap that doesn't touch the ball answers too: the toss, and a light tick when there's nothing to hit.
+    private func answer(_ a: ActionPad.Answer) {
+        switch a {
+        case .toss:
+            haptics?.play([Haptics.toss])
+            sounds.play([.set])
+        case .early:
+            haptics?.play([Haptics.tick])
+        }
+    }
+
+    // MARK: Time-outs
+
+    /// Someone's playing here, who may want a break.
+    var hasTimeOuts: Bool { human != nil && !mode.robotPlays }
+
+    /// There's a match on to stop, or to lose by leaving.
+    var canCallTimeOut: Bool {
+        hasTimeOuts && loop?.isRunning == true && missionOver == nil && result.winner == nil && !net.state.over
+            && camp?.status.isComplete != true
+    }
+
+    /// The button in the corner is a pause button, until the match is over.
+    var pauses: Bool {
+        hasTimeOuts && mode.network == nil && result.winner == nil && camp?.status.isComplete != true
+    }
+
+    /// The last point's down, but the replay or big play it earned is still on, so nobody's been told.
+    var isSettling: Bool { loop?.client.current.phase == .matchOver && result.winner == nil && !net.state.over && camp == nil }
+
+    /// The button in the corner was tapped: true to leave. With a match on it calls a time-out instead, and in
+    /// the moment between a chapter's last point and the story it does nothing, or the chapter wouldn't count.
+    func leavesFromCorner() -> Bool {
+        guard missionOver == nil, !isSettling else { return false }
+        guard canCallTimeOut else { return true }
+        callTimeOut()
+        return false
+    }
+
+    /// What leaving means.
+    var timeOutNote: String? {
+        if let n = mode.network {
+            return n.isHost ? "The match is still going. If you leave, it ends for everyone." : "The match is still going."
+        }
+        if mode.isDrill { return nil }
+        // A chapter's goals count the moment they're stamped.
+        return mission == nil ? "Leave now and this one doesn't count." : "Leave now and the match starts over. Your goals are safe."
+    }
+
+    /// Stops the match and puts the card up. On the same Wi-Fi the others play on, so only the card.
+    func callTimeOut() {
+        guard canCallTimeOut else { return }
+        counting?.cancel()
+        timeOut.phase = .card
+        if mode.network == nil { pause() }
+    }
+
+    /// Back to the match: at once, or with the ball in the air after a count of three.
+    @discardableResult
+    func playOn() -> Bool {
+        guard timeOut.phase == .card else { return false }
+        guard mode.network == nil else {
+            timeOut.phase = nil
+            return true
+        }
+        guard isBallUp else {
+            timeOut.phase = nil
+            resume()
+            return true
+        }
+        sounds.start()
+        count(3)
+        counting = Task { [weak self] in
+            for n in [2, 1, 0] {
+                try? await Task.sleep(for: .seconds(TimeOut.beat))
+                // Cancelled after it woke counts too.
+                guard !Task.isCancelled else { return }
+                self?.count(n)
+            }
+        }
+        return true
+    }
+
+    private func count(_ n: Int) {
+        guard n > 0 else {
+            timeOut.phase = nil
+            resume()
+            return
+        }
+        timeOut.phase = .count(n)
+        haptics?.play([Haptics.tick])
+        sounds.play([.set])
+    }
+
+    /// There's a ball to get to: the rally is on, past the wait to serve.
+    private var isBallUp: Bool {
+        guard let s = loop?.client.current, s.phase == .rally else { return false }
+        return !CourtScene.isServeWaiting(s) || s.serveToss != nil
+    }
+
+    /// A gamepad's Menu button. In the huddle it's READY.
+    private func menuPressed() -> Bool {
+        if timeOut.phase == .card { return playOn() }
+        guard canCallTimeOut, timeOut.phase != nil || !isSettling, timeOut.phase != nil || mode.isArcade || hud.huddle == nil else { return false }
+        callTimeOut()
+        return true
+    }
+
+    /// The match is over, or another's on: nothing to come back to.
+    private func endTimeOut() {
+        counting?.cancel()
+        if timeOut.phase != nil { timeOut.phase = nil }
+    }
+
+    /// The app left the screen.
+    func wentAway() {
+        counting?.cancel()
+        pause()
+        if mode.network == nil { callTimeOut() }
+    }
+
+    /// The app is back. A match someone was playing waits for them; what nobody was plays on.
+    func cameBack() {
+        guard timeOut.phase == nil || mode.network != nil else { return }
+        guard camp?.status.isComplete != true else {
+            // The drill's card is up, and the drill waits behind it.
+            if loop?.isRunning == true { sounds.start() }
+            return
+        }
+        resume()
+    }
+
+    /// The match freezes (solo), silently, and the thumbs let go.
     func pause() {
         loop?.pause()
+        sounds.stop()
+        // A phone left on the bench can go to sleep.
+        if loop?.isRunning == true { UIApplication.shared.isIdleTimerDisabled = false }
         freeze()
     }
 
     func resume() {
+        if loop?.isRunning == true {
+            sounds.start()
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
         // What the controller did meanwhile, before its presses count again.
         controller?.sync()
         loop?.resume()
@@ -609,6 +875,7 @@ final class MatchHost {
         drill.session.continuePracticing()
         camp.status = drill.session.status
         loop?.resume()
+        if loop?.isRunning == true { UIApplication.shared.isIdleTimerDisabled = true }
         freeze()
     }
 
@@ -641,6 +908,7 @@ final class MatchHost {
         overSince = nil
         reportedOver = false
         result.winner = nil
+        endTimeOut()
         presentation.reset()
         bigPlays.startOver()
         hapticOnce = PlayLatch()
@@ -694,6 +962,7 @@ final class MatchHost {
         guard let scene else { return }
         if let n = mode.network {
             net.set(n.status(now: CACurrentMediaTime()))
+            if net.state.over { endTimeOut() }
             freeze()
             // The host played again: a guest's loop has the new match.
             if let g = client as? GuestClientLoop, g.matchNumber != guestMatch {
@@ -858,6 +1127,7 @@ final class MatchHost {
             if !reportedOver, let w = s.score.winner {
                 reportedOver = true
                 result.winner = w
+                endTimeOut()
                 if let mission {
                     endMission(mission.finish(won: w == .home), after: 0.9)
                 } else if w == mode.localSide, !mode.robotPlays {
@@ -880,7 +1150,7 @@ final class MatchHost {
 
 extension MatchHost {
     /// A breath after the last point, then on with the story.
-    private func endMission(_ o: Outcome, after seconds: Double) {
+    func endMission(_ o: Outcome, after seconds: Double) {
         missionOver = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             self?.onMissionOver(o)

@@ -33,22 +33,26 @@ struct HUDView: View {
     let layout: HUDLayout
     let autoplay: Bool
     var isDrill: Bool = false
+    /// The button in the corner stops the match, instead of leaving it.
+    var pauses = false
     let menu: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        let k = layout.scale
+        return ZStack(alignment: .topLeading) {
             HUDCanvas(model: model)
                 .allowsHitTesting(false)
             Button(action: menu) {
-                Image(systemName: "xmark")
+                Image(systemName: pauses ? "pause.fill" : "xmark")
                     .font(.system(size: 15, weight: .black))
                     .foregroundStyle(.white)
-                    .frame(width: HUDLayout.menuSize, height: HUDLayout.menuSize)
+                    .frame(width: layout.menuSize / k, height: layout.menuSize / k)
                     .background(HUDStyle.ink, in: Circle())
             }
-            .accessibilityLabel("Menu")
-            .position(x: layout.menuRect.midX, y: layout.menuRect.midY)
+            .buttonStyle(Press())
+            .accessibilityLabel(pauses ? "Time out" : "Leave")
+            .placed(in: layout.menuRect, scale: k)
             if let prompt = model.prompt {
                 HStack(spacing: 6) {
                     if model.arcade {
@@ -74,21 +78,18 @@ struct HUDView: View {
                         ShotPill(badge: badge)
                     }
                 }
-                .frame(width: layout.promptRect.width, alignment: .leading)
-                .position(x: layout.promptRect.midX, y: layout.promptRect.midY)
+                .placed(in: layout.promptRect, scale: k, alignment: .leading)
                 .allowsHitTesting(false)
             }
             if !isDrill, let tip = model.tip {
                 ControlTipBar(tip: tip)
-                    .frame(width: layout.tipRect.width, height: layout.tipRect.height)
-                    .position(x: layout.tipRect.midX, y: layout.tipRect.midY)
+                    .placed(in: layout.tipRect, scale: k)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
             if model.arcade {
                 ArcadeScore(score: model.score)
-                    .frame(width: layout.scoreRect.width, height: layout.scoreRect.height)
-                    .position(x: layout.scoreRect.midX, y: layout.scoreRect.midY)
+                    .placed(in: layout.scoreRect, scale: k)
                     .allowsHitTesting(false)
                 if model.combo.current >= 2 {
                     Label("×\(model.combo.current)  COMBO", systemImage: "bolt.fill")
@@ -96,20 +97,21 @@ struct HUDView: View {
                         .foregroundStyle(HUDStyle.navy)
                         .padding(.horizontal, 12).frame(height: 24)
                         .background { SlashPanel().fill(HUDStyle.mint).shadow(color: HUDStyle.pink, radius: 0, y: 3) }
-                        .position(x: layout.scoreRect.maxX - 60, y: layout.tipRect.midY)
                         .id(model.combo.current)
                         .transition(reduceMotion ? .opacity : .scale(scale: 1.35).combined(with: .opacity))
+                        .scaleEffect(k)
+                        .position(x: layout.scoreRect.maxX - 60 * k, y: layout.tipRect.midY)
                         .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.65), value: model.combo.current)
                         .allowsHitTesting(false)
                 }
             } else if !isDrill {
                 ScoreChip(score: model.score, autoplay: autoplay, you: model.ownership.localSide ?? .home, ball: model.followsBall)
-                    .frame(width: layout.scoreRect.width, height: layout.scoreRect.height)
-                    .position(x: layout.scoreRect.midX, y: layout.scoreRect.midY)
+                    .placed(in: layout.scoreRect, scale: k)
                     .allowsHitTesting(false)
             }
             if let b = model.banner {
                 BannerText(banner: b)
+                    .scaleEffect(k)
                     .position(x: layout.size.width / 2, y: layout.size.height * 0.42)
                     .id(b.serial)
                     .transition(.scale(scale: 2.2).combined(with: .opacity))
@@ -372,7 +374,8 @@ private struct HUDCanvas: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Canvas { ctx, canvasSize in
+        let k = model.layout.scale, topBand = model.layout.topBand
+        return Canvas { ctx, canvasSize in
             if !reduceMotion, model.spikeRush > 0 {
                 // Short tapered streaks at the edges keep the ball and timing target clear.
                 let strength = CGFloat(model.spikeRush)
@@ -397,7 +400,7 @@ private struct HUDCanvas: View {
                 // their thumbs. Keep clear of the timing ring's center so it never competes with it.
                 let ringOrigin = model.ring?.center ?? model.serveReady?.at
                 let trimmed: [CGPoint] = if let origin = ringOrigin {
-                    arc.points.filter { hypot($0.x - origin.x, $0.y - origin.y) >= 22 }
+                    arc.points.filter { hypot($0.x - origin.x, $0.y - origin.y) >= 22 * k }
                 } else {
                     arc.points
                 }
@@ -440,8 +443,8 @@ private struct HUDCanvas: View {
             if let sr = model.serveReady {
                 // Pre-toss serve cue right where the toss will peak so the player sees the timing
                 // spot before pressing to toss.
-                let inner: CGFloat = 26
-                let outerSize = inner + 14 + 12 * CGFloat(sr.pulse)
+                let inner = 26 * k
+                let outerSize = inner + (14 + 12 * CGFloat(sr.pulse)) * k
                 let core = CGRect(x: sr.at.x - inner / 2, y: sr.at.y - inner / 2, width: inner, height: inner)
                 let halo = CGRect(x: sr.at.x - outerSize / 2, y: sr.at.y - outerSize / 2, width: outerSize, height: outerSize)
                 // The same cue crosses bright sky and dark stands during the camera pullback.
@@ -455,7 +458,7 @@ private struct HUDCanvas: View {
                 orbit.stroke(Path(ellipseIn: halo), with: .color(HUDStyle.mint),
                              style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
                 if !model.arcade {
-                    let labelY = max(sr.at.y - 30, HUDLayout.topBand + 36)
+                    let labelY = max(sr.at.y - 30 * k, topBand + 36 * k)
                     pill(ctx, sr.label, at: CGPoint(x: sr.at.x, y: labelY), size: 11, fg: .black, bg: HUDStyle.mint.opacity(0.92),
                          padX: 8, padY: 3)
                 }
@@ -463,8 +466,8 @@ private struct HUDCanvas: View {
             if let ring = model.ring, ring.opacity > 0 {
                 // High-contrast target ring + decelerating approach ring: closes briskly from wide
                 // out, eases gently into the target circle, and pops bright green in the sweet spot.
-                let inner: CGFloat = 26
-                let size = HUDModel.RingState.easedDiameter(progress: ring.progress, inner: inner, span: 88)
+                let inner = 26 * k
+                let size = HUDModel.RingState.easedDiameter(progress: ring.progress, inner: inner, span: 88 * k)
                 let outer = CGRect(x: ring.center.x - size / 2, y: ring.center.y - size / 2, width: size, height: size)
                 let core = CGRect(x: ring.center.x - inner / 2, y: ring.center.y - inner / 2, width: inner, height: inner)
                 var faded = ctx
@@ -476,8 +479,8 @@ private struct HUDCanvas: View {
                              lineWidth: ring.perfect ? 3 : 2)
                 if ring.perfect {
                     if model.arcade {
-                        let cue = CGPoint(x: min(max(ring.center.x, 32), canvasSize.width - 32),
-                                          y: max(ring.center.y - 37, HUDLayout.topBand + 16))
+                        let cue = CGPoint(x: min(max(ring.center.x, 32 * k), canvasSize.width - 32 * k),
+                                          y: max(ring.center.y - 37 * k, topBand + 16 * k))
                         pill(ctx, "TAP!", at: cue, size: 14, fg: .black, bg: HUDStyle.perfect, padX: 8, padY: 3)
                     }
                     faded.stroke(Path(ellipseIn: outer), with: .color(HUDStyle.perfect.opacity(0.36)), lineWidth: 9)
@@ -488,7 +491,7 @@ private struct HUDCanvas: View {
                              lineWidth: ring.perfect ? 3.5 : 3)
             }
             for flash in model.flashes {
-                let text = ctx.resolve(Text(flash.text).font(.system(size: flash.dime ? 26 : 18, weight: .black).width(.condensed).italic())
+                let text = ctx.resolve(Text(flash.text).font(.system(size: (flash.dime ? 26 : 18) * k, weight: .black).width(.condensed).italic())
                     .foregroundStyle(flash.dime ? HUDStyle.mint : flash.perfect ? HUDStyle.perfect : .white))
                 var shadow = ctx
                 shadow.opacity = flash.opacity
@@ -500,8 +503,9 @@ private struct HUDCanvas: View {
 
     private func pill(_ ctx: GraphicsContext, _ s: String, at p: CGPoint, size: CGFloat, fg: Color, bg: Color,
                       padX: CGFloat = 6, padY: CGFloat = 2.5) {
-        let text = ctx.resolve(Text(s).font(.system(size: size, weight: .heavy)).foregroundStyle(fg))
-        let m = text.measure(in: CGSize(width: 300, height: 100))
+        let k = model.layout.scale, padX = padX * k, padY = padY * k
+        let text = ctx.resolve(Text(s).font(.system(size: size * k, weight: .heavy)).foregroundStyle(fg))
+        let m = text.measure(in: CGSize(width: 300 * k, height: 100 * k))
         let r = CGRect(x: p.x - m.width / 2 - padX, y: p.y - m.height / 2 - padY, width: m.width + 2 * padX,
                        height: m.height + 2 * padY)
         ctx.fill(SlashPanel().path(in: r), with: .color(bg))

@@ -11,12 +11,24 @@ struct ThumbOverlay: View {
     static let ringOpacity = 0.2
     static let pushOpacity = 0.85
     static let ringRadius: CGFloat = 42
+    /// One-tap play: a tap's ring, plain to see on the bright court, opening out as it goes.
+    static let tapOpacity = 0.8
+    static let tapRadius: CGFloat = 30
+    static let tapGrowth: CGFloat = 16
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Canvas { ctx, _ in
             for t in model.thumbs {
                 var faded = ctx
                 faded.opacity = t.opacity
+                if model.arcade {
+                    let radius = Self.tapRadius + (reduceMotion ? 0 : Self.tapGrowth * (1 - t.opacity))
+                    let r = CGRect(x: t.center.x - radius, y: t.center.y - radius, width: 2 * radius, height: 2 * radius)
+                    faded.stroke(Path(ellipseIn: r), with: .color(HUDStyle.navy.opacity(0.45)), lineWidth: 7)
+                    faded.stroke(Path(ellipseIn: r), with: .color(.white.opacity(Self.tapOpacity)), lineWidth: 3)
+                    continue
+                }
                 let r = CGRect(x: t.center.x - Self.ringRadius, y: t.center.y - Self.ringRadius,
                                width: 2 * Self.ringRadius, height: 2 * Self.ringRadius)
                 faded.stroke(Path(ellipseIn: r), with: .color(.white.opacity(Self.ringOpacity)), lineWidth: 3)

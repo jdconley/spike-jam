@@ -636,6 +636,24 @@ import Testing
         #expect(rig.s.serveToss != nil)
     }
 
+    /// Every tap answers: the toss, a tap with the ring still wide open, and a tap at nothing. A tap at the ball
+    /// doesn't, as the touch has its own haptic.
+    @Test func everyTapAnswers() {
+        let rig = PlayRig(.opening(.serve))
+        rig.pad.arcade = true
+        var answers: [ActionPad.Answer] = []
+        rig.pad.onAnswer = { answers.append($0) }
+        let toss = rig.now + 0.2
+        rig.down(.action, at: toss)
+        #expect(answers == [.toss])
+        rig.down(.action, at: toss + Tuning.tossSeconds - ActionPad.earlyLine - 0.1)
+        #expect(answers == [.toss, .early] && rig.sink.actions.count == 1)
+        rig.down(.action, at: toss + Tuning.tossSeconds)
+        #expect(answers.count == 2 && rig.sink.actions.count == 2)
+        rig.down(.action, at: toss + Tuning.tossSeconds + 0.05)
+        #expect(answers == [.toss, .early, .early] && rig.sink.actions.count == 2)
+    }
+
     @Test func streakCountsOnlyCleanTouches() {
         var combo = ArcadeCombo()
         for grade in [Grade.good, .perfect, .miss, .good] { combo.record(grade) }

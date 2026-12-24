@@ -1,4 +1,5 @@
 import AVFoundation
+import QuartzCore
 import SpikeCore
 
 /// The story's music: short loops synthesized at launch like the rest of the sound, and off with the
@@ -16,12 +17,15 @@ final class Soundtrack {
         case showdown
     }
 
-    private let engine = AVAudioEngine()
+    let engine = AVAudioEngine()
     private let nodes = [AVAudioPlayerNode(), AVAudioPlayerNode()]
     private var front = 0
     private(set) var playing: Loop?
     private var wanted: Loop?
-    private var isRunning = false
+    /// Started, and not stopped since: iOS may have stopped the engine meanwhile (`Sounds.keepUp`).
+    private var isWanted = false
+    private var isRunning: Bool { isWanted && engine.isRunning }
+    private var triedAt = -Double.infinity
     private var fade: Task<Void, Never>?
     nonisolated static let level: Float = 0.5
 
@@ -31,26 +35,40 @@ final class Soundtrack {
     }
 
     func start() {
-        guard !isRunning else { return }
+        guard !isWanted else { return }
+        isWanted = true
         let format = AVAudioFormat(standardFormatWithSampleRate: Synth.rate, channels: 1)!
         for n in nodes where n.engine == nil {
             engine.attach(n)
             engine.connect(n, to: engine.mainMixerNode, format: format)
             n.volume = 0
         }
+        run()
+    }
+
+    private func run() {
+        triedAt = CACurrentMediaTime()
         try? AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         guard (try? engine.start()) != nil else { return }
-        isRunning = true
         refreshVolume()
         if let wanted { play(wanted) }
+    }
+
+    /// Starts the music again after a call, or when headphones came or went.
+    func keepUp() {
+        guard isWanted, !engine.isRunning, CACurrentMediaTime() - triedAt >= 1 else { return }
+        fade?.cancel()
+        for n in nodes { n.stop() }
+        playing = nil
+        run()
     }
 
     func stop() {
         fade?.cancel()
         for n in nodes { n.stop() }
         engine.stop()
-        isRunning = false
+        isWanted = false
         playing = nil
     }
 

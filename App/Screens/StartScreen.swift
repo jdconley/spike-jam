@@ -268,7 +268,7 @@ struct StartScreen: View {
         .ignoresSafeArea(.container, edges: [.leading, .bottom])
         .background(LinearGradient(colors: [Color(red: 0.06, green: 0.10, blue: 0.31), ink],
                                    startPoint: .top, endPoint: .bottom).ignoresSafeArea())
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .sheet(isPresented: $showSettings) { SettingsSheet() }
         .onAppear { if startInSettings { showSettings = true } }
     }

@@ -70,7 +70,7 @@ lets go, and it rockets off out of sight.
 
 ![A crater, the ball squashed in it](docs/art/bigplays/bounce-squash.png)
 
-On a gamepad, press A or the right trigger to time your touches. In Classic, use the left stick or D-pad to aim and the right stick to choose your shot.
+On a gamepad, press A or the right trigger to time your touches. In Classic, use the left stick or D-pad to aim and the right stick to choose your shot. Menu calls a time-out (in Classic's huddle it's READY), and A plays on.
 
 ![Aiming a kill](docs/art/thumb-hit.png)
 ![Choosing a hitter for the set](docs/art/thumb-set.png)

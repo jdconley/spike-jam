@@ -963,7 +963,7 @@ extension simd_float4x4 {
                         let box = CGRect(x: flash.at.x - HUDModel.flashHalf + 8, y: flash.at.y - 8, width: 2 * HUDModel.flashHalf - 16, height: 16)
                         #expect(!box.intersects(HUDModel.wordRect(word, layout.size)), "\(k) \(y)")
                         #expect(hypot(flash.at.x - layout.size.width / 2, flash.at.y - y * layout.size.height) > 40, "\(k) \(y) on the ball")
-                        #expect(flash.at.x >= HUDModel.flashHalf && flash.at.x <= layout.size.width - HUDModel.flashHalf && flash.at.y > HUDLayout.topBand)
+                        #expect(flash.at.x >= HUDModel.flashHalf && flash.at.x <= layout.size.width - HUDModel.flashHalf && flash.at.y > layout.topBand)
                         rig.wait(1)
                     }
                     rig.wait(20)

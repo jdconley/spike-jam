@@ -45,6 +45,10 @@ final class ControllerInput {
     var isPaused: () -> Bool = { false }
     /// Skips an argument with the referee, if one is on: true when the press went to that.
     var skipArgument: () -> Bool = { false }
+    /// The Menu button, outside the huddle: true when it called a time-out or ended one.
+    var timeOut: () -> Bool = { false }
+    /// A, with the time-out card up: true when it was, and the match plays on.
+    var playOn: () -> Bool = { false }
 
     /// The controller in use: the last one pressed or pushed.
     private var source: ObjectIdentifier?
@@ -157,8 +161,13 @@ final class ControllerInput {
             MainActor.assumeIsolated { self?.moved(rightStick: Self.point(x, y), at: CACurrentMediaTime(), from: id) }
         }
         g.buttonMenu.pressedChangedHandler = { [weak self] _, _, pressed in
-            MainActor.assumeIsolated { self?.huddle(pressed) { $0.controllerStart() } }
+            MainActor.assumeIsolated { self?.menu(pressed) }
         }
+    }
+
+    func menu(_ pressed: Bool) {
+        if pressed, timeOut() { return }
+        huddle(pressed) { $0.controllerStart() }
     }
 
     private func huddle(_ pressed: Bool, _ act: (HUDModel) -> Void) {
@@ -188,6 +197,7 @@ final class ControllerInput {
     func button(_ b: Button, _ pressed: Bool, at t: Double, from id: ObjectIdentifier) {
         guard takes(id, over: pressed) else { return }
         if pressed {
+            if b == .a, playOn() { return }
             guard !isPaused() else { return }
             if skipArgument() { return }
             // In the huddle, A/B/Y drive the radial ring.

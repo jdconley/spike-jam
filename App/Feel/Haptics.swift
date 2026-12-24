@@ -102,6 +102,8 @@ final class Haptics {
 
     /// A thumb's push picked a new direction.
     static let tick = Pulse(style: .light, intensity: 0.4)
+    /// The ball leaving your hand to serve, as in the story's first scene.
+    static let toss = Pulse(style: .soft, intensity: 0.6)
 
     private var generators: [Pulse.Style: UIImpactFeedbackGenerator] = [:]
 

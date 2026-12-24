@@ -69,7 +69,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
                 checked += 1
                 // Their court lies between the bands, so no fixed rect (all in the bands) touches it.
                 for c in corners {
-                    #expect(c.y > HUDLayout.topBand && c.y < layout.courtBottom, "\(window) \(layout.size): \(c)")
+                    #expect(c.y > layout.topBand && c.y < layout.courtBottom, "\(window) \(layout.size): \(c)")
                     #expect(c.x >= 0 && c.x <= layout.size.width)
                 }
                 let top = corners.map(\.y).min()!, bottom = corners.map(\.y).max()!
@@ -126,7 +126,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
                             Issue.record("server point behind the camera")
                             return
                         }
-                        #expect(q.x > 0 && q.x < layout.size.width && q.y > HUDLayout.topBand && q.y < layout.courtBottom,
+                        #expect(q.x > 0 && q.x < layout.size.width && q.y > layout.topBand && q.y < layout.courtBottom,
                                 "\(layout.size) \(p) at \(q)")
                     }
                     checked += 1
@@ -247,7 +247,7 @@ private func play(local: TeamSide, seed: UInt64, seconds: Double, _ visit: (Game
                             Issue.record("\(id) behind the camera")
                             continue
                         }
-                        #expect(q.x > 8 && q.x < layout.size.width - 8 && q.y > HUDLayout.topBand + 8 && q.y < layout.size.height - 8,
+                        #expect(q.x > 8 && q.x < layout.size.width - 8 && q.y > layout.topBand + 8 && q.y < layout.size.height - 8,
                                 "\(layout.size) \(local) \(id) at \(q)")
                     }
                 }
@@ -379,7 +379,7 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
             guard isBehind(kind) else { return }
             for c in CameraDirector.courtCorners(local.other) {
                 guard let q = view.point(c), q.x >= 0, q.x <= layout.size.width,
-                      q.y > HUDLayout.topBand, q.y < layout.courtBottom else {
+                      q.y > layout.topBand, q.y < layout.courtBottom else {
                     Issue.record("\(layout.size) \(local) \(kind): corner \(c) at \(String(describing: view.point(c)))")
                     return
                 }
@@ -595,7 +595,7 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
         #expect(rig.ownership.window(ContactID(raw: 77)) == nil)
     }
 
-    @Test func soundCues() {
+    @Test func soundCues() async {
         let s = GameState(settings: MatchSettings())
         let id = s.lineups[0].server()
         let cues = Sounds.cues(for: [
@@ -605,8 +605,10 @@ private func tilt(_ view: ScreenProjector, at spot: LocalSpot, local: TeamSide) 
             FeltEvent(event: .point(.home, .kill)),
         ])
         #expect(cues == [.set, .net, .floor, .whistle(.rallyEnd), .crowd(level: 0.45), .floor, .whistle(.rallyEnd), .crowd(level: 1)])
-        // The synthesized buffers build without trouble.
-        _ = Sounds()
+        // The synthesized buffers build without trouble, a moment after the first one's made.
+        let sounds = Sounds()
+        for _ in 0..<200 where !sounds.isReady { try? await Task.sleep(for: .milliseconds(50)) }
+        #expect(sounds.isReady)
     }
 
     @Test func startChoicesMakeTheSettings() {
