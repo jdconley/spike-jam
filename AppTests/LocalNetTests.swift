@@ -18,25 +18,36 @@ final class SimBox {
 @MainActor
 final class NetRig {
     static let frame = 1.0 / 120
-    var now = 1000.0
+    var now: Double
     let host: HostSession
     let guest: GuestSession
+    /// The Wi-Fi between them, when a test has it lose packets.
+    let wifi: Wifi?
     private(set) var hostLoop: HostClientLoop?
     /// The host's game loop is paused (its app left the screen): its frames don't run.
     var hostPaused = false
     var hostSim: SimBox?
     var guestSims: [HumanID: SimBox] = [:]
+    /// Real time between frames, for the packets. A test that times something lets it run at full length.
+    var pace = Duration.microseconds(400)
     /// Packets each phone had received, and when it last had one.
     private var hostHeard = (count: -1, at: 0.0), guestHeard = (count: -1, at: 0.0)
 
     init(settings: MatchSettings, guestTeam: TeamSide, hostTeam: TeamSide = .home, guestPick: Pick = .ball,
-         versions: (guest: Int, host: Int) = (Wire.version, Wire.version)) async throws {
+         versions: (guest: Int, host: Int) = (Wire.version, Wire.version), throughWifi: Bool = false,
+         now: Double = 1000) async throws {
+        self.now = now
         host = HostSession(identity: NetIdentity(nickname: "Pancake Otter", token: 1), settings: settings, advertise: false,
                            version: versions.host)
         host.hostTeam = hostTeam
         let deadline = Date().addingTimeInterval(5)
         while host.port == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        let port = try #require(host.port.flatMap { NWEndpoint.Port(rawValue: $0) })
+        var port = try #require(host.port.flatMap { NWEndpoint.Port(rawValue: $0) })
+        wifi = throughWifi ? Wifi(to: .hostPort(host: "127.0.0.1", port: port)) : nil
+        if let wifi {
+            while wifi.near.port == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            port = try #require(wifi.near.port.flatMap { NWEndpoint.Port(rawValue: $0) })
+        }
         guest = GuestSession(identity: NetIdentity(nickname: "Kong Koala", token: 2),
                              host: NearbyHost(name: "Pancake Otter", endpoint: .hostPort(host: "127.0.0.1", port: port)),
                              team: guestTeam, now: now, version: versions.guest)
@@ -67,7 +78,7 @@ final class NetRig {
             if let hostLoop { _ = hostLoop.advance(to: now) } else { host.pump(now: now) }
         }
         _ = guest.loop.advance(to: now)
-        try? await Task.sleep(for: packetsAreLate ? .milliseconds(25) : .microseconds(400))
+        try? await Task.sleep(for: packetsAreLate ? max(pace, .milliseconds(25)) : pace)
     }
 
     /// The phones send to each other at least every 0.25 s, so one that has heard nothing for 0.4 s is
@@ -75,7 +86,7 @@ final class NetRig {
     /// would look like a phone that went away.
     private var packetsAreLate: Bool {
         let phone = guest.connection.transport, h = host.local.received, g = phone.received
-        let apart = hostPaused && guest.hostPaused || phone.state == .closed
+        let apart = hostPaused && guest.hostPaused || phone.state == .closed || wifi?.isDown == true
         if apart || h != hostHeard.count { hostHeard = (h, now) }
         if apart || g != guestHeard.count { guestHeard = (g, now) }
         return now - min(hostHeard.at, guestHeard.at) > 0.4
@@ -122,6 +133,7 @@ final class NetRig {
     func close() {
         guest.leave()
         host.close()
+        wifi?.close()
     }
 }
 

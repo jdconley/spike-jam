@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import SpikeCore
+import SwiftUI
+import Testing
+import UIKit
 @testable import SpikeJam
 
 let soloHuman = HumanID(raw: 1)
@@ -11,6 +14,26 @@ let phoneLayouts: [HUDLayout] = [
     HUDLayout(size: CGSize(width: 667, height: 375)),
     HUDLayout(size: CGSize(width: 874, height: 402), insets: .init(top: 0, leading: 62, bottom: 21, trailing: 62)),
 ]
+
+/// A match on screen, in a window of its own.
+@MainActor
+func onScreen(_ mode: MatchMode, _ act: (MatchHost) async throws -> Void) async throws {
+    let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    let host = MatchHost(mode: mode)
+    window.rootViewController = UIHostingController(rootView: MatchView(host: host, exit: {}))
+    window.makeKeyAndVisible()
+    await until { host.loop?.isRunning == true }
+    try await act(host)
+    window.rootViewController = UIViewController()
+    await until { host.loop?.isRunning != true }
+}
+
+/// Waits for `done`, ten seconds at most.
+@MainActor
+func until(_ done: () -> Bool) async {
+    for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(50)) }
+}
 
 /// A match with one human on `local`, played by a `SimHuman` (following the ball, so every touch
 /// on their side is theirs), watched by a `HumanOwnership`. Hands every state and its events to

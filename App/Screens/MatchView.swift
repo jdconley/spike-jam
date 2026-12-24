@@ -143,7 +143,8 @@ struct MatchView: View {
             if let banner = host.net.state.banner {
                 NetBanner(text: banner)
                     .scaleEffect(layout.scale)
-                    .position(x: layout.size.width / 2, y: layout.topBand + 34 * layout.scale)
+                    // Clear of the control hints: it can be up while you play.
+                    .position(x: layout.size.width / 2, y: layout.tipRect.maxY + 24 * layout.scale)
                     .allowsHitTesting(false)
             }
         }

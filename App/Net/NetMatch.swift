@@ -101,11 +101,17 @@ struct NetMatch: Equatable {
     func status(now: Double) -> NetStatus.State {
         switch role {
         case .host(let s):
+            if let name = s.justBack(now: now) { return .init(banner: "\(name.uppercased()) IS BACK IN") }
             if let name = s.dropped.first { return .init(banner: "\(name.uppercased()) DROPPED · A BOT TOOK OVER") }
         case .guest(let s):
             if s.phase == .hostLeft { return .init(banner: "THE HOST LEFT", over: true) }
             if s.hostPaused { return .init(banner: "HOST PAUSED") }
-            if s.waiting(now: now) { return .init(banner: "WAITING FOR THE HOST…") }
+            switch s.standing(now: now) {
+            case .playing: break
+            case .waiting: return .init(banner: "WAITING FOR THE HOST…")
+            case .rejoining: return .init(banner: "CONNECTION LOST · GETTING YOU BACK IN…")
+            case .back: return .init(banner: "YOU'RE BACK IN")
+            }
         }
         return .init()
     }

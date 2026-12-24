@@ -70,6 +70,11 @@ final class HostSession {
     @ObservationIgnored private var match: HostLink?
     @ObservationIgnored private var lastRoom = -Double.infinity
     @ObservationIgnored private var lastSweep = -Double.infinity
+    /// The connections there were at the last sweep.
+    @ObservationIgnored private var known: Set<PeerID> = []
+    /// The latest guest to come back from a drop, and when.
+    @ObservationIgnored private var returned: (nickname: String, at: Double)?
+    @ObservationIgnored private var now = -Double.infinity
 
     /// Hosts with `settings`. `advertise` false skips Bonjour (tests connect to `port`).
     init(identity: NetIdentity, settings: MatchSettings, advertise: Bool = true, port: UInt16 = 0, version: Int = Wire.version) {
@@ -115,6 +120,7 @@ final class HostSession {
 
     /// Takes what came in for the lobby, and sends the room.
     func pump(now: Double) {
+        self.now = now
         for (d, peer) in lobbyInbox.take() {
             guard let m = LobbyMessage.decode(d) else { continue }
             switch m {
@@ -196,13 +202,16 @@ final class HostSession {
         }
     }
 
-    /// Forgets connections nobody uses: a guest that came back on a new one leaves the old.
+    /// Forgets connections nobody uses: a guest that came back on a new one leaves the old. One it hasn't
+    /// seen before may be a guest coming back, whose `join` is still on its way, so it waits a sweep.
     private func sweep(_ now: Double) {
         let playing = server.map { Set($0.connected.keys) } ?? []
         let lobby = Set(guests.filter { now - $0.heard < 5 }.map(\.peer))
-        for p in local.peers where !playing.contains(p) && !lobby.contains(p) {
+        let peers = local.peers
+        for p in peers where known.contains(p) && !playing.contains(p) && !lobby.contains(p) {
             local.forget(p)
         }
+        known = Set(peers)
     }
 
     // MARK: - The match
@@ -247,6 +256,7 @@ final class HostSession {
         self.server = server
         hostHuman = me
         dropped = []
+        returned = nil
         drops = 0
         phase = .playing
         let loop = HostClientLoop(session: self, own: own)
@@ -259,7 +269,10 @@ final class HostSession {
     private func hello(_ peer: PeerID, nickname: String, version: Int) {
         guard let server, version == self.version, let i = guests.firstIndex(where: { $0.peer == peer }) else { return }
         if let h = guests[i].human {
-            if server.rejoin(peer, as: h) { dropped.removeAll { $0 == guests[i].nickname } }
+            if server.rejoin(peer, as: h), dropped.contains(guests[i].nickname) {
+                dropped.removeAll { $0 == guests[i].nickname }
+                returned = (guests[i].nickname, now)
+            }
         } else {
             guests[i].human = server.admit(peer, team: guests[i].team)
         }
@@ -269,6 +282,13 @@ final class HostSession {
         drops += 1
         guard let g = guests.first(where: { $0.human == h }) else { return }
         if !dropped.contains(g.nickname) { dropped.append(g.nickname) }
+        // Their phone may still hear this one: tell it now.
+        lastRoom = -.infinity
+    }
+
+    /// The guest who just came back from a drop, for the host's banner.
+    func justBack(now: Double) -> String? {
+        returned.flatMap { now - $0.at < GuestSession.backFor ? $0.nickname : nil }
     }
 
     /// Ends the match or the lobby: every guest hears `bye`.

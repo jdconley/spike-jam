@@ -11,10 +11,11 @@ import Synchronization
 ///   times a second, and shows the room the host sends back.
 /// - **Match:** the host's `welcome` makes a `PredictingClientLoop`, which `loop` (the
 ///   `ClientLoop` the game loop drives) plays and draws.
-/// - **Losing the host:** if nothing comes for a while (Wi-Fi dropped, or this phone slept and
-///   the host's AI took over), it connects again on a new connection, which the host sees as a
-///   new peer and rejoins to the same slot (Review Focus 4). The old prediction stays on screen
-///   until the new one has the host's first snapshot.
+/// - **Losing the host:** if nothing of the match comes for a while (Wi-Fi dropped, or this phone
+///   slept), or the room says the host's AI took over, it connects again on a new connection, which
+///   the host sees as a new peer and rejoins to the same slot (Review Focus 4). The old prediction
+///   stays on screen until the new one has the host's first snapshot. `standing` is what to tell the
+///   player meanwhile.
 /// - **Host paused:** the loop stops with the host and `hostPaused` says so (Review Focus 5).
 ///   A long pause also reconnects, in case iOS closed the host's sockets while it was away.
 ///
@@ -35,6 +36,23 @@ final class GuestSession {
     }
 
     static let joinEvery: Double = 0.25
+    /// How this phone's place in the match stands.
+    enum Standing: Equatable {
+        case playing
+        /// Nothing from the host for a moment.
+        case waiting
+        /// Cut off, and on its way back in.
+        case rejoining
+        /// Just back.
+        case back
+    }
+
+    /// Silence in a match before the player hears of it.
+    static let quiet: Double = 0.5
+    /// How long `Standing.back` lasts.
+    static let backFor: Double = 1.5
+    /// Silence before it believes a room that says the AI took over: six snapshots or so.
+    static let silenceWhenReplaced: Double = 0.2
     /// Silence before connecting again, in a match.
     static let silenceInMatch: Double = 1.2
     /// The same while the host said it paused.
@@ -80,12 +98,18 @@ final class GuestSession {
     /// The connection the current predicting client is on.
     @ObservationIgnored private var loopGeneration: Int?
     @ObservationIgnored private var lastHeard: Double
+    /// When something of the match itself last came. The host goes on sending the room to a phone its AI
+    /// took over from, so hearing from it isn't playing.
+    @ObservationIgnored private var lastPlayed: Double
     @ObservationIgnored private var lastJoin = -Double.infinity
     @ObservationIgnored private var lastReconnect: Double
     /// Taken off the network on purpose (`disconnect`), until `reconnect`.
     @ObservationIgnored private var offline = false
     /// Reconnected in a match: say hello until welcomed.
     @ObservationIgnored private var rejoining = false
+    /// Cut off since it last played, and when it got back in.
+    @ObservationIgnored private var wasCutOff = false
+    @ObservationIgnored private var backAt = -Double.infinity
 
     /// Joins `host` (from `LocalBrowser`, or an address for tests) on `team`, from `now`.
     init(identity: NetIdentity, host: NearbyHost, team: TeamSide = .away, now: Double, version: Int = Wire.version) {
@@ -94,6 +118,7 @@ final class GuestSession {
         self.host = host
         self.team = team
         lastHeard = now
+        lastPlayed = now
         lastReconnect = now
         loop = GuestClientLoop()
         let inbox = PacketQueue<Int>()
@@ -110,9 +135,17 @@ final class GuestSession {
     /// The host said it paused, and isn't back yet.
     var hostPaused: Bool { loop.inner?.hostPaused == true }
 
-    /// Nothing from the host for a while, in a match: the banner says so.
-    func waiting(now: Double) -> Bool {
-        phase == .playing && now - lastHeard > 0.5
+    /// What the banner says about this phone's place in the match.
+    func standing(now: Double) -> Standing {
+        guard phase == .playing, !hostPaused else { return .playing }
+        if isCutOff(now) { return .rejoining }
+        if now - lastPlayed > Self.quiet { return .waiting }
+        return now - backAt < Self.backFor ? .back : .playing
+    }
+
+    /// Silent for as long as the host waits before its AI takes over, or already on its way back.
+    private func isCutOff(_ now: Double) -> Bool {
+        phase == .playing && !hostPaused && (rejoining || now - lastPlayed > ServerLoop.dropAfter)
     }
 
     // MARK: - Each frame (or, in the lobby, a few times a second)
@@ -121,10 +154,11 @@ final class GuestSession {
         for (d, gen) in inbox.take() where gen == connection.generation {
             lastHeard = now
             if let m = LobbyMessage.decode(d) {
-                if case .room(let r) = m { take(r) }
+                if case .room(let r) = m { take(r, now) }
                 continue
             }
             if let m = try? Wire.decode(d) {
+                lastPlayed = now
                 switch m {
                 case .welcome(let h, let settings, let startStep):
                     welcome(h, settings, startStep)
@@ -135,6 +169,12 @@ final class GuestSession {
                 }
             }
             connection.link.deliver(d)
+        }
+        if isCutOff(now) {
+            wasCutOff = true
+        } else if wasCutOff, !hostPaused {
+            wasCutOff = false
+            backAt = now
         }
         guard !offline, phase != .hostLeft else { return }
         if case .refused = phase { return }
@@ -158,7 +198,10 @@ final class GuestSession {
                 return
             }
             let limit = hostPaused ? Self.silencePaused : Self.silenceInMatch
-            if silent > limit, now - lastReconnect > Self.reconnectEvery { reconnect(now: now) }
+            // On its way back, a host that answers at all will let it in: another connection wouldn't be quicker.
+            if rejoining ? silent > limit && now - lastReconnect > Self.reconnectEvery : now - lastPlayed > limit {
+                reconnect(now: now)
+            }
             if rejoining, now - lastJoin >= Self.joinEvery {
                 lastJoin = now
                 sendJoin()
@@ -169,8 +212,13 @@ final class GuestSession {
         }
     }
 
-    private func take(_ r: Room) {
+    private func take(_ r: Room, _ now: Double) {
         room = r
+        // The host's AI took over from this phone: back in at once. A phone that's playing may still get a
+        // room sent before it was let in.
+        if phase == .playing, !rejoining, r.started, r.you?.connected == false, now - lastPlayed > Self.silenceWhenReplaced {
+            reconnect(now: now)
+        }
         if let why = r.refused {
             phase = .refused(VersionMismatch.reworded(why, host: r.host))
         } else if phase == .connecting {

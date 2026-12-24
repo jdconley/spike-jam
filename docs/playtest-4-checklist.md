@@ -48,7 +48,11 @@ fine: which phone, roughly when, and what felt off.
       their player.
 - [ ] Back on the guest, it reconnects by itself within a couple of seconds, on the same side.
       Your pick goes back to BALL until the next huddle. Pick again there.
-- [ ] Turn Wi-Fi off on the guest for about 5 seconds, then on again. Same as above?
+- [ ] Turn Wi-Fi off on the guest for about 5 seconds, then on again. Same as above? While it's out,
+      the guest says **CONNECTION LOST · GETTING YOU BACK IN…**, then **YOU'RE BACK IN**. The host says
+      the guest **IS BACK IN**.
+- [ ] Walk the guest to the edge of the Wi-Fi and back mid-rally. It's back in within a second of the
+      signal, and never sits there with a bot playing and nothing on its screen about it.
 
 ## The host leaving the screen
 
