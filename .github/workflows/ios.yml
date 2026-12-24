@@ -74,25 +74,9 @@ jobs:
           if [ -z "$id" ]; then echo "::error::no iOS 26+ iPhone simulator"; exit 1; fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
       - name: Tests
-        run: |
-          sysctl -n hw.memsize hw.ncpu
-          (while sleep 20; do
-            p=$(pgrep -f 'SpikeJam.app/SpikeJam' | head -1)
-            [ -n "$p" ] && echo "$(date +%T) $(footprint -p $p 2>/dev/null | grep -m1 -i 'Footprint:' | grep -oE 'Footprint: .*') | $(sysctl -n vm.swapusage) | pressure $(sysctl -n kern.memorystatus_vm_pressure_level)"
-          done) > "$RUNNER_TEMP/mem.log" 2>&1 &
-          for i in $(seq 1 1); do
-            echo "=== $i $(date)"
-            xcodebuild test -project SpikeJam.xcodeproj -scheme SpikeJam -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" -resultBundlePath "$RUNNER_TEMP/t$i.xcresult" > "$RUNNER_TEMP/t$i.log" 2>&1 || echo "FAILED $i"
-            cat "$RUNNER_TEMP/mem.log"
-            echo "##### result bundle"; scripts/test-failures.sh "$RUNNER_TEMP/t$i.xcresult" | cut -c1-1500 || true
-            echo "##### exits"; log show --last 60m --style compact --predicate '(eventMessage CONTAINS[c] "spikejam" AND (eventMessage CONTAINS[c] "exited" OR eventMessage CONTAINS[c] "SIGKILL" OR eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "watchdog")) OR (process == "kernel" AND eventMessage CONTAINS "memorystatus")' 2>/dev/null | cut -c1-420 | tail -60 || true
-            grep -anE "Restarting|unexpected|[Cc]rash|signal|Terminat|jetsam|Fatal|fatal" "$RUNNER_TEMP/t$i.log" | cut -c1-500 | head -40
-            n=$(grep -anE -m1 "Restarting|unexpected exit" "$RUNNER_TEMP/t$i.log" | cut -d: -f1)
-            [ -n "$n" ] && sed -n "$((n > 60 ? n - 60 : 1)),$((n + 10))p" "$RUNNER_TEMP/t$i.log" | cut -c1-400
-            for f in $(find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name '*.ips' 2>/dev/null); do
-              echo "##### $f"; case $f in *SpikeJam*-2026-12-2*|*Jetsam*-2026-12-2*) head -c 20000 "$f";; *-2026-12-2*) grep -aE -m3 '"(termination|exception|namespace)"' "$f" | cut -c1-300;; esac
-            done
-            log show --last 45m --style compact --predicate 'process == "kernel" AND eventMessage CONTAINS[c] "SpikeJam"' 2>/dev/null | tail -30 | cut -c1-300
-            LC_ALL=C grep -aE "NET |MEM |Suite .*(started|passed|failed)|LocalNet|rejoin|loopback|recorded an issue|Test run with|nw_.*(refused|fail)|error:" "$RUNNER_TEMP/t$i.log" | cut -c1-700 | head -1500
-          done
-
+        run: scripts/dbg.sh "${{ steps.sim.outputs.id }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: out-${{ matrix.copy }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out
