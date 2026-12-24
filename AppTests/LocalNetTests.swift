@@ -224,7 +224,8 @@ final class Locked: @unchecked Sendable {
         let slot = try #require(rig.server.state.human(h), rig.status)
         #expect(slot.team == .home, rig.status)
         #expect(slot.pick == .ball, rig.status)
-        #expect(rig.host.dropped.isEmpty, rig.status)
+        // The host has it back once it's playing.
+        #expect(await rig.run(until: 1) { rig.host.dropped.isEmpty }, rig.status)
         #expect(rig.server.connected.count == 2, rig.status)
         // The next huddle, the guest picks again.
         #expect(await rig.run(until: 90) { rig.server.state.human(h)?.pick == pick }, rig.status)

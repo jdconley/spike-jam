@@ -107,8 +107,7 @@ final class GuestSession {
     @ObservationIgnored private var offline = false
     /// Reconnected in a match: say hello until welcomed.
     @ObservationIgnored private var rejoining = false
-    /// Cut off since it last played, and when it got back in.
-    @ObservationIgnored private var wasCutOff = false
+    /// When it last got back in.
     @ObservationIgnored private var backAt = -Double.infinity
 
     /// Joins `host` (from `LocalBrowser`, or an address for tests) on `team`, from `now`.
@@ -138,14 +137,10 @@ final class GuestSession {
     /// What the banner says about this phone's place in the match.
     func standing(now: Double) -> Standing {
         guard phase == .playing, !hostPaused else { return .playing }
-        if isCutOff(now) { return .rejoining }
+        // Silent for as long as the host waits before its AI takes over, or already on its way back.
+        if rejoining || now - lastPlayed > ServerLoop.dropAfter { return .rejoining }
         if now - lastPlayed > Self.quiet { return .waiting }
         return now - backAt < Self.backFor ? .back : .playing
-    }
-
-    /// Silent for as long as the host waits before its AI takes over, or already on its way back.
-    private func isCutOff(_ now: Double) -> Bool {
-        phase == .playing && !hostPaused && (rejoining || now - lastPlayed > ServerLoop.dropAfter)
     }
 
     // MARK: - Each frame (or, in the lobby, a few times a second)
@@ -161,6 +156,7 @@ final class GuestSession {
                 lastPlayed = now
                 switch m {
                 case .welcome(let h, let settings, let startStep):
+                    if rejoining, !hostPaused { backAt = now }
                     welcome(h, settings, startStep)
                 case .bye:
                     if case .refused = phase {} else { phase = .hostLeft }
@@ -169,12 +165,6 @@ final class GuestSession {
                 }
             }
             connection.link.deliver(d)
-        }
-        if isCutOff(now) {
-            wasCutOff = true
-        } else if wasCutOff, !hostPaused {
-            wasCutOff = false
-            backAt = now
         }
         guard !offline, phase != .hostLeft else { return }
         if case .refused = phase { return }
@@ -295,6 +285,8 @@ final class GuestSession {
     /// the host to have dropped it, it connects again.
     func cameBack(after seconds: Double, now: Double) {
         guard phase == .playing, seconds > 0.5 else { return }
+        // The silence was this phone's: the host hasn't gone.
+        lastHeard = now
         reconnect(now: now)
     }
 }
