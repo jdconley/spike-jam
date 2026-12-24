@@ -75,10 +75,20 @@ final class NetRig {
     /// would look like a phone that went away.
     private var packetsAreLate: Bool {
         let phone = guest.connection.transport, h = host.local.received, g = phone.received
-        let apart = hostPaused || phone.state == .closed
+        let apart = guest.hostPaused || phone.state == .closed
         if apart || h != hostHeard.count { hostHeard = (h, now) }
         if apart || g != guestHeard.count { guestHeard = (g, now) }
         return now - min(hostHeard.at, guestHeard.at) > 0.4
+    }
+
+    /// Waits, in real time, for what the guest sent before it went to reach the host: a straggler would
+    /// put off the host missing it.
+    func landed() async {
+        var last = -1
+        while last != host.local.received {
+            last = host.local.received
+            try? await Task.sleep(for: .milliseconds(250))
+        }
     }
 
     func run(seconds: Double) async {
@@ -172,6 +182,7 @@ final class Locked: @unchecked Sendable {
         let firstClient = rig.guestClient
 
         rig.guest.disconnect()
+        await rig.landed()
         await rig.run(seconds: 1.2)
         #expect(rig.host.drops == 1)
         #expect(rig.server.state.human(h) == nil)
