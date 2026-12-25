@@ -44,6 +44,8 @@ final class ActionPad {
     /// A release earlier than this before the contact is safe, and a press later than this is a
     /// pass/set/block tap.
     nonisolated static let earlyLine = 0.250
+    /// In one-tap play a tap this soon after another is one of a string of them, not a tap on green.
+    nonisolated static let mashGap = 0.350
     /// Direction changes this soon before a thumb lifts are ignored.
     nonisolated static let liftLock = 0.050
     /// If the aim thumb lifts just before the action thumb strikes, keep its aim for this long.
@@ -112,6 +114,8 @@ final class ActionPad {
     private var tossed: [ContactID: Double] = [:]
     /// Serve tossed by the currently-held action thumb (nil once lifted, enabling tap-to-toss + tap-to-hit).
     private var tossHoldContact: ContactID?
+    /// The last one-tap tap, whatever it did.
+    private var lastTap: Double?
     /// The read sent this possession.
     private var lastRead: AthleteID?
 
@@ -125,6 +129,8 @@ final class ActionPad {
         cancel(t)
         guard !isFrozen else { return }
         if arcade {
+            let mashing = lastTap.map { time - $0 < Self.mashGap } ?? false
+            lastTap = time
             guard let w = window(at: matchTime(time)) else {
                 onAnswer?(.early)
                 return
@@ -134,8 +140,9 @@ final class ActionPad {
                 send(.press(contact: w.id), time)
                 onAnswer?(.toss)
             } else if isClose(w, time) {
-                // Buffer the leading edge of green into GOOD. PERFECT still takes precise timing.
-                let wait = max(0, actTime(w) - matchTime(time) - Tuning.goodWindow)
+                // Buffer the leading edge of green into GOOD. PERFECT still takes precise timing, and hammering
+                // the screen gets what its timing earns: it would never miss otherwise.
+                let wait = mashing ? 0 : max(0, actTime(w) - matchTime(time) - Tuning.goodWindow)
                 act(w, choice(w, aim: nil, action: nil, actionDown: true), at: time + wait)
             } else {
                 onAnswer?(.early)

@@ -81,6 +81,7 @@ struct StoryTests {
             let eased = Mission(.nightGame).mode(hero: Hero(), losses: 1, bigPlays: .all, seed: 1).settings
             #expect(hard.difficulty == .medium && eased.difficulty == .easy)
             #expect(hard.pointsToWin == 5 && eased.pointsToWin == 5)
+            #expect(hard.comboFire == Tuning.comboFire && eased.comboFire == Tuning.comboFire)
         }
     }
 
@@ -296,5 +297,20 @@ struct StoryTests {
         let usual = zip(x, x.dropFirst()).map { abs($0 - $1) }.max() ?? 0
         #expect(seam <= usual)
         #expect(Synth.hissiness(x) < 0.05)
+    }
+}
+
+@MainActor
+@Suite struct BenchLines {
+    @Test func theBenchNoticesTheFireAndDoesntRepeatItself() {
+        func said(_ grades: [Grade], fire: Bool? = nil, won: Bool = true, rally: Int = 1) -> String? {
+            MissionLines.afterRally(won: won, reason: .kill, grades: grades, fire: fire, classic: false, rally: rally)?.text
+        }
+        #expect(said([.good], fire: true)?.contains("ON FIRE") == true)
+        #expect(said([.late], fire: false, won: false)?.contains("\(Tuning.comboFire)") == true)
+        for grades in [[Grade.perfect, .perfect], [.perfect, .good]] {
+            for rally in 1...6 { #expect(said(grades, rally: rally) != said(grades, rally: rally + 1)) }
+        }
+        #expect(said([.early], won: false) == "Too early. Let the ring come to you.")
     }
 }

@@ -76,6 +76,10 @@ public struct MatchSettings: Codable, Equatable, Sendable {
     /// The plays that slow the match (thumb controls spec §3); with two phones,
     /// the host's choice.
     public var bigPlays: BigPlayMode = .off
+    /// Arcade: this many clean touches in a row (GOOD or PERFECT) set the human's side on fire until one
+    /// isn't clean (`OnFire`). nil: hitters catch fire by their kills, as the other side's always do. For one
+    /// human on one phone, so it isn't coded: what goes between phones is as it was.
+    public var comboFire: Int?
 
     public init() {}
 

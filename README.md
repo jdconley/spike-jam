@@ -39,7 +39,7 @@ once a version at most, and never twice in 60 days.
 
 In **Free Play**, pick a men's or women's game and hit **Play Arcade**. First to five wins. Tap anywhere to toss the ball, then tap again when the ring turns green. If you wait, your team tosses for you. Use the same tap to save, set up, spike and block. Your team chooses the aim and gets into position between points.
 
-Tap as the rings meet to earn a Perfect. Chain Good and Perfect touches to build a combo and hear the pitch rise. The results screen shows your best streak and Perfect count.
+Tap as the rings meet to earn a Perfect. Chain Good and Perfect touches to build a combo and hear the pitch rise. Eight in a row set your team on fire: their swings fly faster and get stuffed less, and it lasts until you mistime one. Tapping nonstop won't get you there, as each of those taps is judged when it lands. The results screen shows your longest combo, your Perfect count and the best combo to beat.
 
 ### Classic
 

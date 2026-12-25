@@ -32,6 +32,8 @@ final class MissionTracker {
     @ObservationIgnored private var opened = false
     @ObservationIgnored private var saidPerfect = false
     @ObservationIgnored private var points = 0
+    /// Your team caught fire this rally, or its fire went out.
+    @ObservationIgnored private var fire: Bool?
 
     init(mission: Mission, progress: SeasonProgress) {
         self.mission = mission
@@ -69,10 +71,13 @@ final class MissionTracker {
             switch e {
             case .served:
                 lastGrades = []
+                fire = nil
                 attackIsMine = false
             case .judged(let id, let grade):
                 guard let kind = kind(id) else { continue }
                 judged(grade, kind)
+            case .fire(let id, let on) where id.team == .home && s.settings.comboFire != nil:
+                fire = on
             case .touched(.attack, let id, _):
                 attackIsMine = owns(id)
             case .point(let winner, let reason):
@@ -81,7 +86,7 @@ final class MissionTracker {
                     add(.points)
                     if reason == .kill, attackIsMine { add(.kills) }
                 }
-                if let line = MissionLines.afterRally(won: winner == .home, reason: reason, grades: lastGrades,
+                if let line = MissionLines.afterRally(won: winner == .home, reason: reason, grades: lastGrades, fire: fire,
                                                       classic: mission.isClassic, rally: points) {
                     say(line, for: 4)
                 }
@@ -159,7 +164,7 @@ enum MissionLines {
     static func opening(_ id: Mission.ID) -> Line? {
         switch id {
         case .walkOn: Line(.coach, "Tap to toss. Tap again when the ring goes GREEN.")
-        case .heatCheck: Line(.coach, "Clean touches stack up. Don't break the chain.")
+        case .heatCheck: Line(.coach, "Clean touches stack up. \(Tuning.comboFire) in a row and you're ON FIRE.")
         case .nightGame: Line(.pip, "That's Sloane. Number 1. Don't make eye contact.")
         case .firstStart: Line(.coach, "Tap a teammate to call their play. Or just hit READY.")
         case .theJam: Line(.sloane, "Show me.")
@@ -167,10 +172,18 @@ enum MissionLines {
         }
     }
 
+    static let best = [Line(.coach, "THAT. Bottle that."), Line(.pip, "How are you DOING that?!"),
+                       Line(.coach, "Same again. Don't get cute."), Line(.pip, "I'm telling everyone about that one.")]
+    static let good = [Line(.pip, "PERFECT! Did you hear that sound?"), Line(.coach, "There it is. Find it again."),
+                       Line(.pip, "Oh, that was CLEAN.")]
+
     /// About the touch that went worst, or the one that went best.
-    static func afterRally(won: Bool, reason: PointReason, grades: [Grade], classic: Bool, rally: Int) -> Line? {
+    /// `fire` is your team catching fire in the rally, or cooling off.
+    static func afterRally(won: Bool, reason: PointReason, grades: [Grade], fire: Bool? = nil, classic: Bool, rally: Int) -> Line? {
         let early = grades.contains { $0 == .early || $0 == .wayEarly }
         let late = grades.contains { $0 == .late || $0 == .wayLate }
+        if fire == true { return Line(.pip, "You're ON FIRE! Like, fire fire!") }
+        if fire == false { return Line(.coach, "Fire's out. \(Tuning.comboFire) clean ones and it's back.") }
         if !won {
             if grades.contains(.miss) {
                 return Line(.coach, classic ? "Stay with it. Every ring needs a thumb." : "Every ring is yours, rookie. Tap them all.")
@@ -179,8 +192,9 @@ enum MissionLines {
             if late { return Line(.coach, "Too late. Go the instant it's green.") }
             return rally.isMultiple(of: 2) ? Line(.pip, "Shake it off! That one was the wind.") : nil
         }
-        if grades.filter({ $0 == .perfect }).count >= 2 { return Line(.coach, "THAT. Bottle that.") }
-        if grades.contains(.perfect) { return Line(.pip, "PERFECT! Did you hear that sound?") }
+        // A different one each rally, so the bench isn't stuck on a line when you're playing well.
+        if grades.filter({ $0 == .perfect }).count >= 2 { return best[rally % best.count] }
+        if grades.contains(.perfect) { return good[rally % good.count] }
         switch reason {
         case .ace: return Line(.pip, "ACE! They didn't even blink!")
         case .block: return Line(.pip, "REJECTED! Return to sender!")

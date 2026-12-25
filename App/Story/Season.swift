@@ -139,7 +139,10 @@ struct Mission: Identifiable, Equatable, Sendable {
             return s
         }
         switch play {
-        case .arcade(let points, let level, let tempo): return .arcade(settings(points, level, tempo))
+        case .arcade(let points, let level, let tempo):
+            var s = settings(points, level, tempo)
+            s.comboFire = Tuning.comboFire
+            return .arcade(s)
         case .classic(let points, let level, let tempo): return .solo(settings(points, level, tempo))
         case .drill(let id): return .drill(id, hero.gameType)
         }

@@ -6,7 +6,8 @@ import SwiftUI
 struct ObjectiveOverlay: View {
     let tracker: MissionTracker
     let layout: HUDLayout
-    /// Something bigger has the screen: a big play's word, or the huddle's players. A stamp still shows.
+    /// Something bigger has the screen: a big play's word, or the huddle's players. A stamp still shows, and
+    /// the bench waits.
     var quiet = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -21,7 +22,7 @@ struct ObjectiveOverlay: View {
             }
             .padding(.leading, layout.leading / k)
             .padding(.top, (layout.topBand + layout.tipBand) / k + 12)
-            if let c = tracker.callout {
+            if !quiet, let c = tracker.callout {
                 HStack(spacing: 10) {
                     Text(c.speaker.name)
                         .font(.system(size: 12, weight: .black).width(.condensed).italic())
@@ -44,7 +45,7 @@ struct ObjectiveOverlay: View {
         .placed(in: CGRect(origin: .zero, size: layout.size), scale: k, alignment: .topLeading)
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: tracker.isResting && !quiet)
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.6), value: tracker.stamped?.serial)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: tracker.callout)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: quiet ? nil : tracker.callout)
         .allowsHitTesting(false)
     }
 

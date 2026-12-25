@@ -105,6 +105,9 @@ final class Haptics {
     /// The ball leaving your hand to serve, as in the story's first scene.
     static let toss = Pulse(style: .soft, intensity: 0.6)
 
+    /// Your team catching fire.
+    static let ignite = Pulse(style: .heavy, intensity: 1)
+
     private var generators: [Pulse.Style: UIImpactFeedbackGenerator] = [:]
 
     init() {

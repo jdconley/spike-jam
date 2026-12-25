@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SpikeCore
 
@@ -105,4 +106,74 @@ private func kill(_ hitter: AthleteID, _ s: inout GameState) -> [GameEvent] {
     print("bot fires in 8 matches: \(stats.fires)")
     #expect(stats.fires >= 1)
     #expect(stats.unfinished == 0 && stats.invariantFailures == 0)
+}
+
+// MARK: Arcade's combo fire
+
+/// An Arcade match with a human on home, `n` clean touches in.
+private func arcade(_ n: Int = 0, fireAt: Int? = 3) -> GameState {
+    var settings = MatchSettings()
+    settings.comboFire = fireAt
+    var s = GameState(settings: settings, humans: [HumanSlot(id: HumanID(raw: 1), team: .home, pick: .ball)])
+    s.lastTouch = s.rosters[0].ids(.outside)[0]
+    for _ in 0..<n { _ = record(.judged(ContactID(raw: 1), .good), &s) }
+    return s
+}
+
+@Test func cleanTouchesSetYourSideOnFire() {
+    var s = arcade(2)
+    let oh = s.rosters[0].ids(.outside)[0], setter = s.rosters[0].ids(.setter)[0]
+    let them = s.rosters[1].ids(.outside)[0]
+    #expect(!OnFire.comboIsHot(s) && OnFire.burning(s).isEmpty)
+    #expect(record(.judged(ContactID(raw: 2), .perfect), &s) == [.fire(oh, on: true)])
+    // All of your side, one of them in flames, and nobody of theirs.
+    #expect(OnFire.isOnFire(oh, s) && OnFire.isOnFire(setter, s) && !OnFire.isOnFire(them, s))
+    #expect(OnFire.burning(s) == [oh])
+    // The next clean touch has nothing new to say, and their point doesn't put it out.
+    #expect(record(.judged(ContactID(raw: 3), .good), &s).isEmpty)
+    #expect(record(.point(.away, .kill), &s).isEmpty && OnFire.comboIsHot(s))
+    // A touch that isn't clean does, and the run starts again.
+    #expect(record(.judged(ContactID(raw: 4), .late), &s) == [.fire(oh, on: false)])
+    #expect(s.combo == 0 && !OnFire.isOnFire(oh, s) && OnFire.burning(s).isEmpty)
+}
+
+@Test func comboFireReplacesOnlyYourKillStreak() {
+    var s = arcade()
+    let ours = s.rosters[0].ids(.outside)[0], theirs = s.rosters[1].ids(.outside)[0]
+    for _ in 0..<3 { #expect(kill(ours, &s).isEmpty) }
+    #expect(kill(theirs, &s).isEmpty && kill(theirs, &s).isEmpty)
+    #expect(kill(theirs, &s) == [.fire(theirs, on: true)])
+    #expect(OnFire.burning(s) == [theirs])
+    // Without it, a human's touches light nobody.
+    let classic = arcade(9, fireAt: nil)
+    #expect(classic.combo == 0 && OnFire.burning(classic).isEmpty)
+}
+
+/// Phones on 1.0 and 1.1 play together: nothing about it goes between them.
+@Test func comboFireIsntCoded() throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    var plain = arcade(5)
+    let bytes = try encoder.encode(plain)
+    plain.settings.comboFire = nil
+    plain.combo = 0
+    plain.comboToucher = nil
+    #expect(try encoder.encode(plain) == bytes)
+}
+
+@Test func timingLightsTheFireAndMashingDoesnt() {
+    var settings = MatchSettings()
+    settings.pointsToWin = 5
+    settings.winBy = 1
+    settings.tempo = .fast
+    settings.difficulty = .easy
+    settings.comboFire = Tuning.comboFire
+    settings.seed = 40
+    func play(_ style: SimHuman.Style) -> MatchStats {
+        runMatches(settings, count: 12, humans: [SimHuman(id: HumanID(raw: 1), team: .home, skill: 0.7, style: style)])
+    }
+    let timed = play(.oneTap), mashed = play(.masher)
+    print("matches on fire of 12: timed \(timed.matchesWithFire[0]), mashed \(mashed.matchesWithFire[0])")
+    #expect(timed.matchesWithFire[0] >= 6 && mashed.matchesWithFire[0] <= 2)
+    #expect(timed.invariantFailures == 0 && mashed.invariantFailures == 0)
 }

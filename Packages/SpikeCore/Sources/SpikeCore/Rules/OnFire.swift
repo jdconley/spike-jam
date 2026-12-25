@@ -20,15 +20,22 @@ public struct FireState: Codable, Equatable, Sendable {
 /// when the other team scores. An on-fire hitter hits faster and harder and
 /// is harder to stuff; an on-fire libero covers more ground and passes
 /// perfectly (`Tuning`'s fire numbers, from the spike).
+///
+/// In Arcade (`MatchSettings.comboFire`) the human's side catches fire by the
+/// human's timing instead: enough clean touches in a row light all of them, as
+/// the human plays every ball, and it lasts until a touch isn't clean, whoever
+/// scores.
 public enum OnFire {
     /// Keeps the streaks up to date with one event, adding a `fire` event to
     /// `events` when someone catches fire or cools off.
     public static func record(_ e: GameEvent, _ s: inout GameState, _ events: inout [GameEvent]) {
         switch e {
+        case .judged(let id, let grade):
+            recordCombo(id, grade, &s, &events)
         case .touched(.attack, let hitter, _):
             s.notes.lastAttacker = hitter
         case .touched(let kind, let id, let quality) where kind == .receive || kind == .dig:
-            guard s.rosters[id.team.rawValue][id].position == .libero else { return }
+            guard id.team != comboSide(s), s.rosters[id.team.rawValue][id].position == .libero else { return }
             var f = s.fire[id] ?? FireState()
             f.perfectStreak = quality >= Tuning.perfectPass ? f.perfectStreak + 1 : 0
             if f.perfectStreak >= Tuning.fireStreak && !f.onFire {
@@ -49,7 +56,8 @@ public enum OnFire {
                 f.killStreak = 0
                 set(hitter, f, &s)
             }
-            guard reason == .kill, let hitter = s.notes.lastAttacker, hitter.team == winner else { return }
+            guard reason == .kill, let hitter = s.notes.lastAttacker, hitter.team == winner,
+                  winner != comboSide(s) else { return }
             // A teammate's kill breaks the streak (the other team's points
             // put out fires instead).
             for id in s.fire.keys.sorted(by: { $0.index < $1.index })
@@ -71,7 +79,41 @@ public enum OnFire {
     }
 
     public static func isOnFire(_ id: AthleteID, _ s: GameState) -> Bool {
-        s.fire[id]?.onFire ?? false
+        if comboIsHot(s), id.team == comboSide(s) { return true }
+        return s.fire[id]?.onFire ?? false
+    }
+
+    /// The side that catches fire by its human's combo, if one does.
+    static func comboSide(_ s: GameState) -> TeamSide? {
+        s.settings.comboFire == nil ? nil : s.humans.first?.team
+    }
+
+    /// The human's combo has set their side on fire.
+    public static func comboIsHot(_ s: GameState) -> Bool {
+        s.settings.comboFire.map { s.combo >= $0 } ?? false
+    }
+
+    /// Who's in flames: each athlete on fire, and one at a time for a combo's fire, which goes with the ball
+    /// to whoever plays it next.
+    public static func burning(_ s: GameState) -> Set<AthleteID> {
+        var out = Set(s.fire.filter(\.value.onFire).keys)
+        if comboIsHot(s), let h = s.humans.first, let id = controlled(by: h.id, s) ?? s.comboToucher { out.insert(id) }
+        return out
+    }
+
+    /// One more clean touch, or the end of the run.
+    private static func recordCombo(_ id: ContactID, _ grade: Grade, _ s: inout GameState, _ events: inout [GameEvent]) {
+        guard let side = comboSide(s) else { return }
+        let was = comboIsHot(s)
+        // A block is judged as its jump goes up, before anyone touches the ball.
+        if let w = s.notes.block, w.id == id {
+            s.comboToucher = w.athlete
+        } else if let a = s.lastTouch, a.team == side {
+            s.comboToucher = a
+        }
+        s.combo = grade == .perfect || grade == .good ? s.combo + 1 : 0
+        let hot = comboIsHot(s)
+        if hot != was, let a = s.comboToucher { events.append(.fire(a, on: hot)) }
     }
 
     /// Keeps only athletes with something going.
@@ -81,7 +123,7 @@ public enum OnFire {
 
     /// The speed cap multiplier for `id`: an on-fire libero covers more ground.
     static func speedScale(_ id: AthleteID, _ s: GameState) -> Float {
-        guard !s.fire.isEmpty, isOnFire(id, s), id == s.lineups[id.team.rawValue].libero else { return 1 }
+        guard isOnFire(id, s), id == s.lineups[id.team.rawValue].libero else { return 1 }
         return Tuning.fireLiberoSpeed
     }
 }

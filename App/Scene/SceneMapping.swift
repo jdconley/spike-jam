@@ -260,8 +260,8 @@ enum SceneMapping {
 
     // MARK: On fire
 
-    /// Who is on fire (spec §4.4): flames on the rig and a trail on their ball.
+    /// Who is in flames (spec §4.4).
     static func onFire(in s: GameState) -> Set<AthleteID> {
-        Set(s.fire.filter(\.value.onFire).keys)
+        OnFire.burning(s)
     }
 }

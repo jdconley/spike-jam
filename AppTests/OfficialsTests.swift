@@ -308,7 +308,7 @@ private func landing(_ x: Float, _ z: Float, end: Double = 10) -> Flight {
     /// 4-sample-averaged white noise (0.5 on this measure; white noise is 2).
     @Test func noScratching() {
         let sounds = Synth.all()
-        for name in ["bed", "crowd", "floor", "net"] {
+        for name in ["bed", "crowd", "floor", "net", "ignite"] {
             let x = try! #require(sounds[name])
             #expect(Synth.hissiness(x) < 0.05, "\(name): \(Synth.hissiness(x))")
             #expect(x.allSatisfy { $0.isFinite && abs($0) <= 1 })

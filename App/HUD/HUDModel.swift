@@ -76,6 +76,18 @@ struct ArcadeCombo: Equatable {
     }
 }
 
+/// The longest combo in free play's Arcade: the one to beat.
+enum ArcadeBest {
+    static let key = "arcade.bestCombo"
+
+    /// Keeps `combo` if it's the longest yet, and returns the best before it, if there was one.
+    static func record(_ combo: Int, in defaults: UserDefaults = .standard) -> Int? {
+        let before = defaults.integer(forKey: key)
+        if combo > before { defaults.set(combo, forKey: key) }
+        return before > 0 ? before : nil
+    }
+}
+
 /// The score readout.
 struct ScoreLine: Equatable {
     var home = 0
@@ -84,6 +96,7 @@ struct ScoreLine: Equatable {
     /// Jersey numbers shown a yellow card this set, by team (a warning, no penalty).
     var homeCards: [Int] = []
     var awayCards: [Int] = []
+    var pointsToWin = 5
 
     func cards(_ side: TeamSide) -> [Int] { side == .home ? homeCards : awayCards }
 }
@@ -216,6 +229,8 @@ final class HUDModel {
         var perfect: Bool
         /// A perfect pass.
         var dime = false
+        /// The touch that set your team on fire.
+        var hot = false
         var at: CGPoint
         var until: Double
         /// Fading as its time runs out.
@@ -309,6 +324,9 @@ final class HUDModel {
 
     var arcade = false
     var combo = ArcadeCombo()
+    /// Clean touches in a row that set your team on fire, in one-tap play, and whether they're on fire now.
+    var fireAt: Int?
+    var isHot = false
     var tapNow = false
     var spikeRush: Double = 0
     var prompt: String?
@@ -446,7 +464,7 @@ final class HUDModel {
             s.disputes.cards.filter { $0.team == side }.map { s.rosters[side.rawValue][$0].number }
         }
         set(\.score, ScoreLine(home: s.score.points(.home), away: s.score.points(.away), serving: s.score.serving,
-                               homeCards: cards(.home), awayCards: cards(.away)))
+                               homeCards: cards(.home), awayCards: cards(.away), pointsToWin: s.settings.pointsToWin))
 
         // Where each drawn player stands on screen, above their head.
         let a = Float(max(f.alpha, 0))
@@ -590,14 +608,20 @@ final class HUDModel {
         set(\.tip, playing || arcade ? nil : controlTip(s, f.choice))
         set(\.shotArc, playing || (arcade && serveReady != nil) ? nil : shotArc(s, f.choice, view: f.view))
 
+        // Your team catches fire on the touch itself: it says so in place of the grade.
+        let lit = !isHot && OnFire.comboIsHot(s)
+        set(\.fireAt, s.settings.comboFire)
+        set(\.isHot, OnFire.comboIsHot(s))
+
         // Grades, as they're judged.
         var flashes = self.flashes.filter { $0.until > f.time }
         for e in f.events {
             guard case .judged(let id, let grade) = e, let w = ownership.window(id) else { continue }
             serial += 1
             let at = ringCenter(w, s, f.view) ?? w.athlete.flatMap(floor) ?? CGPoint(x: 0, y: 0)
-            flashes.append(Flash(id: serial, text: Self.name(grade), perfect: grade == .perfect,
-                                 at: Self.beside(at, in: f.view?.size ?? viewSize), until: f.time + Self.flashSeconds))
+            flashes.append(Flash(id: serial, text: lit ? Self.fireWord : Self.name(grade), perfect: grade == .perfect, hot: lit,
+                                 at: Self.beside(at, in: f.view?.size ?? viewSize),
+                                 until: f.time + (lit ? Self.dimeSeconds : Self.flashSeconds)))
             if arcade {
                 combo.record(grade)
             } else if grade == .perfect || grade == .good {
@@ -622,7 +646,12 @@ final class HUDModel {
         var banner = self.banner.flatMap { $0.until > f.time ? $0 : nil }
         for e in f.events {
             if case .point = e, s.bigPlays.newest?.kind.endsPoint == true { continue }
-            if let (text, hot) = Self.banner(for: e) { heldBanner = (text, hot) }
+            if case .fire(let id, on: true) = e, arcade {
+                // Yours went up with the touch. Theirs needs telling apart from it.
+                if id.team != side { heldBanner = (Self.theirFireWord, false) }
+            } else if let (text, hot) = Self.banner(for: e) {
+                heldBanner = (text, hot)
+            }
         }
         if let held = heldBanner, bigWord == nil, !playing {
             heldBanner = nil
@@ -662,6 +691,7 @@ final class HUDModel {
     /// A new match: its clock starts over, so what was timed on the last one's would stay up.
     func startOver() {
         combo = ArcadeCombo()
+        isHot = false
         tapNow = false
         readyTapped = false
         set(\.banner, nil)
@@ -785,6 +815,8 @@ final class HUDModel {
     /// The lowest one, as a share of the screen: strictly above the lower thumb zones.
     static let flashBottom: CGFloat = 0.62
     static let flashSeconds = 0.8
+    static let fireWord = "ON FIRE!"
+    static let theirFireWord = "THEY'RE ON FIRE"
     /// Half a grade's width.
     static let flashHalf: CGFloat = 52
 

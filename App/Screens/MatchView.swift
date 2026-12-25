@@ -180,7 +180,7 @@ struct MatchView: View {
                     .modifier(Entrance())
             } else if host.mission == nil, let winner = host.result.winner {
                 MatchOverCard(won: winner == host.mode.localSide, score: hud.score,
-                              combo: host.mode.isArcade ? hud.combo : nil,
+                              combo: host.mode.isArcade ? hud.combo : nil, best: host.result.best,
                               again: host.canPlayAgain ? { host.playAgain() } : nil,
                               waiting: host.mode.network.map { !$0.isHost } ?? false, menu: leave)
                     .modifier(Entrance())
@@ -306,6 +306,8 @@ private struct MatchOverCard: View {
     let won: Bool
     let score: ScoreLine
     let combo: ArcadeCombo?
+    /// The combo to beat, from the matches before this one.
+    let best: Int?
     /// Nil on a guest's phone: the host plays again.
     let again: (() -> Void)?
     var waiting = false
@@ -321,11 +323,24 @@ private struct MatchOverCard: View {
                 .foregroundStyle(.white.opacity(0.85))
             if let combo {
                 HStack(spacing: 22) {
-                    Label("\(combo.best) BEST COMBO", systemImage: "bolt.fill")
+                    Label("×\(combo.best) COMBO", systemImage: "bolt.fill")
                     Label("\(combo.perfects) PERFECT", systemImage: "star.fill")
                 }
                 .font(.system(size: 15, weight: .black).width(.condensed).italic())
                 .foregroundStyle(HUDStyle.mint)
+                if let best {
+                    if combo.best > best {
+                        Label("NEW BEST! IT WAS ×\(best)", systemImage: "flame.fill")
+                            .font(.system(size: 16, weight: .black).width(.condensed).italic())
+                            .foregroundStyle(HUDStyle.navy)
+                            .padding(.horizontal, 14).frame(height: 28)
+                            .background { SlashPanel().fill(.white).shadow(color: HUDStyle.fire, radius: 0, y: 4) }
+                    } else {
+                        Text("BEAT YOUR BEST: ×\(best)")
+                            .font(.system(size: 15, weight: .black).width(.condensed).italic())
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                }
             }
             if waiting {
                 Text("Waiting for the host to play again…")
@@ -401,6 +416,8 @@ private struct HostLeftCard: View {
 @Observable
 final class MatchResult {
     var winner: TeamSide?
+    /// The best combo before this match, in free play's Arcade; nil if there wasn't one.
+    var best: Int?
 }
 
 /// The player's own pause.
@@ -1051,7 +1068,7 @@ final class MatchHost {
         frame.wordBelow = bigPlays.effect?.wordBelow ?? false
         frame.framing = bigPlays.own.map { ScreenProjector(shot: $0, size: viewSize) }
         frame.sticks = sticks?.sticks ?? [:]
-        let previousCombo = hud.combo.current
+        let previousCombo = hud.combo.current, wasHot = hud.isHot
         hud.update(frame)
         mission?.observe(events, in: live, kind: { ownership.window($0)?.kind }, owns: { ownership.owns($0, in: live) })
         // Nothing to aim at until a big play is over.
@@ -1106,6 +1123,10 @@ final class MatchHost {
             cues.removeAll { $0 == .perfect }
             cues.append(.combo(hud.combo.current))
         }
+        if hud.isHot, !wasHot {
+            cues += [.ignite, .crowd(level: 0.8)]
+            haptics?.play([Haptics.ignite])
+        }
         if !mode.isDrill {
             let arguer = scenePlay.flatMap { p in live.motion[p.dispute.arguer].map { SIMD3<Float>($0.pos.x, 1.6, $0.pos.z) } }
             if officials.update(live, events: f.events, time: f.time, ball: scene.ballPosition,
@@ -1128,6 +1149,7 @@ final class MatchHost {
         case .solo, .arcade, .network:
             if !reportedOver, let w = s.score.winner {
                 reportedOver = true
+                if mode.isArcade, mission == nil { result.best = ArcadeBest.record(hud.combo.best) }
                 result.winner = w
                 endTimeOut()
                 if let mission {

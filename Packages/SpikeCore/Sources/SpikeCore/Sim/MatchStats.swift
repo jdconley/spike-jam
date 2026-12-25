@@ -58,6 +58,15 @@ public struct MatchStats: Equatable, Sendable {
     public var grades: [Grade: Int] = [:]
     /// Times anyone caught fire.
     public var fires = 0
+    /// By `TeamSide.rawValue`: matches in which someone on that side caught fire, and the rallies played
+    /// before the first time, in total.
+    public var matchesWithFire = [0, 0]
+    public var ralliesToFire = [0, 0]
+    /// Rallies each side won while one of its players was on fire, and played.
+    public var ralliesOnFire = [0, 0]
+    public var ralliesWonOnFire = [0, 0]
+    /// Times anyone on that side caught fire.
+    public var firesBySide = [0, 0]
     /// Big plays by kind, the rallies with at least one great dig, and perfect
     /// passes.
     public var bigPlays: [BigPlay.Kind: Int] = [:]
@@ -139,6 +148,11 @@ public struct MatchStats: Equatable, Sendable {
         t.errors.merge(o.errors) { a, b in a.merging(b, uniquingKeysWith: +) }
         t.grades.merge(o.grades, uniquingKeysWith: +)
         t.fires += o.fires
+        t.matchesWithFire = zip(t.matchesWithFire, o.matchesWithFire).map(+)
+        t.ralliesToFire = zip(t.ralliesToFire, o.ralliesToFire).map(+)
+        t.ralliesOnFire = zip(t.ralliesOnFire, o.ralliesOnFire).map(+)
+        t.firesBySide = zip(t.firesBySide, o.firesBySide).map(+)
+        t.ralliesWonOnFire = zip(t.ralliesWonOnFire, o.ralliesWonOnFire).map(+)
         t.bigPlays.merge(o.bigPlays, uniquingKeysWith: +)
         t.ralliesWithGreatDig += o.ralliesWithGreatDig
         t.dimes += o.dimes
@@ -160,10 +174,12 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
     for i in 0..<count {
         var match = settings
         match.seed = settings.seed &+ UInt64(i)
-        var sims = humans.map { SimHuman(id: $0.id, team: $0.team, skill: $0.skill, pick: $0.pick, seed: match.seed) }
+        var sims = humans.map { SimHuman(id: $0.id, team: $0.team, skill: $0.skill, pick: $0.pick, style: $0.style, seed: match.seed) }
         var s = GameState(settings: match, humans: sims.map(\.slot))
         var broken = false
         var led = [false, false]
+        var burned = [false, false]
+        var burning = [false, false]
         // How the newest attack was struck.
         var shot = Shot.power
         var dumping = false
@@ -176,6 +192,7 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                 switch e {
                 case .served:
                     dug = false
+                    burning = TeamSide.allCases.map { side in OnFire.burning(s).contains { $0.team == side } }
                     stats.touches += 1
                     stats.serves += 1
                 case .touched(let kind, let id, let q):
@@ -197,8 +214,12 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                     default: break
                     }
                 case .sideOut: stats.sideOuts += 1
-                case .point(_, let reason):
+                case .point(let winner, let reason):
                     stats.rallies += 1
+                    for side in TeamSide.allCases where burning[side.rawValue] {
+                        stats.ralliesOnFire[side.rawValue] += 1
+                        if winner == side { stats.ralliesWonOnFire[side.rawValue] += 1 }
+                    }
                     switch reason {
                     case .ace: stats.aces += 1
                     case .serviceError: stats.serviceErrors += 1
@@ -227,7 +248,15 @@ public func runMatches(_ settings: MatchSettings, count: Int, maxTicks: Int = 60
                     shot = how
                 case .erred(let kind, _, let error): stats.errors[kind, default: [:]][error, default: 0] += 1
                 case .judged(_, let grade): stats.grades[grade, default: 0] += 1
-                case .fire(_, let on): if on { stats.fires += 1 }
+                case .fire(let id, let on):
+                    guard on else { break }
+                    stats.fires += 1
+                    let side = id.team.rawValue
+                    stats.firesBySide[side] += 1
+                    guard !burned[side] else { break }
+                    burned[side] = true
+                    stats.matchesWithFire[side] += 1
+                    stats.ralliesToFire[side] += s.score.points(.home) + s.score.points(.away)
                 case .bigPlay(let p):
                     stats.bigPlays[p.kind, default: 0] += 1
                     if p.kind.pool == .dig {

@@ -92,15 +92,11 @@ struct HUDView: View {
                     .placed(in: layout.scoreRect, scale: k)
                     .allowsHitTesting(false)
                 if model.combo.current >= 2 {
-                    Label("×\(model.combo.current)  COMBO", systemImage: "bolt.fill")
-                        .font(.system(size: 15, weight: .black).width(.condensed).italic())
-                        .foregroundStyle(HUDStyle.navy)
-                        .padding(.horizontal, 12).frame(height: 24)
-                        .background { SlashPanel().fill(HUDStyle.mint).shadow(color: HUDStyle.pink, radius: 0, y: 3) }
+                    ComboPill(count: model.combo.current, fireAt: model.fireAt, hot: model.isHot)
                         .id(model.combo.current)
                         .transition(reduceMotion ? .opacity : .scale(scale: 1.35).combined(with: .opacity))
                         .scaleEffect(k)
-                        .position(x: layout.scoreRect.maxX - 60 * k, y: layout.tipRect.midY)
+                        .position(x: layout.scoreRect.maxX - 60 * k, y: layout.tipRect.midY + 3 * k)
                         .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.65), value: model.combo.current)
                         .allowsHitTesting(false)
                 }
@@ -222,7 +218,7 @@ private struct ArcadeScore: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(HUDStyle.navy.opacity(0.96), in: SlashPanel())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("You \(score.home), opponent \(score.away). First to five.")
+        .accessibilityLabel("You \(score.home), opponent \(score.away). First to \(score.pointsToWin).")
         .accessibilityIdentifier("score")
     }
 
@@ -232,7 +228,7 @@ private struct ArcadeScore: View {
                 Text(name).font(.system(size: 11, weight: .black).width(.condensed).italic())
                     .foregroundStyle(color)
                 HStack(spacing: 2) {
-                    ForEach(0..<5) { i in
+                    ForEach(0..<score.pointsToWin, id: \.self) { i in
                         Rectangle().fill(i < points ? color : .white.opacity(0.3)).frame(width: 6, height: 4)
                     }
                 }
@@ -240,6 +236,37 @@ private struct ArcadeScore: View {
             Text("\(points)").font(.system(size: 22, weight: .black).width(.condensed).italic()).monospacedDigit()
         }
         .foregroundStyle(.white)
+    }
+}
+
+/// Your run of clean touches: how far it is from setting your team on fire, and that it has.
+struct ComboPill: View {
+    let count: Int
+    let fireAt: Int?
+    let hot: Bool
+
+    var body: some View {
+        VStack(spacing: 5) {
+            Label(hot ? "×\(count)  ON FIRE" : "×\(count)  COMBO", systemImage: hot ? "flame.fill" : "bolt.fill")
+                .font(.system(size: 15, weight: .black).width(.condensed).italic())
+                .foregroundStyle(HUDStyle.navy)
+                .padding(.horizontal, 12).frame(height: 24)
+                // Lit like the flames: white over pink.
+                .background { SlashPanel().fill(hot ? .white : HUDStyle.mint).shadow(color: HUDStyle.pink, radius: 0, y: hot ? 4 : 3) }
+            if let fireAt, !hot {
+                HStack(spacing: 2) {
+                    ForEach(0..<fireAt, id: \.self) { i in
+                        Rectangle().fill(i < count ? HUDStyle.fire : .white.opacity(0.35)).frame(width: 8, height: 4)
+                    }
+                    Image(systemName: "flame.fill").font(.system(size: 9)).foregroundStyle(.white.opacity(0.7))
+                }
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(HUDStyle.ink, in: SlashPanel())
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(hot ? "On fire, combo \(count)" : fireAt.map { "Combo \(count). On fire at \($0)" } ?? "Combo \(count)")
     }
 }
 
@@ -491,11 +518,16 @@ private struct HUDCanvas: View {
                              lineWidth: ring.perfect ? 3.5 : 3)
             }
             for flash in model.flashes {
-                let text = ctx.resolve(Text(flash.text).font(.system(size: (flash.dime ? 26 : 18) * k, weight: .black).width(.condensed).italic())
-                    .foregroundStyle(flash.dime ? HUDStyle.mint : flash.perfect ? HUDStyle.perfect : .white))
+                let text = ctx.resolve(Text(flash.text).font(.system(size: (flash.hot ? 32 : flash.dime ? 26 : 18) * k, weight: .black).width(.condensed).italic())
+                    .foregroundStyle(flash.hot ? .white : flash.dime ? HUDStyle.mint : flash.perfect ? HUDStyle.perfect : .white))
                 var shadow = ctx
                 shadow.opacity = flash.opacity
                 shadow.addFilter(.shadow(color: .black, radius: 2))
+                if flash.hot {
+                    let under = ctx.resolve(Text(flash.text).font(.system(size: 32 * k, weight: .black).width(.condensed).italic())
+                        .foregroundStyle(HUDStyle.fire))
+                    shadow.draw(under, at: CGPoint(x: flash.at.x + 2 * k, y: flash.at.y + 3 * k))
+                }
                 shadow.draw(text, at: flash.at)
             }
         }
