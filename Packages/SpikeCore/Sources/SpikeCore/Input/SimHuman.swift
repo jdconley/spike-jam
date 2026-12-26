@@ -8,11 +8,22 @@
 /// sometimes dumps, sometimes makes the defensive read, and picks `pick` in the
 /// huddle, then taps GO after `huddleBeat`. Its randomness is its own, never the game's.
 public struct SimHuman: Sendable {
+    /// How it plays.
+    public enum Style: String, Sendable, CaseIterable {
+        /// Classic: it aims, and picks its shots.
+        case twoThumbs
+        /// Arcade: one tap a touch, with everything aimed for it.
+        case oneTap
+        /// Arcade, by someone tapping all the time instead of watching the ring.
+        case masher
+    }
+
     public var id: HumanID
     public var team: TeamSide
     /// 0...1.
     public var skill: Float
     public var pick: Pick
+    public var style: Style
     var rng: SeededRNG
     /// Inputs waiting for their step.
     var planned: [PlayerInput] = []
@@ -25,11 +36,12 @@ public struct SimHuman: Sendable {
     /// The set it last thought about reading.
     var readFor: ContactID?
 
-    public init(id: HumanID, team: TeamSide, skill: Float, pick: Pick = .ball, seed: UInt64 = 1) {
+    public init(id: HumanID, team: TeamSide, skill: Float, pick: Pick = .ball, style: Style = .twoThumbs, seed: UInt64 = 1) {
         self.id = id
         self.team = team
         self.skill = min(max(skill, 0), 1)
         self.pick = pick
+        self.style = style
         rng = SeededRNG(seed: seed ^ (0x5157_4D48_554D_414E &+ UInt64(id.raw)))
     }
 
@@ -65,7 +77,7 @@ public struct SimHuman: Sendable {
             if kind != .serve { aim(at: c.id, s) }
             plan(c, kind, s)
         }
-        if let c = s.pending, c.kind == .set, c.team == team.other, readFor != c.id {
+        if style == .twoThumbs, let c = s.pending, c.kind == .set, c.team == team.other, readFor != c.id {
             readFor = c.id
             if let setter = c.athlete, rng.chance(0.5) {
                 let options = SetterAI.options(s, team: c.team, passQuality: s.notes.passQuality, setter: setter)
@@ -86,11 +98,19 @@ public struct SimHuman: Sendable {
             let press = s.realTime + Double(rng.float(in: 0.2...0.7))
             planned.append(at(press, .press(contact: c.id), s))
             let release = HumanTouch.apexTime(pressTime: press) + error()
+            guard style == .twoThumbs else {
+                planned.append(at(release, plain(c.id, .serve, s), s))
+                return
+            }
             let serveShots: [Shot] = [.power, .curveLeft, .curveRight, .float]
             let shot = rng.chance(0.55) ? .power : serveShots[rng.int(in: 0..<serveShots.count)]
             planned.append(at(release, strike(c.id, .serve, shot, s), s))
         case .receive, .dig:
             planned.append(at(contact + error(), .tap(contact: c.id), s))
+        case .set where style != .twoThumbs:
+            planned.append(at(contact + error(), .tap(contact: c.id), s))
+        case .attack where style != .twoThumbs:
+            planned.append(at(contact + error(), plain(c.id, .attack, s), s))
         case .set:
             if AimPad.canDump(s, contact: c.id), rng.chance(0.05) {
                 let aim = push(c.id, .set, .tip, s)
@@ -142,11 +162,26 @@ public struct SimHuman: Sendable {
         if handled.count > 8 { handled.removeFirst() }
     }
 
+    /// A one-tap tap this early or later plays the touch, at the front of GOOD if it was earlier than that and
+    /// not one of a string of taps (the app's `ActionPad`).
+    static let earlyTap = 0.250
+    /// Seconds between a masher's taps.
+    static let mashEvery = 0.150
+
     /// A normal-ish timing error (the sum of three uniforms, so never beyond
-    /// three spreads).
+    /// three spreads). In one-tap play an early tap waits for GOOD, but not a
+    /// masher's, whose first tap that counts is judged when it came.
     mutating func error() -> Double {
+        if style == .masher { return Double(rng.unit()) * Self.mashEvery - Self.earlyTap }
         let z = (rng.unit() + rng.unit() + rng.unit() - 1.5) * 2
-        return Double(z) * SimHuman.spread(skill: skill)
+        let e = Double(z) * SimHuman.spread(skill: skill)
+        return style == .oneTap ? max(e, -Tuning.goodWindow) : e
+    }
+
+    /// A one-tap serve or swing: the match's own aim, full power.
+    func plain(_ id: ContactID, _ kind: TouchKind, _ s: GameState) -> InputAction {
+        let aim = AutoAim.aim(id, kind, shot: .power, s)
+        return .release(contact: id, aim: aim?.spot, shot: aim?.shot ?? .power)
     }
 
     /// The pad's answer to a push in a random direction, or sometimes none.

@@ -51,6 +51,8 @@ final class Sounds {
         /// A bright ding: the local player timed a touch perfectly.
         case perfect
         case combo(Int)
+        /// Your combo set your team on fire: flames catching.
+        case ignite
         /// The first referee's whistle.
         case whistle(Whistle)
         /// A sneaker on the hardwood, `volume` 0...1 (`Squeaks.volume`).
@@ -76,14 +78,14 @@ final class Sounds {
         var dips: Bool {
             switch self {
             case .ball, .set, .net, .floor, .crowd, .ooh, .whoosh, .boom, .smack, .fly, .effect: true
-            case .perfect, .combo, .whistle, .squeak, .babble, .bleep: false
+            case .perfect, .combo, .ignite, .whistle, .squeak, .babble, .bleep: false
             }
         }
 
         /// The settings group that turns it on and off.
         var group: SoundGroup {
             switch self {
-            case .ball, .set, .perfect, .combo: .ball
+            case .ball, .set, .perfect, .combo, .ignite: .ball
             case .net, .floor: .netFloor
             case .crowd: .crowd
             case .whistle: .whistle
@@ -304,6 +306,8 @@ final class Sounds {
                 voice("crowd", volume: 0.3 + 0.55 * level)
             case .combo(let count):
                 voice("combo-\(min(max(1, count), 6))", volume: 0.52)
+            case .ignite:
+                voice("ignite", volume: 0.7)
             case .perfect:
                 voice("perfect", volume: 0.5)
             case .whistle(let w):
@@ -401,6 +405,7 @@ enum Synth {
             "whistleLong": whistle(blast: 1.15),
             "bleep": render(0.38) { t in 0.5 * sin(2 * .pi * 1000 * t) * min(t / 0.01, 1) },
             "ooh": ooh(),
+            "ignite": ignite(),
         ]
         // Climb a major pentatonic scale as the player strings touches together.
         for (index, frequency) in [440.0, 493.88, 554.37, 659.25, 739.99, 880.0].enumerated() {
@@ -507,6 +512,21 @@ enum Synth {
             return 0.75 * thump(t, from: 175, to: 105, decay: 28) + 1.6 * slap
         }
         return normalized(x, peak: 0.85)
+    }
+
+    /// Fire catching: a low "fwoomp" of air that swells and rolls off, with a fifth climbing over it.
+    static func ignite() -> [Float] {
+        var noise = Noise(seed: 41)
+        var lp1 = LowPass(520), lp2 = LowPass(520)
+        var phase = 0.0
+        let x = render(0.75) { t in
+            let swell = min(t / 0.09, 1) * exp(-4.2 * max(t - 0.09, 0))
+            let roar = lp2(lp1(noise.next())) * (0.8 + 0.2 * sin(2 * .pi * 17 * t))
+            phase += 2 * .pi * (330 + 330 * min(t / 0.22, 1)) / rate
+            let climb = (sin(phase) + 0.5 * sin(1.5 * phase)) * min(t / 0.03, 1) * exp(-6 * t)
+            return 3 * roar * swell + 0.28 * climb + 0.6 * thump(t, from: 120, to: 60, decay: 14)
+        }
+        return normalized(x, peak: 0.8)
     }
 
     /// The ball into the net: the mesh rustling (low-passed, wobbling at the cord's 38 Hz) over

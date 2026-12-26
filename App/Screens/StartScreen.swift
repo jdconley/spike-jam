@@ -32,6 +32,7 @@ struct StartChoices: Equatable, Sendable {
         settings.winBy = 1
         settings.difficulty = .easy
         settings.tempo = .fast
+        settings.comboFire = Tuning.comboFire
         return settings
     }
 
@@ -186,7 +187,7 @@ struct StartScreen: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("FIRST TO 5")
                                     .font(.system(size: 24, weight: .black).width(.condensed).italic())
-                                Text("Tap anywhere when the ring turns green. Your team handles the aim.")
+                                Text("Tap when the ring turns green. \(Tuning.comboFire) clean touches in a row set your team on fire.")
                                     .font(.system(size: 14, weight: .medium))
                                     .foregroundStyle(paper.opacity(0.85))
                                     .fixedSize(horizontal: false, vertical: true)

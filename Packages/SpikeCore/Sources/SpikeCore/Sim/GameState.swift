@@ -236,6 +236,10 @@ public struct GameState: Codable, Equatable, Sendable {
     public var lastToucherHuman: [HumanID?]
     /// Streaks toward on fire, for the athletes who have one going.
     public var fire: [AthleteID: FireState]
+    /// The human's clean touches in a row, for `MatchSettings.comboFire`, and who made the last. Not coded,
+    /// as that isn't.
+    public var combo = 0
+    public var comboToucher: AthleteID?
     /// Arguments with the referee, and the yellow cards they earned.
     public var disputes: Disputes
     /// The plays worth slowing down for.

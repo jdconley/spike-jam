@@ -654,6 +654,31 @@ import Testing
         #expect(answers == [.toss, .early, .early] && rig.sink.actions.count == 2)
     }
 
+    /// One tap at the front of green is kept for GOOD. The same tap in a string of them is EARLY.
+    @Test func hammeringTheScreenIsJudgedWhenItLands() {
+        for mashing in [false, true] {
+            let rig = PlayRig(.opening(.serve))
+            rig.pad.arcade = true
+            let id = rig.w.id, toss = rig.now + 0.2
+            rig.down(.action, at: toss)
+            let hit = toss + Tuning.tossSeconds - 0.2
+            if mashing { rig.down(.action, at: hit - 0.15) }
+            rig.down(.action, at: hit)
+            rig.go(for: 0.4)
+            #expect(rig.judged[id] == (mashing ? .early : .good))
+        }
+    }
+
+    @Test func bestComboIsKept() throws {
+        let name = "arcade-best-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(ArcadeBest.record(6, in: defaults) == nil)
+        #expect(ArcadeBest.record(9, in: defaults) == 6)
+        #expect(ArcadeBest.record(4, in: defaults) == 9)
+        #expect(ArcadeBest.record(0, in: defaults) == 9)
+    }
+
     @Test func streakCountsOnlyCleanTouches() {
         var combo = ArcadeCombo()
         for grade in [Grade.good, .perfect, .miss, .good] { combo.record(grade) }
@@ -675,6 +700,7 @@ import Testing
         hud.arcade = true
         pad.arcade = true
         var cue = 0
+        var lit = 0, wasHot = false
         var grades: [Grade] = []
         for frame in 0..<(300 * 60) {
             let now = Double(frame) / 60
@@ -687,6 +713,12 @@ import Testing
                 client.send(PlayerInput(human: soloHuman, tick: 0, action: .ready), at: now)
             }
             hud.update(.init(live: s, events: events, time: client.realTime, view: view, choice: pad.choice))
+            if hud.isHot, !wasHot {
+                lit += 1
+                #expect(hud.flashes.contains { $0.text == HUDModel.fireWord && $0.hot })
+                #expect(hud.combo.current == Tuning.comboFire)
+            }
+            wasHot = hud.isHot
             for case .judged(let contact, let grade) in events where ownership.window(contact) != nil {
                 grades.append(grade)
             }
@@ -700,9 +732,12 @@ import Testing
         #expect(client.current.phase == .matchOver)
         #expect(max(hud.score.home, hud.score.away) == 5)
         #expect(hud.combo.best >= 3)
+        // Every touch was clean, so the team caught fire on the way, once, and said so at the touch.
+        #expect(settings.comboFire == Tuning.comboFire && hud.fireAt == Tuning.comboFire && hud.score.pointsToWin == 5)
+        #expect(lit == (grades.count >= Tuning.comboFire ? 1 : 0) && hud.isHot == (lit == 1))
         #expect(grades.count >= 5)
         #expect(grades.allSatisfy { $0 == .perfect || $0 == .good }, "\(grades)")
         hud.startOver()
-        #expect(hud.combo == ArcadeCombo())
+        #expect(hud.combo == ArcadeCombo() && !hud.isHot)
     }
 }

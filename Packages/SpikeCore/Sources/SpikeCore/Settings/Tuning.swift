@@ -433,6 +433,8 @@ extension Tuning {
 extension Tuning {
     /// Kills in a row, or a libero's perfect passes and digs in a row.
     public static let fireStreak = 3
+    /// Clean touches in a row that set your side on fire in Arcade (`MatchSettings.comboFire`).
+    public static let comboFire = 8
     /// A pass or dig this good counts as perfect.
     public static let perfectPass: Float = 0.99
     /// An on-fire hitter's swing flies this many times as fast…

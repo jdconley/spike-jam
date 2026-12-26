@@ -645,7 +645,7 @@ final class CourtScene {
             let angle = Float(t - f.startTime) * min(30, f.v0.length * 1.4)
             turn = simd_quatf(angle: angle, axis: axis)
         }
-        let hot = flying && (cur.lastTouch.map(onFire.contains) ?? false)
+        let hot = flying && (cur.lastTouch.map { OnFire.isOnFire($0, cur) } ?? false)
         if !reduceMotion, flying, !hot, let f = cur.ball, t >= f.startTime, cur.bigPlay == nil,
            let past = ballInPlay(cur, nil, at: max(f.startTime, t - 0.075)) {
             let length = min(1.25, simd_distance(past, p))
